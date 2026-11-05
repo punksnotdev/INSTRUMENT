@@ -24,6 +24,8 @@ ParameterTrack
 	var currentPlayingKey;
 
 	var routine;
+	var activeSequenceInfo;
+	var activeSequenceDuration;
 
 	var <>pendingRestart;
 
@@ -64,10 +66,7 @@ ParameterTrack
 		if(routine.notNil) { routine.stop; routine = nil };
 
 		// Don't start if no sequence data
-		if(newSequenceInfo.isNil) { ^playing };
-		if(newSequenceInfo.size == 0) { ^playing };
-		if(sequenceDuration.isNil) { ^playing };
-		if(sequenceDuration <= 0) { ^playing };
+		if(this.adoptSequenceInfo.not) { ^playing };
 
 		startBeat = position ? 0;
 
@@ -75,43 +74,85 @@ ParameterTrack
 			var previousBeatPos, previousShuffledPos, waitBeats, remainingBeats;
 			var cycleSequenceInfo, cycleDuration;
 			var shuffledPos;
+			var restart;
 
 			loop {
-				// Snapshot sequence data for this cycle so mid-cycle
-				// hot-swaps take effect on the next loop, not mid-bar
-				cycleSequenceInfo = newSequenceInfo;
-				cycleDuration = sequenceDuration;
+				// Snapshot sequence data for this cycle. Hot-swapped data
+				// (pendingRestart) is only adopted on the next bar line.
+				cycleSequenceInfo = activeSequenceInfo;
+				cycleDuration = activeSequenceDuration;
+				restart = false;
 
 				previousBeatPos = startBeat * speed;
 				previousShuffledPos = this.applyShuffle(previousBeatPos);
 
-				cycleSequenceInfo.do {|event, beatPosition|
-					shuffledPos = this.applyShuffle(beatPosition);
-					waitBeats = (shuffledPos - previousShuffledPos) / speed;
+				block {|break|
+					cycleSequenceInfo.do {|event, beatPosition|
+						shuffledPos = this.applyShuffle(beatPosition);
+						waitBeats = (shuffledPos - previousShuffledPos) / speed;
 
-					if(waitBeats > 0) {
-						waitBeats.wait;
+						// events before the start position (go/position) are skipped
+						// without moving the reference point
+						if(waitBeats >= 0) {
+							if(this.waitOrRestart(waitBeats)) { restart = true; break.value };
+							main.server.makeBundle(main.server.latency, {
+								track.instrument.trigger(name, event);
+							});
+							previousBeatPos = beatPosition;
+							previousShuffledPos = shuffledPos;
+						};
 					};
 
-					if(waitBeats >= 0) {
-						main.server.makeBundle(main.server.latency, {
-							track.instrument.trigger(name, event);
-						});
-					};
-
-					previousBeatPos = beatPosition;
-					previousShuffledPos = shuffledPos;
+					// Wait remaining time to complete the cycle
+					remainingBeats = (cycleDuration - previousShuffledPos) / speed;
+					if(this.waitOrRestart(remainingBeats.max(0))) { restart = true };
 				};
 
-				// Wait remaining time to complete the cycle
-				remainingBeats = (cycleDuration - previousShuffledPos) / speed;
-				if(remainingBeats > 0) { remainingBeats.wait };
-
 				startBeat = 0;
+
+				if(restart) {
+					if(this.adoptSequenceInfo.not) {
+						routine = nil;
+						nil.alwaysYield;
+					};
+				};
 			};
 		}).play(main.clock, quant: quantize);
 
 		^playing;
+	}
+
+	// Take over the latest sequence data for playback.
+	// Returns false when there is nothing playable.
+	adoptSequenceInfo {
+		pendingRestart = false;
+		if(newSequenceInfo.isNil) { ^false };
+		if(newSequenceInfo.size == 0) { ^false };
+		if(sequenceDuration.isNil) { ^false };
+		if(sequenceDuration <= 0) { ^false };
+		activeSequenceInfo = newSequenceInfo;
+		activeSequenceDuration = sequenceDuration;
+		^true
+	}
+
+	// Wait 'beats' (must be called from the play routine), stepping through
+	// bar lines. Returns true as soon as a bar line is reached with a
+	// pending restart, so the new sequence starts exactly on the bar.
+	waitOrRestart {|beats|
+		var barLength = main.sequencer.timeSignature.beats;
+		var target = thisThread.beats + beats;
+		var tolerance = 1e-6;
+		var now, nextBar;
+
+		loop {
+			now = thisThread.beats;
+			if((pendingRestart == true) && (((now / barLength).round * barLength - now).abs < tolerance)) {
+				^true
+			};
+			if(now >= (target - tolerance)) { ^false };
+			nextBar = (((now + tolerance) / barLength).floor + 1) * barLength;
+			(min(target, nextBar) - now).wait;
+		};
 	}
 
 	stop {|position|
@@ -499,9 +540,12 @@ ParameterTrack
 
 		});
 
-		// If currently playing, no restart needed — the routine snapshots
-		// newSequenceInfo at each cycle boundary, so the new pattern
-		// takes effect after the current loop finishes (no silence gap).
+		// If currently playing, the routine swaps to the new data on the
+		// next bar line (see waitOrRestart). If playing but idle (no data
+		// before), start it now, quantized to the bar.
+		if(playing == true) {
+			if(routine.isNil, { this.play }, { pendingRestart = true });
+		};
 
 	}
 

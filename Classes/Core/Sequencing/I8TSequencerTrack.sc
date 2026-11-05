@@ -79,11 +79,10 @@ SequencerTrack
 		patternEvent = parameterTracks[ parameter ].addPattern(key,pattern,play_parameters,test);
 
 		if( test.isNil || test.asSymbol != \test ) {
-			if( parameterTracks[ parameter ].playing != true, {
+			// when already playing, updateSequenceInfo schedules the swap on the next bar
+			if( parameterTracks[ parameter ].playing != true ) {
 				parameterTracks[ parameter ].play;
-			}, {
-				parameterTracks[ parameter ].pendingRestart = true;
-			});
+			};
 		};
 
 
