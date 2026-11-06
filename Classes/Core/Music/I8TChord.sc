@@ -30,11 +30,12 @@ I8TChord
 		);
 	}
 
-	*new{|note_,type_,inversion_=0,add_intervals_|
+	// inversion nil = root position, but left free for I8THarmony voicelead (an explicit 0 is kept)
+	*new{|note_,type_,inversion_,add_intervals_|
 		^super.new.init(note_,type_,inversion_,add_intervals_);
 	}
 
-	init{|note_,type_,inversion_=0,add_intervals_|
+	init{|note_,type_,inversion_,add_intervals_|
 		chordNames=[\M, \m, \M7, \m7, \dim, \aug, \Mmaj7, \mmaj7, \M9, \M9m, \m9, \m9m,\sus2,\sus4];
 
 		if( note_.isKindOf( Number), {
@@ -43,7 +44,7 @@ I8TChord
 			{
 				note = note_;
 				type = type_;
-				inversion = inversion_ ? 0;
+				inversion = inversion_;
 				add_intervals=add_intervals_;
 			}, {
 				"Chord type not valid".postln;

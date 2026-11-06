@@ -661,7 +661,146 @@ i.notes.chord([
 
 
 
+```
+
+
+## Armonía y contrapunto
+
+INSTRUMENT puede escribir contrapunto contra una melodía, conducir las voces de una progresión de acordes, armonizar melodías e inventar un cantus firmus. Sigue las reglas clásicas del contrapunto de primera especie (nota contra nota):
+- solo consonancias contra el bajo;
+- sin quintas ni octavas paralelas u ocultas;
+- sin saltos torpes;
+- las voces se quedan en su registro y no se cruzan;
+- una cadencia correcta (con musica ficta en los modos).
+
+Usa los mismos valores que `.note`: semitonos relativos a Do en la octava del instrumento, y también acepta nombres de notas. Las voces nuevas siguen el ritmo de la melodía nota por nota, y los silencios pasan a todas las voces.
+
+Cada llamada calcula una frase completa que se repite en loop. Para obtener otra, vuelve a ejecutarla (o usa `.next`). Como con cualquier patrón, el cambio entra en la siguiente barra de compás.
+
+```SuperCollider
+
+i = INSTRUMENT();
+
+i.cantus = i.synths.note.dist[1];
+i.alto = i.synths.note.dist[2];
+
+i.cantus.note("D F E D G F A G F E D");
+
+// contrapunto contra lo que está tocando i.cantus
+i.alto.counterpoint(i.cantus);
+
+// ...o contra una melodía: nombres de notas, semitonos o grados de la escala
+i.alto.counterpoint("D F E D G F A G F E D");
+i.alto.counterpoint([0, 2, 1, 0, 3, 2, 4, 3, 2, 1, 0], scale: "D dorian", degrees: true);
+
+// contrapunto debajo de la melodía; varias voces en un instrumento suenan como acordes
+i.alto.counterpoint(i.cantus, cantus: \above);
+i.alto.counterpoint(i.cantus, voices: 4);
+
+
+// grupos: una voz por instrumento. Los miembros se toman en orden alfabético de nombre:
+// el primero toca la melodía y los demás las otras voces, de grave a agudo
+i.voces = (
+	v1: i.synths.note.dist[1],
+	v2: i.synths.note.dist[2],
+	v3: i.synths.note.dist[3]
+);
+
+i.voces.counterpoint("D F E D G F A G F E D");
+i.voces.counterpoint("D F E D G F A G F E D", cantus: \middle);
+
+// sin melodía: inventa un cantus firmus al estilo de Fux y un contrapunto
+i.voces.counterpoint(length: 10);
+i.voces.counterpoint(length: 8, scale: \phrygian);
+
+
+// conducción de voces de una progresión (v1 = bajo ... la última = voz superior)
+i.voces.voicelead([C(0,\m), C(5,\m), C(7,\M7), C(0,\m)]);
+
+// en un solo instrumento: acordes con buena conducción de voces
+i.notes.voicelead([C(0,\M), C(9,\m), C(5,\M), C(7,\M)]).speed(1/2);
+
+// C() con inversión explícita conserva ese bajo; sin inversión se elige libremente
+i.notes.voicelead([C(0,\M), C(5,\M,2), C(7,\M,1), C(0,\M,0)]);
+
+
+// armonizar una melodía (el primer miembro toca la melodía arriba)
+i.voces.harmonize("E D C D E E E D D E G G");
+i.voces.harmonize("A B C B A G# A", key: "Am");
+
+```
+
+### Escala y tonalidad
+
+- `scale:` acepta un `Scale` de SC (`Scale.dorian`), un símbolo (`\dorian`) o un texto (`"D dorian"`, `"Dm"`).
+- `key:` acepta `"D"`, `"Dm"` o un número (clase de altura).
+- Sin ellos, el modo se deduce de la melodía: su última nota se toma como final, y gana la lectura con menos alteraciones.
+- En los modos sin sensible (dórico, mixolidio, eólico), la nota anterior a la final se eleva en la cadencia (musica ficta). Se desactiva con `ficta: false`.
+
+### Reglas
+
+`I8THarmony.rules` lista las reglas y sus valores. Cada regla se puede cambiar en cada llamada:
+
+```SuperCollider
+
+i.alto.counterpoint(i.cantus, rules: (parallelFifths: false));     // permitir quintas paralelas
+i.alto.counterpoint(i.cantus, rules: (hiddenPerfects: \soft));     // una regla estricta pasa a ser penalización
+i.alto.counterpoint(i.cantus, rules: (stepwise: 4, unison: \hard)); // cambiar un peso / volver estricta una regla
+i.alto.counterpoint(i.cantus, strictness: 0.5);  // más libre: las reglas secundarias pasan a ser penalizaciones
+
+```
+
+Los valores posibles son:
+- `false`: apagada.
+- `true`: el valor por defecto.
+- `\hard`: estricta.
+- `\soft`: penalización.
+- Un número: peso, y un peso negativo la favorece.
+
+Si no existe una solución estricta, las reglas se relajan poco a poco: se muestra un aviso y se devuelve el mejor intento. `.report` muestra qué reglas se rompieron.
+
+### Semillas, historial y regeneración en vivo
+
+```SuperCollider
+
+r = i.voces.counterpoint("D F E D G F A G F E D");
+// -> counterpoint #3 · D dorian · 3 voices · 11 steps · seed 482113 · ok
+
+r.next;      // misma melodía, nueva semilla
+r.report;    // voces y problemas
+r.voices;    // arreglos de semitonos, de grave a agudo
+r.chords;    // un acorde por paso, por ejemplo para un Proxy con control `notes`
+
+i.voces.counterpoint("D F E D G F A G F E D", seed: 482113);  // repetir un resultado
+
+i.voces.harmony.history;       // los últimos 20 resultados
+i.voces.harmony.recall(3);     // volver a mandar el resultado #3
+i.voces.harmony.recall(-1);    // el anterior al último
+i.voces.harmony.next;          // regenerar la última llamada
+
+i.every(16, { i.voces.harmony.next });  // un contrapunto nuevo cada 16 tiempos
+
+```
+
+### Modo en vivo
+
+En modo `\live` las voces no calculan la frase de antemano. Cada voz elige su nota al momento de tocarla, con probabilidades ponderadas por las reglas y reaccionando a lo que acaba de sonar. Cambia en cada vuelta y no puede ver hacia adelante, así que respeta las reglas la mayor parte del tiempo y las cadencias son aproximadas.
+
+```SuperCollider
+
+i.voces.counterpoint("D F E D G F A G F E D", mode: \live);
+i.voces.harmony.last.report;   // qué tan seguido se han respetado las reglas
+
+// sin instrumentos
+I8THarmony.counterpoint("D F E D G F A G F E D", 3).voices;
+I8THarmony.check([[2, 5, 4, 2], [9, 12, 11, 9]]);   // -> quintas paralelas
+
+```
+
+
 ## Mixer
+
+```SuperCollider
 
 
 (

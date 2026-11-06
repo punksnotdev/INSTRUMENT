@@ -2092,82 +2092,231 @@ i.loop1.stop;
 
 
 
-# Harmony
+<a name="harmony"></a>
 
-(work in progress)
+# Harmony & Counterpoint
+
+INSTRUMENT can write counterpoint against a melody, voice-lead chord progressions, harmonize melodies and invent a cantus firmus. It follows the classic rules of first-species (note against note) counterpoint:
+- only consonances against the bass;
+- no parallel or hidden fifths and octaves;
+- no awkward leaps;
+- voices stay in range and never cross;
+- a proper cadence (with musica ficta in the modes).
+
+It uses the same values as `.note`: semitones relative to C at the instrument's octave, and note names work too. The new voices follow the melody's rhythm note for note, and rests pass through to every voice.
+
+Every call computes a whole phrase, which loops. Run it again (or call `.next`) to get a new one. As with any pattern change, the new phrase comes in on the next bar line.
+
+### Counterpoint against a melody
 
 ```SuperCollider
 
-/*
-random harmony generator
-following simple rules:
-- no parallel fifths or octaves in first 2 voices
-- when first two do move parallelly,
-move third direction in opposite direction
-*/
+i = INSTRUMENT();
 
-(
-s.boot;
-s.doWhenBooted({
+i.cantus = i.synths.note.dist[1];
+i.alto = i.synths.note.dist[2];
 
-	i=INSTRUMENT();
+i.cantus.note("D F E D G F A G F E D");
 
-	// create 3 voices:
-	i.voices=(
-		v1:i.synths.note.dist[1],
-		v2:i.synths.note.dist[2],
-		v3:i.synths.note.dist[3],
-	);
+// write a counterpoint to whatever i.cantus is playing
+i.alto.counterpoint(i.cantus);
 
+// ...or to a melody given directly: note names, semitones or scale degrees
+i.alto.counterpoint("D F E D G F A G F E D");
+i.alto.counterpoint([2, 5, 4, 2, 7, 5, 9, 7, 5, 4, 2]);
+i.alto.counterpoint([0, 2, 1, 0, 3, 2, 4, 3, 2, 1, 0], scale: "D dorian", degrees: true);
 
-	h=I8THarmony();
-	v=h.generateVoicings();
-	h=v.collect(_.collect(Scale.minor.degrees.at(_)));
+// put the counterpoint below the melody
+i.alto.counterpoint(i.cantus, cantus: \above);
 
-	i.voices.v1.note(h[0]);
-	i.voices.v2.note(h[1]);
-	i.voices.v2.note(h[2]);
+// several voices on one instrument are played as chords
+i.alto.counterpoint(i.cantus, voices: 4);
 
-
-
-	// set parameters:
-
-	i.voices.octave=5;
-
-
-
-
-	i.voices.set(\rel,0.3);
-	i.voices.v1.set(\rel,4);
-	i.voices.v3.set(\rel,1);
-
-	i.voices.v1.fx="reverb.small";
-	i.voices.v2.fx="reverb.large";
-	i.voices.v3.fx="reverb.medium";
-
-	s.volume=(-12);
-
-
-})
-
-)
-
-(
-i.every(16,{
-	var nextScale = Scale.choose;
-	h=I8THarmony();
-	v=h.generateVoicings();
-	h=v.collect(_.collect(nextScale.degrees.at(_)));
-
-	i.voices.v1.note(h[0]);
-	i.voices.v2.note(h[1]);
-	i.voices.v2.note(h[2]);
-
-	["nextScale", nextScale.name].postln;
-});
-""
-)
 ```
+
+If the instruments have different octaves, the new voice is shifted to match the melody's track.
+
+### One voice per instrument: groups
+
+Group members are taken in key (alphabetical) order. The first one plays the melody, and the rest get the other voices from low to high:
+
+```SuperCollider
+
+i.voices = (
+	v1: i.synths.note.dist[1],
+	v2: i.synths.note.dist[2],
+	v3: i.synths.note.dist[3]
+);
+
+i.voices.counterpoint("D F E D G F A G F E D");
+
+// melody in the middle, or on top
+i.voices.counterpoint("D F E D G F A G F E D", cantus: \middle);
+i.voices.counterpoint("D F E D G F A G F E D", cantus: \above);
+
+// the melody comes from another track: every member gets a counterpoint voice
+i.voices.counterpoint(i.cantus);
+
+// no melody: invent a Fux-style cantus firmus, then a counterpoint to it
+i.voices.counterpoint(length: 10);
+i.voices.counterpoint(length: 8, scale: \phrygian);
+
+i.voices.octave = 5;
+
+```
+
+### Voice-leading chord progressions
+
+```SuperCollider
+
+// members are taken in key (alphabetical) order: v1 gets the bass ... v4 the top voice
+i.choir = (
+	v1: i.synths.note.dist[1],
+	v2: i.synths.note.dist[2],
+	v3: i.synths.note.dist[3],
+	v4: i.synths.note.dist[4]
+);
+
+i.choir.voicelead([C(0,\m), C(5,\m), C(7,\M7), C(0,\m)]);
+
+// one instrument: smoothly voiced chords
+i.chords = i.synths.note.dist;
+i.chords.voicelead([C(0,\M), C(9,\m), C(5,\M), C(7,\M)]).speed(1/2);
+
+// C() with an explicit inversion keeps that bass; without one the inversion is chosen freely
+i.chords.voicelead([C(0,\M), C(5,\M,2), C(7,\M,1), C(0,\M,0)]);
+
+// durations
+i.chords.voicelead([(val: C(0,\m), duration: 2), C(5,\m), C(7,\M)]);
+
+```
+
+### Harmonizing a melody
+
+Chords are chosen from the scale (V gets its leading tone in minor modes) and the voices are led under the melody:
+
+```SuperCollider
+
+// first member: the melody on top; the others: the lower voices from low to high
+i.choir.harmonize("E D C D E E E D D E G G");
+
+// chords under another track's melody
+i.chords.harmonize(i.cantus);
+
+i.choir.harmonize("A B C B A G# A", key: "Am");
+
+```
+
+### Scale and key
+
+- `scale:` takes an SC Scale (`Scale.dorian`), a symbol (`\dorian`) or a string (`"D dorian"`, `"Dm"`, `"F#"`).
+- `key:` takes `"D"`, `"Dm"`, `'Bb'` or a pitch-class number.
+- Without them, the mode is inferred from the melody: its last note is taken as the final, and the reading with the fewest accidentals wins.
+- In modes without a leading tone (dorian, mixolydian, aeolian), the note before the final is raised at the cadence (musica ficta). Turn this off with `ficta: false`.
+
+### Rules
+
+```SuperCollider
+
+I8THarmony.rules;              // the counterpoint rules and their defaults
+I8THarmony.rules(\voicelead);  // the voice-leading rules
+
+```
+
+| rule | default | what it means |
+| --- | --- | --- |
+| `dissonance` | hard | only unison, 3rds, 5th, 6ths and octave against the bass |
+| `parallelFifths`, `parallelOctaves` | hard | no parallel (or contrary) 5ths, 8ves or unisons |
+| `hiddenPerfects` | hard | no similar motion into a 5th or 8ve (outer voices, upper voice leaping) |
+| `badLeaps` | hard | no tritone, 7th, major 6th or leap beyond an octave |
+| `crossing`, `voiceOverlap`, `range` | hard | voices keep their order and their range |
+| `diatonic` | hard | notes from the scale (plus the raised leading tone at the cadence) |
+| `startPerfect`, `finalPerfect`, `cadence`, `ficta` | hard | perfect beginning and end, stepwise cadence into the final |
+| `chordTones`, `completeChord`, `doubling`, `inversion` | hard | voice-leading/harmonizing: chord tones, complete chords, no doubled 7ths/leading tones, explicit inversions kept |
+| `stepwise`, `contraryMotion`, `leapRecovery`, `repeatedNotes`, `oscillation`, `climax`, `parallelThirds`, `unison`, `perfectInterior`, `spacing` ... | soft | preferences (weights) |
+
+You can override any rule on any call:
+
+```SuperCollider
+
+i.alto.counterpoint(i.cantus, rules: (parallelFifths: false));    // allow parallel fifths
+i.alto.counterpoint(i.cantus, rules: (hiddenPerfects: \soft));    // a hard rule becomes a penalty
+i.alto.counterpoint(i.cantus, rules: (stepwise: 4, unison: \hard)); // change a weight / make a rule hard
+i.alto.counterpoint(i.cantus, rules: (parallelFifths: -10));      // negative weight: ask for them
+i.alto.counterpoint(i.cantus, strictness: 0.5);  // looser: secondary rules become penalties
+
+```
+
+Rule values are:
+- `false`: off.
+- `true`: the default.
+- `\hard`: must be obeyed.
+- `\soft`: a penalty.
+- A number: a soft weight.
+
+`strictness` ranges from `1` (all hard rules hard) down to `0` (everything is only a preference).
+
+If no strictly correct answer exists (an odd melody, or a range that is too narrow), the hard rules are relaxed step by step. You get a warning and the best attempt, and `.report` lists the rules that were broken.
+
+### Seeds, history and live regeneration
+
+Each call returns a result and posts a line such as `counterpoint #3 · D dorian · 3 voices · 11 steps · seed 482113 · ok`.
+
+```SuperCollider
+
+r = i.voices.counterpoint("D F E D G F A G F E D");
+
+r.next;      // same melody, new seed
+r.report;    // the voices and any rule problems
+r.voices;    // arrays of semitones, low to high (\r = rest)
+r.melody;
+r.chords;    // one chord per step, e.g. for a Proxy with a `notes` control
+r.seed;
+
+// reproduce a result you liked
+i.voices.counterpoint("D F E D G F A G F E D", seed: 482113);
+
+// the last 20 results per instrument/group
+i.voices.harmony.history;
+i.voices.harmony.recall(3);    // send result #3 again
+i.voices.harmony.recall(-1);   // the one before the latest
+i.voices.harmony.next;         // regenerate the latest call
+
+// a new counterpoint every 16 beats
+i.every(16, { i.voices.harmony.next });
+
+```
+
+### Live mode
+
+In live mode the voices do not compute a phrase in advance. Each voice chooses its note at the moment it plays, from probabilities weighted by the rules, reacting to what was just played. It changes on every pass and can't look ahead, so it mostly follows the rules and cadences are best-effort:
+
+```SuperCollider
+
+i.voices.counterpoint("D F E D G F A G F E D", mode: \live);
+i.voices.harmonize("E D C D E E E", mode: \live);
+
+i.voices.harmony.last.report;  // how often the rules were kept so far
+
+```
+
+### Without instruments
+
+```SuperCollider
+
+r = I8THarmony.counterpoint("D F E D G F A G F E D", 3);
+r.voices;
+
+I8THarmony.voicelead([C(0,\M), C(5,\M), C(7,\M), C(0,\M)]).voices;
+I8THarmony.harmonize("E D C D E E E").chords;
+I8THarmony.cantus(10, \dorian).melody;
+
+// check any voices against the rules
+I8THarmony.check([[2, 5, 4, 2], [9, 12, 11, 9]]);   // -> parallel fifths
+
+```
+
+(The old `I8THarmony().generateVoicings` was removed: its output was effectively random.)
 
 
 
@@ -2769,33 +2918,6 @@ i.loop1.amp_(1, 1);
 
 // sequence volume (vol is alias)
 i.loop1.vol("1 0.5 0.75", 0);
-
-```
-
-
-## Harmony Generator
-
-`I8THarmony` generates multi-voice harmonies following basic counterpoint rules (e.g. no parallel fifths or octaves):
-
-```SuperCollider
-
-i = INSTRUMENT();
-
-h = I8THarmony();
-
-// generate voicings for 3 voices (default)
-v = h.generateVoicings;
-
-// generate voicings for 4 voices
-v = h.generateVoicings(4);
-
-// apply a scale
-h = v.collect(_.collect(Scale.minor.degrees.at(_)));
-
-// utility methods:
-h.getDirection(array, step);     // returns melodic direction: 1, 0, or -1
-h.getInterval(noteA, noteB);     // returns interval between two notes
-h.checkParallel(arr1, arr2, step); // checks for parallel motion
 
 ```
 

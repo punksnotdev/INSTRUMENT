@@ -1,0 +1,413 @@
+// Tests for I8THarmony (counterpoint, voice leading, harmonization, live mode, API).
+// Pure language: no server is booted or contacted. The API tests use a real Sequencer with a
+// stand-in `main` (its own TempoClock and a server stub that only runs bundle functions).
+// Run headless: QT_QPA_PLATFORM=offscreen sclang Tests/Harmony/runHarmonyTests.scd
+TestI8THarmony : UnitTest {
+
+	classvar <fux = "D F E D G F A G F E D";
+	classvar <major = "C E F G E A G E F E D C";
+	classvar <aeolian = "A C B D C E F E D C B A";
+	classvar clock; // one clock for all API tests, never stopped (stopping clocks right before exit can crash sclang)
+
+	var fakeMain, sequencer, wasPosting;
+
+	setUp {
+		wasPosting = I8THarmony.post;
+		I8THarmony.post = false;
+	}
+
+	tearDown {
+		I8THarmony.post = wasPosting;
+		fakeMain = nil;
+	}
+
+	// ------------------------------------------------------------ helpers
+
+	// independent of I8THarmony's own rule code: parallel/contrary perfects, dissonance against the bass,
+	// voice ranges. `voices` low -> high, rests skipped.
+	independentCheck {|voices, ranges|
+		var keep = (0..(voices[0].size - 1)).select {|s| voices.every {|v| v[s].isNumber } };
+		var vs = voices.collect {|v| v[keep] }, problems = List.new, n = keep.size;
+		n.do {|s|
+			(vs.size - 1).do {|k|
+				var ic = (vs[k + 1][s] - vs[0][s]).abs % 12;
+				if( [1, 2, 5, 6, 10, 11].includes(ic) ) { problems.add("dissonance step % voice %: ic %".format(s, k + 1, ic)) };
+			};
+			ranges !? {
+				vs.do {|v, i| if( (v[s] < ranges[i][0]) or: { v[s] > ranges[i][1] } ) { problems.add("range step % voice %".format(s, i)) } };
+			};
+			if( s > 0 ) {
+				vs.size.do {|i|
+					(vs.size - 1 - i).do {|kk|
+						var j = i + 1 + kk;
+						var a = (vs[j][s - 1] - vs[i][s - 1]).abs % 12, b = (vs[j][s] - vs[i][s]).abs % 12;
+						var moved = (vs[i][s] != vs[i][s - 1]) and: { vs[j][s] != vs[j][s - 1] };
+						if( moved and: { a == b } and: { (a == 0) or: { a == 7 } } ) {
+							problems.add("parallel % step % voices %-%".format(a, s, i, j));
+						};
+					};
+				};
+			};
+		};
+		^problems;
+	}
+
+	assertClean {|r, label|
+		var indep = this.independentCheck(r.voices, r.ctx[\ranges]);
+		this.assert(r.violations.isEmpty, "% : no rule violations %".format(label, r.violations.collect(_[\text])), false);
+		this.assert(r.relaxed.isEmpty, "% : nothing relaxed %".format(label, r.relaxed), false);
+		this.assert(indep.isEmpty, "% : independent check %".format(label, indep), false);
+		^(r.violations.isEmpty and: { indep.isEmpty });
+	}
+
+	makeMain {
+		fakeMain = (
+			clock: clock ?? { clock = TempoClock.new(2) },
+			server: (latency: 0.05, makeBundle: {|self, latency, func| func.value })
+		);
+		sequencer = Sequencer.new(fakeMain);
+		fakeMain[\sequencer] = sequencer;
+	}
+
+	makeInstrument {|name|
+		var inst = I8TInstrument.new;
+		inst.name = name;
+		inst.setupSequencer(sequencer);
+		^inst;
+	}
+
+	noteEvents {|inst|
+		^sequencer.sequencerTracks[inst.name].parameterTracks[\note].newSequenceInfo.asArray;
+	}
+
+	// ------------------------------------------------------------ counterpoint
+
+	test_fuxDorian_allVoiceCounts_aboveBelowMiddle {
+		var all = true;
+		[2, 3, 4].do {|nv|
+			[\below, \above, \middle].do {|cp|
+				4.do {|seed|
+					var r = I8THarmony.counterpoint(fux, nv, cantus: cp, seed: seed);
+					all = all and: { this.assertClean(r, "fux % voices cantus % seed %".format(nv, cp, seed)) };
+				};
+			};
+		};
+		this.assert(all, "Fux D-dorian: zero violations for 2-4 voices, cantus below/above/middle");
+	}
+
+	test_fuxDorian_twoVoices_classicShape {
+		var r = I8THarmony.counterpoint(fux, 2, seed: 11), cp = r.voices[1], cf = r.voices[0];
+		this.assertEquals(r.scale[\name], "D dorian", "scale inferred as D dorian");
+		this.assert([0, 7].includes((cp[0] - cf[0]).abs % 12), "starts on a perfect consonance");
+		this.assertEquals((cp.last - cf.last).abs % 12, 0, "ends on unison/octave");
+		this.assertEquals(cp[cp.size - 2] % 12, 1, "penultimate is the raised leading tone C#");
+		this.assertEquals(cp.last - cp[cp.size - 2], 1, "leading tone resolves up");
+	}
+
+	test_otherCantus_majorAndAeolian {
+		var all = true;
+		[major, aeolian].do {|m|
+			[2, 3, 4].do {|nv|
+				[\below, \above].do {|cp|
+					3.do {|seed|
+						all = all and: { this.assertClean(I8THarmony.counterpoint(m, nv, cantus: cp, seed: seed), "% %v %".format(m, nv, cp)) };
+					};
+				};
+			};
+		};
+		this.assert(all, "major and aeolian cantus: zero violations");
+	}
+
+	test_rangesAreRespected {
+		var r = I8THarmony.counterpoint(fux, 3, ranges: [[9, 21], [17, 31]], seed: 3);
+		this.assertClean(r, "explicit ranges");
+		this.assert(r.voices[1].every {|n| (n >= 9) and: { n <= 21 } }, "voice 1 inside [9, 21]");
+		this.assert(r.voices[2].every {|n| (n >= 17) and: { n <= 31 } }, "voice 2 inside [17, 31]");
+	}
+
+	test_seed_sameSeedSameResult_differentSeedsDiffer {
+		var a = I8THarmony.counterpoint(fux, 3, seed: 1234);
+		var b = I8THarmony.counterpoint(fux, 3, seed: 1234);
+		var others = (1..6).collect {|s| I8THarmony.counterpoint(fux, 3, seed: s).voices };
+		this.assertEquals(a.voices, b.voices, "same seed -> same voices");
+		this.assertEquals(a.seed, 1234, "result keeps its seed");
+		this.assertEquals(a.input, fux, "result keeps its input");
+		this.assert(others.asSet.size > 1, "different seeds give different results");
+		this.assert(I8THarmony.counterpoint(fux).seed.isNumber, "random seed is recorded");
+	}
+
+	test_restsPassThroughToAllVoices {
+		var r = I8THarmony.counterpoint("D F r E:2 D", 3, seed: 1);
+		r.voices.do {|v| this.assertEquals(v[2], \r, "rest at step 2") };
+		this.assertEquals(r.events(1)[3][\duration], 2.0, "durations follow the melody");
+		this.assertClean(r, "melody with a rest");
+	}
+
+	test_inputFormats {
+		var names = I8THarmony.counterpoint("D F E D", seed: 1).melody;
+		var numbers = I8THarmony.counterpoint([2, 5, 4, 2], seed: 1).melody;
+		var degrees = I8THarmony.counterpoint([0, 2, 1, 0], scale: "D dorian", degrees: true, seed: 1).melody;
+		var octaves = I8THarmony.counterpoint("D5 C5 E5 D5", seed: 1).melody;
+		this.assertEquals(names, [2, 5, 4, 2], "note names");
+		this.assertEquals(numbers, [2, 5, 4, 2], "semitone array");
+		this.assertEquals(degrees, [2, 5, 4, 2], "scale degrees in D dorian");
+		this.assertEquals(octaves, [14, 12, 16, 14], "note names with octaves");
+	}
+
+	test_scaleAndKeyResolution {
+		this.assertEquals(I8THarmony.resolveScale("D dorian")[\name], "D dorian");
+		this.assertEquals(I8THarmony.resolveScale(\dorian, "E")[\name], "E dorian");
+		this.assertEquals(I8THarmony.resolveScale(nil, "Dm")[\name], "D natural minor");
+		this.assertEquals(I8THarmony.resolveScale(nil, "Bb")[\name], "Bb major");
+		this.assertEquals(I8THarmony.resolveScale(Scale.phrygian, 4)[\name], "E phrygian");
+		this.assertEquals(I8THarmony.resolveScale(nil, nil, [0, 4, 5, 7, 4, 9, 7, 4, 5, 4, 2, 0])[\name], "C ionian", "infer major");
+		this.assertEquals(I8THarmony.resolveScale(nil, nil, [9, 0, 11, 9])[\name], "A aeolian", "infer minor");
+	}
+
+	test_fictaCanBeTurnedOff {
+		var r = I8THarmony.counterpoint(fux, 2, ficta: false, seed: 11);
+		this.assert(r.voices.flat.select(_.isNumber).every {|n| [1, 6, 8].includes(n % 12).not }, "no C#, F#, G# without ficta");
+		this.assertClean(r, "ficta: false");
+	}
+
+	test_phrygianHasNoFicta {
+		var r = I8THarmony.counterpoint("E C D C A A G E F E", 2, seed: 2);
+		this.assertEquals(r.scale[\name], "E phrygian");
+		this.assert(r.voices[1].every {|n| n % 12 != 3 }, "no D# in phrygian");
+		this.assertClean(r, "phrygian");
+	}
+
+	// ------------------------------------------------------------ generation
+
+	test_cantusGeneration_followsFuxRules {
+		8.do {|seed|
+			var r = I8THarmony.cantus(10, \dorian, seed: seed), v = r.voices[0];
+			var moves = v.differentiate.drop(1);
+			this.assertEquals(v.first, 2, "starts on D");
+			this.assertEquals(v.last, 2, "ends on D");
+			this.assertEquals(v[v.size - 2], 4, "2-1 ending");
+			this.assert(moves.every {|m| (m != 0) and: { [6, 9, 10, 11].includes(m.abs).not } and: { m.abs <= 12 } }, "no repeats or bad leaps %".format(v));
+			this.assert(v.occurrencesOf(v.maxItem) == 1, "single climax %".format(v));
+			this.assert(r.violations.isEmpty, "no violations");
+		};
+	}
+
+	test_generateCantusAndCounterpoint {
+		var r = I8THarmony.counterpoint(nil, 3, length: 9, seed: 7);
+		this.assertEquals(r.steps, 9, "generated cantus has the requested length");
+		this.assertEquals(r.melody, r.args[\generatedCantus], "melody is the generated cantus");
+		this.assertClean(r, "generated");
+		this.assertEquals(I8THarmony.counterpoint(nil, 3, length: 9, seed: 7).voices, r.voices, "reproducible");
+	}
+
+	// ------------------------------------------------------------ voice leading / harmonize
+
+	test_voicelead_progressions {
+		var progs = [
+			[C(0, \M), C(5, \M), C(7, \M), C(0, \M)],
+			[C(0, \m), C(5, \m), C(7, \M7), C(8, \M), C(2, \dim), C(7, \M), C(0, \m)],
+			[C(0, \M), C(9, \m), C(2, \m7), C(7, \M7), C(0, \M)]
+		];
+		progs.do {|p, i|
+			[3, 4].do {|nv|
+				var r = I8THarmony.voicelead(p, nv, seed: i);
+				var indep = this.independentCheck(r.voices).reject {|s| s.beginsWith("dissonance") };
+				this.assert(r.violations.isEmpty, "progression % (%v): no violations %".format(i, nv, r.violations.collect(_[\text])), false);
+				this.assert(indep.isEmpty, "progression % (%v): no parallels %".format(i, nv, indep), false);
+				r.voices.flop.do {|notes, s|
+					var pcs = p[s].chord.collect {|n| n % 12 };
+					this.assert(notes.every {|n| pcs.includes(n % 12) }, "step %: chord tones only".format(s), false);
+				};
+			};
+		};
+		this.assert(true, "voicelead progressions checked");
+	}
+
+	test_voicelead_explicitInversionIsKept_nilIsFree {
+		var r = I8THarmony.voicelead([C(0, \M, 1), C(5, \M, 2), C(7, \M, 0), C(0, \M)], seed: 1);
+		this.assertEquals(r.voices[0][0] % 12, 4, "C/E: bass E");
+		this.assertEquals(r.voices[0][1] % 12, 0, "F/C: bass C");
+		this.assertEquals(r.voices[0][2] % 12, 7, "explicit root position G: bass G");
+		this.assert(C(0, \M).inversion.isNil, "C() without inversion leaves it free");
+		this.assertEquals(C(0, \M).chord, [0, 4, 7, 12], "C() without inversion still plays root position");
+		this.assertEquals(C(0, [4, 7, 11]).chord, [0, 4, 7, 11], "custom intervals (docs example)");
+	}
+
+	test_harmonize_majorAndMinor {
+		var a = I8THarmony.harmonize("E D C D E E E D D E G G E D C", seed: 1);
+		var b = I8THarmony.harmonize("A B C B A G# A", key: "Am", seed: 1);
+		[a, b].do {|r, i|
+			var indep = this.independentCheck(r.voices).reject {|s| s.beginsWith("dissonance") };
+			this.assert(r.violations.isEmpty, "harmonize %: no violations %".format(i, r.violations.collect(_[\text])));
+			this.assert(indep.isEmpty, "harmonize %: no parallels %".format(i, indep));
+			this.assertEquals(r.voices.last, r.melody, "melody is the top voice");
+			this.assertEquals(r.voices[0].last % 12, r.scale[\root], "ends with the tonic in the bass");
+		};
+	}
+
+	// ------------------------------------------------------------ rule checker / overrides
+
+	test_checker_catchesKnownBadExamples {
+		var has = {|voices, rule, args|
+			I8THarmony.performKeyValuePairs(\check, [\voices, voices] ++ (args ? [])).any {|v| v[\rule] == rule and: { v[\hard] } }
+		};
+		this.assert(has.([[0, 2, 0], [7, 9, 12]], \parallelFifths), "parallel fifths");
+		this.assert(has.([[0, 2, 0], [12, 14, 16]], \parallelOctaves), "parallel octaves");
+		this.assert(has.([[12, 5], [24, 29]], \parallelOctaves), "contrary octaves");
+		this.assert(has.([[0, 0, 0], [12, 14, 12]], \dissonance), "major second against the bass");
+		this.assert(has.([[0, 0, 0], [12, 17, 12]], \dissonance), "fourth against the bass");
+		this.assert(has.([[0, 2, 0], [4, 9, 12]], \hiddenPerfects), "hidden fifth (similar motion into a 5th)");
+		this.assert(has.([[0, 2, 0], [9, 3, 12]], \badLeaps, [\cantus, 0]), "tritone leap");
+		this.assert(has.([[0, 5, 4, 2, 0], [4, 7, 7, 11, 12]], \cadence, [\cantus, 0, \scale, "C major"]).not, "proper cadence passes");
+		this.assert(has.([[2, 4, 2], [9, 7, 14]], \cadence, [\cantus, 0, \scale, "D dorian"]), "missing cadence");
+		this.assert(has.([[7, 9, 12], [0, 4, 0]], \crossing).not, "voices are sorted (low -> high) before checking");
+		this.assert(has.([[0, 4, 7], [7, 9, 4]], \crossing), "voice crossing");
+		this.assert(I8THarmony.check(I8THarmony.counterpoint(fux, 3, seed: 5).voices, cantus: 0, scale: "D dorian").select(_[\hard]).isEmpty,
+			"generated output passes the public checker");
+	}
+
+	test_overrides_takeEffect {
+		var fifths = {|r| r.hits.count {|h| h[\rule] == \parallelFifths } };
+		var r = I8THarmony.counterpoint(fux, 2, rules: (parallelFifths: -10, perfectInterior: false), seed: 1);
+		var bad = [[0, 2, 0], [7, 9, 12]];
+		this.assert(fifths.(r) > 0, "a negative weight asks for parallel fifths (% found)".format(fifths.(r)));
+		this.assert(I8THarmony.check(bad, rules: (parallelFifths: false)).any {|v| v[\rule] == \parallelFifths }.not,
+			"parallelFifths: false -> not reported");
+		this.assert(I8THarmony.check(bad, rules: (parallelFifths: \soft)).any {|v| v[\rule] == \parallelFifths and: { v[\hard].not } },
+			"parallelFifths: \\soft -> reported as soft");
+		this.assert(I8THarmony.counterpoint(fux, 2, rules: (stepwise: 0, leapRecovery: false), seed: 1).ctx[\modes][\stepwise].isNil,
+			"weight 0 turns a rule off");
+		this.assert(I8THarmony.counterpoint(fux, 2, rules: (unison: \hard), seed: 1).ctx[\modes][\unison] == \hard,
+			"a soft rule can be made hard");
+	}
+
+	test_strictness_and_relaxation {
+		var r = I8THarmony.counterpoint(fux, 2, strictness: 0.5, seed: 1);
+		var impossible;
+		this.assert(r.ctx[\modes][\cadence] != \hard, "strictness 0.5 turns tier-2 rules into penalties");
+		this.assert(r.ctx[\modes][\parallelFifths] == \hard, "strictness 0.5 keeps the core rules hard");
+		// a counterpoint voice squeezed into one note cannot follow the rules: relax and still answer
+		impossible = I8THarmony.counterpoint(fux, 2, ranges: [[9, 9]], seed: 1);
+		this.assert(impossible.relaxed.notEmpty, "relaxed rules are reported");
+		this.assertEquals(impossible.voices[1].size, 11, "a best attempt is returned");
+		this.assert(impossible.violations.notEmpty, "the broken rules are listed");
+	}
+
+	// ------------------------------------------------------------ live mode
+
+	test_liveMode_mostlyRuleAbiding {
+		var stats = [2, 3, 4].collect {|nv|
+			var live = I8THarmony.counterpoint(fux, nv, mode: \live, seed: nv);
+			var st = live.simulate(40);
+			"  live % voices: % of % steps clean, violations %".format(nv, st[\cleanSteps], st[\steps], st[\violations]).postln;
+			st
+		};
+		stats.do {|st| this.assert(st[\cleanRatio] >= 0.85, "live mode clean ratio % >= 0.85".format(st[\cleanRatio].round(0.001))) };
+	}
+
+	test_liveMode_notesAreChosenAtPlayTime {
+		var live = I8THarmony.counterpoint(fux, 2, mode: \live, seed: 1);
+		var ev = live.events(1), passes;
+		this.assert(ev[0][\val].isKindOf(I8THarmonyLiveNote), "voice events carry live notes");
+		this.assertEquals(live.events(0).collect(_[\val]), [2, 5, 4, 2, 7, 5, 9, 7, 5, 4, 2], "melody stays fixed");
+		passes = 6.collect { ev.collect {|e| e[\val].asFloat } };
+		this.assert(passes.every {|p| p.every(_.isNumber) }, "live notes become numbers");
+		this.assert(passes.asSet.size > 1, "each pass is chosen anew");
+		this.assert(live.lastPass.notNil, "the last pass can be inspected");
+		// contract with the note pipeline: parseNote falls back to asFloat for non-strings
+		this.assert(I8TInstrument.new.parseNote(ev[0][\val]).isNumber, "I8TInstrument:parseNote resolves a live note");
+	}
+
+	// ------------------------------------------------------------ live-coding API
+
+	test_api_instrumentAgainstTrack {
+		var cantus, alto, r, events;
+		this.makeMain;
+		cantus = this.makeInstrument(\cantusT);
+		alto = this.makeInstrument(\altoT);
+		cantus.note(fux);
+		r = alto.counterpoint(cantus, seed: 5);
+		events = this.noteEvents(alto);
+		this.assertEquals(events.size, 11, "alto got 11 notes");
+		this.assertEquals(events.collect(_[\val]), r.voices[1], "alto plays the counterpoint voice");
+		this.assertEquals(r.melody, [2, 5, 4, 2, 7, 5, 9, 7, 5, 4, 2], "melody read from the cantus track");
+		this.assertClean(r, "instrument vs track");
+	}
+
+	test_api_octaveCompensation {
+		var cantus, alto, r;
+		this.makeMain;
+		cantus = this.makeInstrument(\cantusO);
+		alto = this.makeInstrument(\altoO);
+		cantus.octave = 5;
+		cantus.note(fux);
+		r = alto.counterpoint(cantus, seed: 5);
+		this.assertEquals(this.noteEvents(alto).collect(_[\val]), r.voices[1] + 12, "alto at octave 4 is shifted up to match a cantus at octave 5");
+	}
+
+	test_api_severalVoicesOnOneInstrumentBecomeChords {
+		var cantus, pad, r, events;
+		this.makeMain;
+		cantus = this.makeInstrument(\cantusC);
+		pad = this.makeInstrument(\padC);
+		cantus.note(fux);
+		r = pad.counterpoint(cantus, voices: 3, seed: 2);
+		events = this.noteEvents(pad);
+		this.assert(events.every {|e| e[\val].isArray and: { e[\val].size == 2 } }, "chords of the 2 counterpoint voices");
+	}
+
+	test_api_groupSpreadsMelodyAndVoices {
+		var g, a, b, c, r;
+		this.makeMain;
+		a = this.makeInstrument(\gA); b = this.makeInstrument(\gB); c = this.makeInstrument(\gC);
+		g = InstrumentGroup.new;
+		g.put(\v2, b); g.put(\v1, a); g.put(\v3, c);
+		r = g.counterpoint("D F E D G F A G F E D", seed: 3);
+		this.assertEquals(r.numVoices, 3, "3 members -> melody + 2 voices");
+		this.assertEquals(this.noteEvents(a).collect(_[\val]), r.melody, "first member (by key) plays the melody");
+		this.assertEquals(this.noteEvents(b).collect(_[\val]), r.counterpoints[0], "second member: lower counterpoint");
+		this.assertEquals(this.noteEvents(c).collect(_[\val]), r.counterpoints[1], "third member: upper counterpoint");
+		r = g.voicelead([(val: C(0, \M), duration: 2), C(5, \M), C(7, \M), C(0, \M)], seed: 1);
+		this.assertEquals(this.noteEvents(a).collect(_[\duration]), [2.0, 1.0, 1.0, 1.0], "voicelead durations");
+		this.assertEquals(this.noteEvents(a).collect(_[\val]), r.voices[0], "voicelead: first member gets the bass");
+		r = g.harmonize("E D C D C", seed: 1);
+		this.assertEquals(this.noteEvents(a).collect(_[\val]), r.melody, "harmonize: first member gets the melody");
+	}
+
+	test_api_historyRecallNext {
+		var alto, r1, r2, r3, h;
+		this.makeMain;
+		alto = this.makeInstrument(\altoH);
+		r1 = alto.counterpoint(fux, seed: 1);
+		r2 = alto.counterpoint(fux, seed: 2);
+		h = alto.harmony;
+		this.assertEquals(h.size, 2, "two results stored");
+		this.assertEquals(h.last, r2, "latest is last");
+		this.assertEquals(h.at(-1), r1, "relative access");
+		this.assertEquals(h.at(r1.id), r1, "access by id");
+		h.recall(r1.id);
+		this.assertEquals(this.noteEvents(alto).collect(_[\val]), r1.voices[1], "recall re-sends an older result");
+		r3 = h.next;
+		this.assertEquals(h.size, 3, "next adds a new result");
+		this.assert(r3.seed != r2.seed, "next uses a new seed");
+		this.assertEquals(r3.input, fux, "next keeps the input");
+		r3.speed(2);
+		this.assertEquals(this.noteEvents(alto).first[\duration], 0.5, "speed is forwarded to the pattern");
+		this.assertEquals(h.next.playSpeed, 2, "speed is kept by next");
+		this.assertEquals(this.noteEvents(alto).first[\duration], 0.5, "speed re-applied after next");
+		25.do {|i| alto.counterpoint(fux, seed: i) };
+		this.assertEquals(h.size, I8THarmony.historySize, "history is capped");
+	}
+
+	test_api_generateAndLiveOnGroup {
+		var g, a, b, r;
+		this.makeMain;
+		a = this.makeInstrument(\lA); b = this.makeInstrument(\lB);
+		g = InstrumentGroup.new;
+		g.put(\a, a); g.put(\b, b);
+		r = g.counterpoint(length: 8, seed: 4);
+		this.assertEquals(this.noteEvents(a).size, 8, "generated cantus sent to the first member");
+		r = g.counterpoint(fux, mode: \live, seed: 4);
+		this.assert(this.noteEvents(b).every {|e| e[\val].isKindOf(I8THarmonyLiveNote) }, "live notes sent to the second member");
+	}
+}

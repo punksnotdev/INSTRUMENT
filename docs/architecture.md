@@ -51,7 +51,7 @@ I8TFXChain : Event (dictionary of FX synths on a channel)
 I8TFolder : Event (hierarchical SynthDef organization)
 I8TSynthLoader (loads SynthDefs from disk)
 I8TChord / C (chord representation with inversions)
-I8THarmony (voice-leading generation)
+I8THarmony (counterpoint, voice leading, harmonization; results: I8THarmonyResult / I8THarmonyLive)
 ```
 
 ---
@@ -212,13 +212,32 @@ and executed at beat boundaries.
 
 ### 8. Music Theory
 
-- `I8TChord` / `C`: Chord construction with type, inversion, added intervals
+- `I8TChord` / `C`: Chord construction with type, inversion, added intervals.
+  Roots are semitones relative to the instrument's octave (like `.note` values);
+  `.chord` returns the ascending notes.
   ```supercollider
-  C(60, \M7);        // C major 7th
-  C(60, \m, 1);      // C minor, 1st inversion
-  C(60, [0,4,7,11]); // Custom intervals
+  C(0, \M7);        // C dominant 7th (major triad + minor 7th); C(0, \Mmaj7) is the major 7th
+  C(0, \m, 1);      // C minor, 1st inversion
+  C(0, [4,7,11]);   // custom intervals above the root (the root is added): C E G B
+  C(0, \m);         // no inversion given: plays root position, I8THarmony voicelead may pick one
   ```
-- `I8THarmony`: Voice-leading generation avoiding parallel 5ths/octaves
+- `I8THarmony` (`Classes/Harmony/`): rule-based harmony, pure language.
+  - First-species counterpoint against a melody (`counterpoint`), voice leading of `C()`
+    progressions (`voicelead`), melody harmonization (`harmonize`) and Fux-style cantus
+    generation (`cantus`).
+  - Each rule is hard or soft and can be overridden per call (`rules:`, `strictness:`).
+    `I8THarmony.check` reports violations.
+  - Search: candidate verticals per step, filtered by the single-step hard rules; a backward
+    pass prunes verticals that can't reach the end without breaking a two-step hard rule; then
+    seeded weighted random walks, keeping the cheapest. A strict solution is always found when
+    one exists. Otherwise the hard rules are relaxed tier by tier, with a warning.
+  - Live mode (`I8THarmonyLive`) chooses each vertical at play time through
+    `I8THarmonyLiveNote` values, which instruments resolve via `parseNote` -> `asFloat`.
+  - Front end: `Sequenceable:counterpoint / voicelead / harmonize / harmony`
+    (`extSequenceableHarmony.sc`); results are sent with `.note(...)` and kept in a per-receiver
+    `I8THarmonyHistory`.
+  - Tests: `Tests/Harmony/TestI8THarmony.sc`, run headless with
+    `sclang Tests/Harmony/runHarmonyTests.scd` (no server).
 
 ---
 
@@ -265,7 +284,10 @@ Classes/
     I8TChannelGroup.sc      Channel container
     I8TFXChain.sc           FX chain dictionary
   Harmony/
-    I8THarmony.sc           Voice-leading
+    I8THarmony.sc           Counterpoint / voice-leading / harmonization engine, rules, scale lookup
+    I8THarmonyResult.sc     Result object + per-instrument history
+    I8THarmonyLive.sc       Live (play-time) mode
+    extSequenceableHarmony.sc  counterpoint / voicelead / harmonize / harmony on instruments and groups
   Utilities/
     I8TSynthLoader.sc       SynthDef loader
     I8TFolder.sc            Hierarchical SynthDef organization
