@@ -14,6 +14,8 @@ InstrumentGroup : Sequenceable
 
 	var <groupFx;
 
+	var <scaleOverride;
+
 	*new {
 		^super.new.init;
 	}
@@ -113,6 +115,25 @@ InstrumentGroup : Sequenceable
 			};
 		});
 		octave = value_;
+	}
+
+
+	// i.g.scale = \dorian / i.g.key = 'Dm': pushed to every member (like octave). nil: members inherit again
+	scale_ {|spec|
+		this.collect({|item|
+			if( (item.isKindOf(I8TInstrument)) || (item.isKindOf(InstrumentGroup))) {
+				item.scale_(spec);
+			};
+		});
+		scaleOverride = I8TScale.mergeSpecs(scaleOverride, spec);
+	}
+	key_ {|spec| this.scale_(spec) }
+
+	scale { ^I8TScale.global.applySpec(scaleOverride).live_(true) }
+	key { ^this.scale }
+	keyRoot { ^this.scale.root }
+	scaleIfSet {
+		^(scaleOverride.notNil or: { I8TScale.globalIsSet }).if({ this.scale }, { nil });
 	}
 
 
@@ -401,6 +422,12 @@ InstrumentGroup : Sequenceable
 				},
 				\octave, {
 					this.octave_(value.val.asInteger);
+				},
+				\key, {
+					if( value.val != \r ) { this.key_(value.val) };
+				},
+				\scale, {
+					if( value.val != \r ) { this.scale_(value.val) };
 				},
 				\clock, {
 					this.clock_(value.val.asFloat);

@@ -158,6 +158,9 @@ Sequenceable : I8TNode
 	note_ {|pattern,test| this.note(pattern,test); }
 	note {|pattern,test| this.seq(\note,pattern,test); }
 
+	degree_ {|pattern,test| this.degree(pattern,test); }
+	degree {|pattern,test| this.seq(\degree,pattern,test); }
+
 	chord_ {|pattern,test| this.chord(pattern,test); }
 	chord {|pattern,test| this.seq(\chord,pattern,test); }
 
@@ -460,8 +463,9 @@ Sequenceable : I8TNode
 
 
 
+	// transpose the current pattern by n: semitones for notes, scale steps for degrees (accidentals kept)
 	transport {|n=0|
-		currentPatternEvent.transport(n);
+		currentPatternEvent.transport(n, currentParameter);
 		this.updateSequence();
 	}
 

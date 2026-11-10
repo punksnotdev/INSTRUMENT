@@ -87,7 +87,14 @@ PatternEvent : SequencerEvent
 
 
 
-	transport {|n=0|
+	transport {|n=0, parameter|
+		if( parameter == \degree ) {
+			pattern.pattern = pattern.pattern.collect({|e|
+				e.val = I8TScale.transposeDegreeToken(e.val, n);
+				e
+			});
+			^this
+		};
 		pattern.pattern = pattern.pattern.collect({|e|
 			if( ( e.val.asSymbol != \r ) && ((( e.val === "0" )||( e.val === "0.0" )) || ( e.val.asInteger != 0 ) )) {
 				e.val = e.val.asFloat+n;

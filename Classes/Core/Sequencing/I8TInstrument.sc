@@ -11,6 +11,7 @@ I8TInstrument : Sequenceable
 	var <>synths;
 	var <>volume;
 	var <>octave;
+	var <scaleOverride; // own scale parts (root and/or mode) over the global scale; nil = inherit
 	var <main;
     var <>channel;
 	// var synthGroup;
@@ -53,63 +54,41 @@ I8TInstrument : Sequenceable
 		^parameters_array
 	}
 
+	// note name or number -> semitones (C-relative, octave 4 = 0). Non-strings fall back to raw.asFloat.
 	parseNote {|raw|
-		var noteStrings = ['A','B','C','D','E','F','G'];
-		var notes = (
-			'Cb': -1,
-			'C': 0,
-			'C#': 1,
-			'Db': 1,
-			'D': 2,
-			'D#': 3,
-			'Eb': 3,
-			'E': 4,
-			'E#':5,
-			'F': 5,
-			'Gb': 6,
-			'G': 7,
-			'G#': 8,
-			'Ab': 8,
-			'A': 9,
-			'A#': 10,
-			'Bb': 10,
-			'B': 11,
-			'B#': 12
-		);
-		var noteNumber = 4;
-		var noteName = "";
-		var note;
+		^I8TScale.parseNote(raw);
+	}
 
-		if( raw.isKindOf(String) || raw.isKindOf(Symbol), {
-			var str = raw.asString;
-			if( (str.size > 0) && (noteStrings.includes(str[0].asString.toUpper.asSymbol) == true), {
-				str.do({|c|
-					if(c.isDecDigit, {
-						noteNumber = c.asString.asInteger;
-					}, {
-						if( noteName.size == 0, {
-							noteName = noteName ++ c.asString.toUpper;
-						}, {
-							noteName = noteName ++ c.asString;
-						});
-					});
-				});
+	// ------------------------------------------------------------ scale / key
 
-				note = notes[noteName.asSymbol];
+	// the effective scale (own parts over the global scale); `live` so lazy chords made from it follow the player
+	scale {
+		^I8TScale.global.applySpec(scaleOverride).live_(true);
+	}
+	key { ^this.scale }
 
-				if( note.notNil, {
-					note = (note + ((noteNumber-4)*12)).asInteger;
-				}, {
-					note = 0;
-				});
-			}, {
-				note = raw.asFloat.min(128);
-			});
-		}, {
-			note = raw.asFloat.min(128);
-		});
+	// i.x.scale = \dorian (mode only), i.x.key = 'Dm' (root + mode), i.x.key = 'D' (D major), nil = inherit again
+	scale_ {|spec|
+		scaleOverride = I8TScale.mergeSpecs(scaleOverride, spec);
+	}
+	key_ {|spec| this.scale_(spec) }
 
-		^note;
+	keyRoot { ^this.scale.root }
+
+	// the effective scale if anything (this instrument, its group or the global key) set one, else nil
+	scaleIfSet {
+		^(scaleOverride.notNil or: { I8TScale.globalIsSet }).if({ this.scale }, { nil });
+	}
+
+	// a sequenced value -> semitones above C (key root included, octave not), or nil for a rest.
+	// kind: \note, \degree or \chord (see I8TScale:*pitchesFor)
+	resolvePitches {|val, kind = \note|
+		^I8TScale.pitchesFor(val, kind, I8TScale.global.applySpec(scaleOverride));
+	}
+
+	// ... plus the octave: MIDI note numbers
+	midiNotesFor {|val, kind = \note|
+		^this.resolvePitches(val, kind) !? {|p| p + (octave * 12) };
 	}
 
 

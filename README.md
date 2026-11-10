@@ -566,6 +566,130 @@ i.chords.note([
 
 ```
 
+## Scales and keys
+
+INSTRUMENT has a global key and scale, which instruments and groups can override. Nothing changes until you set one: the default key is C, so existing patches sound exactly the same.
+
+```supercollider
+i.key = 'Dm';          // D minor (aeolian): root and mode
+i.key = 'D';           // a bare root means major
+i.scale = \dorian;     // change only the mode, keep the root -> D dorian
+i.key = 'D dorian';    // root + mode in one go; also 'D_dorian' or \d_dorian
+i.scale = Scale.hijazKar;          // any SC Scale object or Scale name
+i.scale = [0, 2, 3, 7, 8];          // a custom scale (semitones above the root)
+i.key = nil;           // back to C major (unset)
+
+i.key;                 // -> I8TScale(D dorian)
+```
+
+Accepted keys: `'C'`, `'Dm'`, `'F#m'`, `'Bb'`, `'Ebmaj'`, `'A minor'`, `'D dorian'`, `'D_dorian'`, `\d_dorian`, and any name in `Scale.names`. `scale` and `key` are reserved: you can't name an instrument `i.scale` or `i.key`.
+
+### Key and note numbers
+
+The key root moves numeric notes. Note names stay absolute:
+
+```supercollider
+i.key = 'D';
+i.bass.note("0 4 7");       // D F# A   (numbers + 2)
+i.bass.note("C Eb G");      // C Eb G   (names don't move)
+```
+
+### Scale degrees: `.degree`
+
+`.degree` plays scale degrees through the current scale. Degrees are 0-based: 0 is the root.
+
+```supercollider
+i.key = 'Dm';
+i.bass.degree("0 2 4 7");       // D F A D5
+i.bass.degree("-1 0 7 14");     // below the root, root, one octave up, two octaves up
+i.bass.degree("2b 3# 6bb");     // accidentals are suffixes: b lowers, # raises
+i.bass.degree("0,2,4  3,5,7");  // degree chords (comma, no spaces)
+i.bass.degree([0, 2, 4]);       // arrays work too
+i.bass.degree("0 2.5 4");       // decimals move between neighbouring steps (microtonal)
+i.bass.degree("0 2 4").transport(1);  // diatonic transposition; accidentals are kept
+```
+
+Past the end of the scale, degrees wrap up an octave (7 in a 7-note scale, 5 in a pentatonic). Negative degrees go down. Note names inside a degree pattern stay absolute.
+
+### Per instrument and per group
+
+```supercollider
+i.key = 'Dm';
+i.bass.scale = \phrygian;  // own mode, global root: D phrygian. Follows i.key changes
+i.lead.key = 'F';          // own root + mode: F major. Ignores i.key
+i.lead.key = nil;          // inherit the global key again
+i.voices.key = 'G';        // a group pushes its key to every member (like .octave)
+```
+
+### `i.scale.dorian([0,1,3])`
+
+A mode name on a scale converts degrees into frozen semitones above the current root. Use the result with `.note`, which adds the key:
+
+```supercollider
+i.scale.dorian([0, 1, 3]);        // -> [0, 2, 5]
+i.bass.note(i.scale.dorian([0, 1, 3, 4]));
+i.scale.dorian;                   // no argument: the current root with that mode, as a scale
+```
+
+### Chords from the scale
+
+```supercollider
+i.key = 'C';
+// roman numerals, in .chord, .note or .degree strings ...
+i.pad.chord("ii7 V7 I:2");
+i.pad.chord("I vi IV V7  bVII IV I");
+i.pad.chord("V7/V V7 I");          // applied chord
+i.pad.chord("I^1 IV^2 V7^3 I");    // ^n = inversion
+// ... or as C(...)
+i.pad.note([C(\ii), C(\V7, 1), C(\I)]);
+// diatonic chords by degree: stacked thirds in the current scale
+i.pad.note([i.scale.chord(1), i.scale.chord(4, 4), i.scale.chord(0, 3, 1)]);
+// chord(degree, size = 3 (triad), 4 (7th), 5 (9th); inversion; add: extra scale steps above the root)
+i.scale.chord(0, 3, 0, [8]);         // triad + 9th
+```
+
+Roman numerals and `i.scale.chord(...)` are resolved **when they play**, so they follow key changes. `C(0,\m)` and the other plain chords are note numbers, and they move with the key like any `.note` number.
+
+Supported roman numerals:
+
+| part | meaning |
+|---|---|
+| `I II III IV V VI VII` / `i ii ...` | the scale degree. UPPER case = major third, lower case = minor third |
+| `b`, `#` before the numeral | lower or raise the root by a semitone (`bVII`, `bVI`, `#ivo`) |
+| *(nothing)* | triad |
+| `7` | minor 7th on top: `V7` = dominant, `ii7` = minor 7th |
+| `maj7`, `M7` | major 7th (`Imaj7`, `IVM7`) |
+| `m`, `m7`, `M` | force a minor or major triad / minor 7th |
+| `o`, `dim` / `o7`, `dim7` | diminished triad / diminished 7th (`viio`, `viio7`) |
+| `ø`, `ø7`, `m7b5` | half-diminished (`viiø7`, `viim7b5`) |
+| `+`, `aug`, `+7` | augmented / augmented 7th |
+| `9`, `maj9` | 9th chords |
+| `sus2`, `sus4`, `sus`, `7sus4` | suspended |
+| `^1`, `^2`, ... | inversion |
+| `X/Y` | applied chord: X of the major key on Y (`V7/V`, `viio7/ii`). `IV/V` therefore means IV of V (= I), not F over G |
+
+The root is the scale's degree, so in A minor `III` is C and `VII` is G. The quality comes from the case and the suffix: `V7` in A minor is E7. Chords are voiced in close position from the root, without doubling. Roman numerals are meant for 7-note scales.
+
+### Changing the key while playing
+
+Key changes apply immediately, from the next note. Keys can also be sequenced:
+
+```supercollider
+// per instrument (like \octave)
+i.bass.seq(\key, "Dm:2 G C F");
+i.bass.seq(\scale, ['D dorian', 'D phrygian']);
+
+// global key progression: every instrument without its own key follows it
+i.seq(\key, "Dm:2 Gm:2 C F").speed(1/4);
+i.conductor.rm(\key);      // remove it  (i.conductor.stop / .play too)
+```
+
+Inside pattern strings, `p`, `f` and `x` are pattern operators. Write mode names that contain them (`phrygian`, `mixolydian`, `minorPentatonic`), and lower-case `f` roots, as an array: `['F#m', 'E phrygian']`.
+
+### Harmony module
+
+`counterpoint`, `harmonize` and `cantus` use, in order: their own `scale:`/`key:` arguments, then the instrument's or group's scale, then the global key, and only then infer the mode from the melody. When a track is used as the melody, it is read as it sounds (key and degrees included). Results sent to an instrument compensate for its key.
+
 ## Adding probability in sequences
 
 #### Maybe
@@ -2211,7 +2335,8 @@ i.choir.harmonize("A B C B A G# A", key: "Am");
 
 - `scale:` takes an SC Scale (`Scale.dorian`), a symbol (`\dorian`) or a string (`"D dorian"`, `"Dm"`, `"F#"`).
 - `key:` takes `"D"`, `"Dm"`, `'Bb'` or a pitch-class number.
-- Without them, the mode is inferred from the melody: its last note is taken as the final, and the reading with the fewest accidentals wins.
+- Without them, the instrument's or group's scale is used, or else the global `i.key` / `i.scale` (see [Scales and keys](#scales-and-keys)).
+- If no key is set anywhere, the mode is inferred from the melody: its last note is taken as the final, and the reading with the fewest accidentals wins.
 - In modes without a leading tone (dorian, mixolydian, aeolian), the note before the final is raised at the cadence (musica ficta). Turn this off with `ficta: false`.
 
 ### Rules

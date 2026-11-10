@@ -87,7 +87,10 @@ I8TPattern
 						patternValue;
 					}, {
 						if( patternValue.isKindOf(I8TChord), {
-							(val: patternValue.chord)
+							// scale-aware chords (C(\V7), i.scale.chord(1)) are resolved when they play
+							if( patternValue.isLazy,
+								{ (val: patternValue, duration: 1, amplitude: 0.5) },
+								{ (val: patternValue.chord) })
 						}, {
 							( val: patternValue, duration: 1, amplitude: 0.5 );
 						});

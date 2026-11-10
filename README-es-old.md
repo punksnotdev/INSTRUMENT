@@ -664,6 +664,112 @@ i.notes.chord([
 ```
 
 
+## Escalas y tonalidades
+
+INSTRUMENT tiene una tonalidad y una escala globales, que los instrumentos y grupos pueden sobrescribir. Nada cambia hasta que defines una: la tonalidad por defecto es Do (C), así que los patches existentes suenan exactamente igual.
+
+```supercollider
+i.key = 'Dm';          // Re menor (eólico): tónica y modo
+i.key = 'D';           // una tónica sola es mayor
+i.scale = \dorian;     // cambia sólo el modo y conserva la tónica -> Re dórico
+i.key = 'D dorian';    // tónica + modo; también 'D_dorian' o \d_dorian
+i.scale = Scale.hijazKar;          // cualquier Scale de SC o nombre de Scale
+i.scale = [0, 2, 3, 7, 8];          // escala propia (semitonos sobre la tónica)
+i.key = nil;           // vuelve a Do mayor (sin definir)
+```
+
+Se aceptan: `'C'`, `'Dm'`, `'F#m'`, `'Bb'`, `'Ebmaj'`, `'A minor'`, `'D dorian'`, `'D_dorian'`, `\d_dorian` y cualquier nombre de `Scale.names`. Los nombres van en inglés y en notación de letras. `scale` y `key` están reservados: no se puede llamar `i.scale` ni `i.key` a un instrumento.
+
+### Tonalidad y números de nota
+
+La tónica mueve las notas numéricas. Los nombres de nota quedan absolutos:
+
+```supercollider
+i.key = 'D';
+i.bass.note("0 4 7");       // Re Fa# La  (números + 2)
+i.bass.note("C Eb G");      // Do Mib Sol (los nombres no se mueven)
+```
+
+### Grados de la escala: `.degree`
+
+`.degree` toca grados de la escala actual. Se cuentan desde 0: 0 es la tónica.
+
+```supercollider
+i.key = 'Dm';
+i.bass.degree("0 2 4 7");       // Re Fa La Re5
+i.bass.degree("-1 0 7 14");     // bajo la tónica, tónica, una octava arriba, dos octavas arriba
+i.bass.degree("2b 3# 6bb");     // alteraciones como sufijo: b baja, # sube
+i.bass.degree("0,2,4  3,5,7");  // acordes de grados (coma, sin espacios)
+i.bass.degree([0, 2, 4]);       // también con arreglos
+i.bass.degree("0 2.5 4");       // decimales: entre dos grados vecinos (microtonal)
+i.bass.degree("0 2 4").transport(1);  // transporte diatónico; conserva las alteraciones
+```
+
+Al pasar el final de la escala se sube una octava (7 en una escala de 7 notas, 5 en una pentatónica). Los grados negativos bajan.
+
+### Por instrumento y por grupo
+
+```supercollider
+i.key = 'Dm';
+i.bass.scale = \phrygian;  // modo propio sobre la tónica global: Re frigio. Sigue los cambios de i.key
+i.lead.key = 'F';          // tónica y modo propios: Fa mayor. Ignora i.key
+i.lead.key = nil;          // vuelve a heredar la tonalidad global
+i.voices.key = 'G';        // un grupo pasa su tonalidad a todos sus miembros (como .octave)
+```
+
+### `i.scale.dorian([0,1,3])`
+
+Un nombre de modo sobre una escala convierte grados en semitonos fijos sobre la tónica actual. Se usan con `.note`, que suma la tonalidad:
+
+```supercollider
+i.scale.dorian([0, 1, 3]);        // -> [0, 2, 5]
+i.bass.note(i.scale.dorian([0, 1, 3, 4]));
+i.scale.dorian;                   // sin argumento: la escala con ese modo
+```
+
+### Acordes de la escala
+
+```supercollider
+i.key = 'C';
+i.pad.chord("ii7 V7 I:2");          // números romanos en .chord, .note o .degree
+i.pad.chord("V7/V V7 I");           // dominante secundaria
+i.pad.chord("I^1 IV^2 V7^3 I");     // ^n = inversión
+i.pad.note([C(\ii), C(\V7, 1), C(\I)]);
+i.pad.note([i.scale.chord(1), i.scale.chord(4, 4)]);  // acordes diatónicos por grado
+// chord(grado, tamaño = 3 (tríada), 4 (séptima), 5 (novena); inversión; add: grados extra sobre la fundamental)
+```
+
+Los números romanos y `i.scale.chord(...)` se resuelven **al sonar**, así que siguen los cambios de tonalidad. `C(0,\m)` y los demás acordes normales son números de nota: se mueven con la tonalidad como cualquier número de `.note`.
+
+Números romanos:
+- `I`...`VII` en MAYÚSCULA = tercera mayor; en minúscula = tercera menor. La fundamental es el grado de la escala (en La menor, `III` = Do y `VII` = Sol).
+- `b` o `#` antes del número bajan o suben la fundamental (`bVII`, `#ivo`).
+- Sufijos:
+  - `7`: séptima menor (`V7` = dominante, `ii7` = menor 7).
+  - `maj7`, `M7`: séptima mayor.
+  - `m`, `m7`, `M`: fuerzan tríada menor, menor 7 o tríada mayor.
+  - `o`, `dim`, `o7`, `dim7`: disminuido, disminuido 7.
+  - `ø`, `ø7`, `m7b5`: semidisminuido.
+  - `+`, `aug`, `+7`: aumentado.
+  - `9`, `maj9`: novenas.
+  - `sus2`, `sus4`, `sus`, `7sus4`: suspendidos.
+- `^n` = inversión.
+- `X/Y` = acorde aplicado: X de la tonalidad mayor de Y (`V7/V`). `IV/V` es IV de V (= I), no Fa sobre Sol.
+- Posición cerrada desde la fundamental, sin duplicar notas. Pensado para escalas de 7 notas.
+
+### Cambiar la tonalidad en vivo
+
+Los cambios se aplican de inmediato, desde la siguiente nota. La tonalidad también se puede secuenciar:
+
+```supercollider
+i.bass.seq(\key, "Dm:2 G C F");            // por instrumento (como \octave)
+i.seq(\key, "Dm:2 Gm:2 C F").speed(1/4);   // progresión global: la siguen los instrumentos sin tonalidad propia
+i.conductor.rm(\key);                      // quitarla (también i.conductor.stop / .play)
+```
+
+Dentro de los patrones de texto, `p`, `f` y `x` son operadores. Para modos que los contienen (`phrygian`, `mixolydian`) o tónicas con `f` minúscula, usa un arreglo: `['F#m', 'E phrygian']`.
+
+
 ## Armonía y contrapunto
 
 INSTRUMENT puede escribir contrapunto contra una melodía, conducir las voces de una progresión de acordes, armonizar melodías e inventar un cantus firmus. Sigue las reglas clásicas del contrapunto de primera especie (nota contra nota):
@@ -734,7 +840,8 @@ i.voces.harmonize("A B C B A G# A", key: "Am");
 
 - `scale:` acepta un `Scale` de SC (`Scale.dorian`), un símbolo (`\dorian`) o un texto (`"D dorian"`, `"Dm"`).
 - `key:` acepta `"D"`, `"Dm"` o un número (clase de altura).
-- Sin ellos, el modo se deduce de la melodía: su última nota se toma como final, y gana la lectura con menos alteraciones.
+- Sin ellos se usa la escala del instrumento o del grupo, o si no la global (`i.key` / `i.scale`, ver *Escalas y tonalidades*).
+- Si no hay ninguna tonalidad definida, el modo se deduce de la melodía: su última nota se toma como final, y gana la lectura con menos alteraciones.
 - En los modos sin sensible (dórico, mixolidio, eólico), la nota anterior a la final se eleva en la cadencia (musica ficta). Se desactiva con `ficta: false`.
 
 ### Reglas

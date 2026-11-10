@@ -103,42 +103,14 @@ Proxy : I8TInstrument
 						this.fx_(value);
 					},
 					\octave, { octave = value.asFloat },
-					\note, {
-						var note = this.parseNote(value);
-					note = (octave*12)+note;
-					if( note.isKindOf(Collection), {
-						this.setChord(note);
-					}, {
-						if( (note >= 0) && (note < 128) ) {
-							proxy.set(\t_trig,1,\note,note.min(128),\freq,note.min(128).midicps);
-						};
-					});
-				},
+					\note, { this.playPitches(value, \note) },
+					\degree, { this.playPitches(value, \degree) },
 				\trigger, {
 					proxy.set(\t_trig,1,\amp,value.asFloat);
 				},
-				\chord, {
-					// ["chord",value].postln;
-					var chord = value;
-					if( chord.isKindOf(String), {
-						if( chord.includes($,), {
-							chord = chord.split($,);
-						}, {
-							if( chord.includes($ ), {
-								chord = chord.split($ );
-							});
-						});
-					});
-					if( chord.isKindOf(Array), {
-						chord = chord.collect({|n|
-							var note = this.parseNote(n);
-							((octave*12)+note).min(128);
-						});
-					}, {
-						chord = [((octave*12)+this.parseNote(chord)).min(128)];
-					});
-					this.setChord(chord);
-				},
+				\chord, { this.playPitches(value, \chord) },
+				\key, { if( value.notNil ) { this.key_(value) } },
+				\scale, { if( value.notNil ) { this.scale_(value) } },
 				{ // default:
 					proxy.set(parameter.asSymbol,this.coerceNumericValue(parameter, value));
 				}
@@ -483,6 +455,20 @@ Proxy : I8TInstrument
 			^defaultParameters[parameter.asSymbol];
 		};
 		^nil;
+	}
+
+	// note / degree / chord values -> the proxy (one note, or a chord through setChord)
+	playPitches {|value, kind|
+		var notes = this.midiNotesFor(value, kind);
+		if( notes.isNil ) { ^this };
+		if( (notes.size > 1) or: { kind == \chord } or: { value.isArray and: { value.isString.not } }, {
+			this.setChord(notes.collect(_.min(128)));
+		}, {
+			var note = notes[0];
+			if( (note >= 0) && (note < 128) ) {
+				proxy.set(\t_trig,1,\note,note.min(128),\freq,note.min(128).midicps);
+			};
+		});
 	}
 
 	// send a chord to the proxy: fills an array control (\notes, or an array-sized \note),

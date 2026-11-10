@@ -58,6 +58,8 @@ I8TMain : Event
 
 	var <proxyspace;
 
+	var conductor;
+
 	*new {|server_,createNew=false|
 
 		if(( instance.isNil || createNew == true), {
@@ -375,6 +377,7 @@ I8TMain : Event
 					node.play;
 				};
 			});
+			if( conductor.notNil ) { conductor.play };
 			sequencer.play;
 
 		}, {
@@ -741,6 +744,27 @@ I8TMain : Event
 		this.tempo( bpm );
 	}
 
+	// ------------------------------------------------------------ scale / key (see I8TScale)
+
+	// i.key = 'Dm'; i.scale = \dorian; i.key = 'D dorian'; i.key = nil (back to C major, unset)
+	scale { ^I8TScale.current }
+	scale_ {|spec| I8TScale.setGlobal(spec) }
+	key { ^I8TScale.current }
+	key_ {|spec| I8TScale.setGlobal(spec) }
+
+	// global key/scale track: i.seq(\key, "Dm:2 G C F"). Returns the conductor (a Sequenceable).
+	seq {|parameter, pattern, test|
+		^this.conductor.seq(parameter, pattern, test);
+	}
+
+	conductor {
+		if( conductor.isNil ) {
+			conductor = I8TConductor.new;
+			if( sequencer.notNil ) { conductor.setupSequencer(sequencer) };
+		};
+		^conductor;
+	}
+
 	proxyspace_{|proxyspace_|
 
 		if( proxyspace_.isKindOf(ProxySpace)) {
@@ -754,7 +778,14 @@ I8TMain : Event
 	put {|key,something|
 
 		var item;
-		
+
+		if( [\scale, \key].includes(key) ) {
+			if( something.notNil ) {
+				"INSTRUMENT: '%' is reserved for the scale/key (i.% = ...). Choose another name for the instrument.".format(key, key).warn;
+			};
+			^nil
+		};
+
 		nextKey = key;
 
 		if( something.isNil, {

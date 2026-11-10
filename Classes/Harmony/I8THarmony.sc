@@ -212,8 +212,8 @@ I8THarmony {
 	*resolveScale {|scale, key, pitches, context|
 		var root, quality, degrees, name, s, parts, tokens, inferred = false, best;
 
-		// HOOK: when the global scale/key module exists, fall back to it here, e.g.
-		//   scale = scale ?? { context.tryPerform(\harmonyScale) }; key = key ?? { ... };
+		// explicit args win, then the instrument/group/global scale (I8TScale), then inference from `pitches`
+		#scale, key = this.prScaleFallback(scale, key, context);
 
 		parts = this.prParseKey(key);
 		root = parts[0]; quality = parts[1];
@@ -268,6 +268,19 @@ I8THarmony {
 			name: "% %".format(this.noteName(root), name.asString.toLower),
 			inferred: inferred
 		);
+	}
+
+	// Fill in a missing scale/key from `context` (an instrument or group: its own scale, its group's or the
+	// global one) or from the global key (i.key / i.scale), but only if something actually set one.
+	//   no scale, no key  -> the whole context scale
+	//   scale, no key     -> the context root (a scale spec with its own root, e.g. "D dorian", still wins)
+	//   key given         -> unchanged
+	*prScaleFallback {|scale, key, context|
+		var s;
+		if( key.notNil ) { ^[scale, key] };
+		s = context.notNil.if({ context.tryPerform(\scaleIfSet) }, { I8TScale.globalIfSet });
+		if( s.isNil ) { ^[scale, key] };
+		^[scale ?? { s.harmonySpec }, s.root];
 	}
 
 	*noteName {|pc|
@@ -393,14 +406,26 @@ I8THarmony {
 
 	// the current note timeline of another track (repeats and speeds applied)
 	*prReadTrack {|track|
-		var st, pt, info, events = List.new;
+		var st, pt, info, events = List.new, kind = \note;
 		st = track.sequencer !? {|s| s.sequencerTracks[track.name] };
 		pt = st !? {|t| t.parameterTracks[\note] };
 		info = pt !? {|p| p.newSequenceInfo };
 		if( info.isNil or: { info.size == 0 } ) {
+			pt = st !? {|t| t.parameterTracks[\degree] };
+			info = pt !? {|p| p.newSequenceInfo };
+			kind = \degree;
+		};
+		if( info.isNil or: { info.size == 0 } ) {
 			Error("I8THarmony: % has no notes sequenced".format(track.name)).throw;
 		};
-		info.do {|e| events.add(e) };
+		// values as the track plays them (its key root, scale degrees, roman numerals), in semitones above C
+		info.do {|e|
+			if( track.respondsTo(\resolvePitches) and: { e.isKindOf(Event) } ) {
+				e = e.copy;
+				e[\val] = track.resolvePitches(e[\val], kind) ?? { \r };
+			};
+			events.add(e);
+		};
 		^events.asArray;
 	}
 
@@ -495,9 +520,14 @@ I8THarmony {
 
 	// build the context and the candidate generator for a kind
 	*prPrepare {|kind, args, rng|
-		var events, steps, nv, c, info, melody, ranges, ctx, metas, keep, generator, final, gen;
+		var s, k, events, steps, nv, c, info, melody, ranges, ctx, metas, keep, generator, final, gen;
 
 		nv = (args[\voices] ? 2).asInteger;
+
+		if( kind != \voicelead ) {
+			#s, k = this.prScaleFallback(args[\scale], args[\key], args[\context]);
+			args[\scale] = s; args[\key] = k;
+		};
 
 		case
 		{ kind == \cantus } {
@@ -528,7 +558,7 @@ I8THarmony {
 			if( args[\melody].isNil and: { kind == \counterpoint } ) {
 				// generate a cantus first (its own seed comes from this rng, so it's reproducible)
 				melody = this.run(\cantus, (
-					length: args[\length], scale: args[\scale], key: args[\key],
+					length: args[\length], scale: args[\scale], key: args[\key], context: args[\context],
 					seed: (rng.next * 1000000).floor.asInteger
 				));
 				args[\generatedCantus] = melody.voices[0];
@@ -1210,11 +1240,16 @@ I8THarmony {
 
 		args = args.copy;
 		args[\voices] = nv;
+		args[\context] = args[\context] ?? { receiver };
 		result = this.run(kind, args);
 
+		// voices are absolute (semitones above C): compensate the octave difference to the source track
+		// and the target's key root (which `.note` adds to numbers)
 		offset = {|target|
 			var so = source !? { source.tryPerform(\octave) }, to = target.tryPerform(\octave);
+			var root = target.tryPerform(\keyRoot);
 			(so.isNumber and: { to.isNumber }).if({ (so - to) * 12 }, { 0 })
+			- (root.isNumber.if({ root }, { 0 }))
 		};
 		others = (0..(nv - 1)).reject {|v| v == result.cantusIndex };
 		if( members.notNil ) {

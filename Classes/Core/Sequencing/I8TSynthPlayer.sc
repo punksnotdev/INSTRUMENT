@@ -350,6 +350,161 @@ I8TSynthPlayer : I8TSynthInstrument
 		});
 	}
 
+	// note / degree / chord values: resolve them to pitches (key and scale applied) and play each one.
+	// Chords (comma strings, arrays, C(...), roman numerals) play all their notes; only the last keeps the duration.
+	playPitchEvent {|event, kind|
+		var gateDuration = event[\gateDuration] ?? { event.duration };
+		var pitches = this.resolvePitches(event.val, kind);
+		if( pitches.isNil ) { ^this };
+		pitches.do({|p, i|
+			var nE = event.copy;
+			nE.val = p;
+			nE[\gateDuration] = gateDuration;
+			if( i < (pitches.size - 1) ) {
+				nE.duration = 0;
+			};
+			this.playMidiNote((octave*12) + p, nE);
+		});
+	}
+
+	playMidiNote {|note, event|
+		var amp = event.amplitude;
+		var rel = event.rel;
+		var use_synth_parameters;
+
+		if( (note >= 0) && (note < 128) ) {
+
+			if( event.amplitude.isNil ) {
+				amp = 0.5;
+			};
+
+			use_synth_parameters = synth_parameters;
+
+			if( ((synth_parameters.notNil) && (synth_parameters[\amp].notNil)), {
+				var computed_params;
+				amp = amp * synth_parameters[\amp];
+
+				computed_params = synth_parameters.copy;
+				computed_params.removeAt(\amp);
+				use_synth_parameters = computed_params;
+			});
+
+			if( amp.asFloat > 0, {
+
+					switch(mode,
+
+						\poly, {
+							var createdSynth;
+
+							var synthArgs = [
+								\t_trig,1,
+								\freq,(note).midicps,
+							\note,note,
+							\amp, amp,
+							\out, outbus
+						];
+
+						if( rel.notNil ) {
+							synthArgs = synthArgs++[\rel, rel]
+						};
+
+							this.createSynth(synthArgs++this.createParametersArray(use_synth_parameters)
+							);
+
+							createdSynth = synth;
+							this.schedulePolyGateRelease(createdSynth, event);
+
+						},
+
+					\mono, {
+
+						if( synth.isKindOf(Synth), {
+
+							if( synth.isPlaying == false, {
+								synth = nil;
+							});
+						});
+
+						pressedKeys[note] = true;
+
+						if( synth.isNil , {
+							if( creatingSynth == false, {
+
+								var synthArgs = [
+									\t_trig,1,
+									\freq,(note).midicps,
+									\note,note,
+									\amp, amp,
+									\rel, rel,
+									\legato,0,
+									\out, outbus
+								];
+
+								if( rel.notNil ) {
+									synthArgs = synthArgs++[\rel, rel]
+								};
+
+								creatingSynth = true;
+								this.createSynth(synthArgs++this.createParametersArray(use_synth_parameters));
+
+							});
+
+
+						}, {
+
+							if( (synth.isKindOf(Synth) && synth.isPlaying)) {
+								synth.set(\amp,amp);
+								synth.set(\gate,1);
+
+								if(pressedKeys.size==1, {
+
+									synth.set(\legato,0);
+
+								}, {
+
+									synth.set(\legato,use_synth_parameters[\legato]);
+
+								});
+
+								synth.set(\freq,note.midicps);
+
+							}
+
+						});
+
+					}
+				);
+
+
+			}, { // note off
+
+
+				switch( mode,
+
+					\mono, {
+
+						pressedKeys.removeAt(note);
+
+						if(pressedKeys.size<=0, {
+
+							if(( synth.isKindOf(Synth) && synth.isPlaying)) {
+
+								synth.set(\gate,0);
+								creatingSynth = false;
+								pressedKeys = IdentityDictionary.new;
+							}
+
+						});
+
+					}
+				);
+
+			});
+
+		}
+	}
+
+
 	trigger {|parameter,value_|
 
 		var value = value_.copy;
@@ -406,201 +561,11 @@ I8TSynthPlayer : I8TSynthInstrument
 						fxSynth.set(k,v);
 					});
 				},
-				\note, {
-					// if is Event, get params
-					var event = value;
-					var amp = event.amplitude;
-					var rel = event.rel;
-					var use_synth_parameters;
-					var note;
-					var gateDuration = event[\gateDuration];
-
-					if(gateDuration.isNil) {
-						gateDuration = event.duration;
-					};
-
-					// play comma-separated chords:
-
-					// play I8TChords:
-					if(event.val.isKindOf(String)) {
-
-						if(event.val.includes($,)) {
-							var chord;
-							chord = event.val.split($,);
-							chord.removeAt(0);
-							if(chord.isKindOf(Array)) {
-								chord.do({|n,i|
-									var nE = event.copy;
-									nE.val=n;
-									nE[\gateDuration] = gateDuration;
-									if( i<(chord.size-1)) {
-										nE.duration = 0;
-									};
-									this.trigger(\note,nE)
-								});
-							};
-						};
-
-					};
-
-						if(event.val.isKindOf(Array)) {
-							var chord = event.val.copy;
-							chord.do({|n,i|
-								var nE = event.copy;
-								nE.val=n;
-								nE[\gateDuration] = gateDuration;
-
-								if( i<(chord.size-1)) {
-									nE.duration = 0;
-								};
-								this.trigger(\note,nE)
-						});
-					};
-
-					if( ( (event.val.isKindOf(Array)==false) && (event.val != \r) && (event.val != nil ) ) ) {
-
-						note = this.parseNote(event.val);
-
-						note = (octave*12)+note;
-
-
-
-						if( (note >= 0) && (note < 128) ) {
-
-							if( event.amplitude.isNil ) {
-								amp = 0.5;
-							};
-
-							use_synth_parameters = synth_parameters;
-
-							if( ((synth_parameters.notNil) && (synth_parameters[\amp].notNil)), {
-								var computed_params;
-								amp = amp * synth_parameters[\amp];
-
-								computed_params = synth_parameters.copy;
-								computed_params.removeAt(\amp);
-								use_synth_parameters = computed_params;
-							});
-
-							if( amp.asFloat > 0, {
-
-									switch(mode,
-
-										\poly, {
-											var createdSynth;
-
-											var synthArgs = [
-												\t_trig,1,
-												\freq,(note).midicps,
-											\note,note,
-											\amp, amp,
-											\out, outbus
-										];
-
-										if( rel.notNil ) {
-											synthArgs = synthArgs++[\rel, rel]
-										};
-
-											this.createSynth(synthArgs++this.createParametersArray(use_synth_parameters)
-											);
-
-											createdSynth = synth;
-											this.schedulePolyGateRelease(createdSynth, event);
-
-										},
-
-									\mono, {
-
-										if( synth.isKindOf(Synth), {
-
-											if( synth.isPlaying == false, {
-												synth = nil;
-											});
-										});
-
-										pressedKeys[note] = true;
-
-										if( synth.isNil , {
-											if( creatingSynth == false, {
-
-												var synthArgs = [
-													\t_trig,1,
-													\freq,(note).midicps,
-													\note,note,
-													\amp, amp,
-													\rel, rel,
-													\legato,0,
-													\out, outbus
-												];
-
-												if( rel.notNil ) {
-													synthArgs = synthArgs++[\rel, rel]
-												};
-
-												creatingSynth = true;
-												this.createSynth(synthArgs++this.createParametersArray(use_synth_parameters));
-
-											});
-
-
-										}, {
-
-											if( (synth.isKindOf(Synth) && synth.isPlaying)) {
-												synth.set(\amp,amp);
-												synth.set(\gate,1);
-
-												if(pressedKeys.size==1, {
-
-													synth.set(\legato,0);
-
-												}, {
-
-													synth.set(\legato,use_synth_parameters[\legato]);
-
-												});
-
-												synth.set(\freq,note.midicps);
-
-											}
-
-										});
-
-									}
-								);
-
-
-							}, { // note off
-
-
-								switch( mode,
-
-									\mono, {
-
-										pressedKeys.removeAt(note);
-
-										if(pressedKeys.size<=0, {
-
-											if(( synth.isKindOf(Synth) && synth.isPlaying)) {
-
-												synth.set(\gate,0);
-												creatingSynth = false;
-												pressedKeys = IdentityDictionary.new;
-											}
-
-										});
-
-									}
-								);
-
-							});
-
-						}
-
-
-					}
-
-
-				},
+				\note, { this.playPitchEvent(value, \note) },
+				\degree, { this.playPitchEvent(value, \degree) },
+				\chord, { this.playPitchEvent(value, \chord) },
+				\key, { if( (value.val.notNil) && (value.val != \r) ) { this.key_(value.val) } },
+				\scale, { if( (value.val.notNil) && (value.val != \r) ) { this.scale_(value.val) } },
 				// \speed, {
 				//
 				// 	if(
