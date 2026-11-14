@@ -844,11 +844,7 @@ I8TMain : Event
 					// a def added by the user is found as a SynthDesc in SynthDescLib
 					if( synthdef.isKindOf(SynthDesc) ) { synthdef = synthdef.def };
 					if(synthLoader.validateSynthDef(synthdef)) {
-						if(nodes[synthdef].notNil, {
-							item = this.setupNode(nodes[synthdef], key);
-						}, {
-							item = this.setupNode(I8TSynthPlayer(synthdef, main_: this), key);
-						});
+						item = this.prSynthPlayerFor(synthdef, key);
 					}
 
 				};
@@ -860,22 +856,20 @@ I8TMain : Event
 					)
 				) {
 
-					item = this.setupNode(I8TSynthPlayer(something, main_: this), key);
+					item = this.prSynthPlayerFor(something, key);
 
 				};
 
 				if( something.isKindOf(I8TFolder) ) {
 
-					item = this.setupNode(I8TSynthPlayer(something.getMainSynthDef, main_: this), key);
+					item = this.prSynthPlayerFor(something.getMainSynthDef, key);
 
 				};
 
 
 				if( synthLoader.validateFolderName(something) ) {
 
-					item = this.setupNode(I8TSynthPlayer(
-						synthLoader.getFolderByName(something).getMainSynthDef, main_: this
-					), key);
+					item = this.prSynthPlayerFor(synthLoader.getFolderByName(something).getMainSynthDef, key);
 
 				};
 
@@ -996,6 +990,20 @@ I8TMain : Event
 
 			});
 
+	}
+
+
+	// i.x = <synthdef> on a key that already holds a SynthPlayer swaps its
+	// synthdef instead of building a new player (whose group setupNode would
+	// discard and leak)
+	prSynthPlayerFor {|synthdef, key|
+		var item = nodes[key];
+		if( item.isKindOf(I8TSynthPlayer) ) {
+			item.synthdef = synthdef;
+			if( item.playing == true ) { item.play };
+			^item
+		};
+		^this.setupNode(I8TSynthPlayer(synthdef, main_: this), key)
 	}
 
 

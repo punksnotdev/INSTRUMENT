@@ -32,6 +32,14 @@ TestI8TApiFixes : UnitTest {
 		^this.routineAlive(this.ptrack(name, param) !? { |p| p.slotAt(\routine) })
 	}
 
+	// /g_new messages the fake server swallowed since the last clearLog
+	groupsCreated {
+		^I8THeadless.netAddr.log.count {|e|
+			var msgs = if( e[0] == \bundle ) { e[1].drop(1) } { [e[1]] };
+			msgs.any {|m| m.isArray and: { [21, "/g_new", '/g_new'].includes(m[0]) } }
+		}
+	}
+
 	// run func, return the error it threw or nil
 	threw {|func| ^try { func.value; nil } {|e| e } }
 
@@ -215,5 +223,22 @@ TestI8TApiFixes : UnitTest {
 		this.assert(main[\k].isKindOf(I8TSynthPlayer), "folder name -> SynthPlayer");
 		main.k2 = 'test';
 		this.assert(main[\k2].isKindOf(I8TSynthPlayer), "folder symbol -> SynthPlayer");
+	}
+
+	test_A10_reassigningSynth_reusesThePlayer {
+		var old, oldChannel;
+		main.k = "test";
+		main.k.seq("1 0 1 0");
+		old = main.k;
+		oldChannel = old.channel;
+		I8THeadless.netAddr.clearLog;
+		main.k = "test2";
+		this.assertEquals(this.groupsCreated, 0, "no new synth group allocated on re-assignment");
+		this.assert(main.k === old, "i.k = \"test2\" keeps the same player");
+		this.assertEquals(main.k.synthdef.name.asSymbol, I8THeadless.synthDef(main, \test2).name.asSymbol, "synthdef swapped");
+		this.assert(main.k.channel === oldChannel, "same mixer channel");
+		this.assertEquals(main.nodes[\k], old, "nodes[\\k] unchanged");
+		(this.bar * 2).wait;
+		this.assert(this.trackAlive(\k), "pattern keeps playing");
 	}
 }
