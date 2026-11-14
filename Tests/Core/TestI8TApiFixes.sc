@@ -88,6 +88,26 @@ TestI8TApiFixes : UnitTest {
 
 	// ------------------------------------------------------------ A2 / A3 clear / restore
 
+	test_A2_restoreWithoutClear_keepsBeatRoutineAndFunctions {
+		var count = 0, before;
+		main.every(1, { count = count + 1 });
+		(this.bar * 1.5).wait;
+		this.assert(this.threw { main.restore }.isNil, "i.restore without clear does not throw");
+		before = count;
+		(this.bar * 2).wait;
+		this.assert(this.routineAlive(main.sequencer.beatRoutine), "beat routine alive");
+		this.assert(count > before, "every() function still fires (% -> %)".format(before, count));
+	}
+
+	test_A2_restoreUnknownOrNeverStoredName_doesNotThrow {
+		this.assert(this.threw { main.restore(\nope) }.isNil, "restore(\\nope) with no storage");
+		this.assert(this.threw { main.restore("a") }.isNil, "restore(\"a\") with no storage");
+		main.clear(\b);
+		this.assert(this.threw { main.restore(\nope) }.isNil, "restore of unknown name with storage");
+		(this.bar * 1).wait;
+		this.assert(this.routineAlive(main.sequencer.beatRoutine), "beat routine alive");
+	}
+
 	test_A3_secondClear_keepsSnapshot_restoreBringsTrackBack {
 		main.a = "test";
 		main.a.seq("1 0 1 0");

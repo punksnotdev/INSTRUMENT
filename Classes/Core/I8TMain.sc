@@ -525,7 +525,7 @@ I8TMain : Event
 		if( name.notNil, {
 
 
-			if( data.storage[name.asSymbol].notNil, {
+			if( data.storage.notNil and: { data.storage[name.asSymbol].notNil }, {
 			
 				sequencer.repeatFunctions = data.storage[name.asSymbol].functions.copy;
 
@@ -545,12 +545,16 @@ I8TMain : Event
 
 		}, {
 
-			sequencer.repeatFunctions=clearedFunctions.copy;
+			// restore without an earlier clear: keep the current functions
+			// (a nil table kills the beat routine on the next beat)
+			if( clearedFunctions.notNil ) {
+				sequencer.repeatFunctions=clearedFunctions.copy;
+			};
 
-			clearedNodes.collect({|n|
+			(clearedNodes ? []).collect({|n|
 				n.play;
 			});
-			clearedGroups.collect({|g|
+			(clearedGroups ? []).collect({|g|
 				g.play;
 			});
 			
