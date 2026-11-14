@@ -200,6 +200,12 @@ I8TChannel : Sequenceable
 		if( ( parameter.notNil && value.notNil ) ) {
 			if( (value.isKindOf(Number)||value.isKindOf(String)), {
 
+				// inf / NaN would reach the server as-is: keep the previous value
+				if( value.asFloat.isNaN or: { value.asFloat.abs == inf } ) {
+					("Channel: ignoring non-finite value % for %".format(value, parameter)).warn;
+					^this
+				};
+
 				switch( parameter.asSymbol,
 					\amp, {
 						this.setAmp(value.asFloat);
