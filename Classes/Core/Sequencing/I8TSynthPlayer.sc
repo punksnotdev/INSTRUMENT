@@ -319,6 +319,7 @@ I8TSynthPlayer : I8TSynthInstrument
 	playPitchEvent {|event, kind|
 		var gateDuration = event[\gateDuration] ?? { event.duration };
 		var pitches = this.resolvePitches(event.val, kind);
+		var useOctave = if( octave.isKindOf(Number) ) { octave } { 4 };
 		if( pitches.isNil ) { ^this };
 		pitches.do({|p, i|
 			var nE = event.copy;
@@ -327,7 +328,7 @@ I8TSynthPlayer : I8TSynthInstrument
 			if( i < (pitches.size - 1) ) {
 				nE.duration = 0;
 			};
-			this.playMidiNote((octave*12) + p, nE);
+			this.playMidiNote((useOctave*12) + p, nE);
 		});
 	}
 
@@ -346,7 +347,7 @@ I8TSynthPlayer : I8TSynthInstrument
 
 			if( ((synth_parameters.notNil) && (synth_parameters[\amp].notNil)), {
 				var computed_params;
-				amp = amp * synth_parameters[\amp];
+				if( synth_parameters[\amp].isKindOf(Number) ) { amp = amp * synth_parameters[\amp] };
 
 				computed_params = synth_parameters.copy;
 				computed_params.removeAt(\amp);
@@ -562,7 +563,7 @@ I8TSynthPlayer : I8TSynthInstrument
 
 						if( ((synth_parameters.notNil) && (synth_parameters[\amp].notNil)), {
 							var computed_params;
-							amp = amp * synth_parameters[\amp];
+							if( synth_parameters[\amp].isKindOf(Number) ) { amp = amp * synth_parameters[\amp] };
 							computed_params = synth_parameters.copy;
 							computed_params.removeAt(\amp);
 							use_synth_parameters = computed_params;
@@ -632,7 +633,25 @@ I8TSynthPlayer : I8TSynthInstrument
 		}
 	}
 
+	// a number (or numeric string) for a setter; anything else warns and returns nil
+	numberOrWarn {|parameter, value|
+		var v = this.coerceNumericValue(parameter, value);
+		if( v.isKindOf(Number) ) { ^v };
+		("%: ignoring non-numeric value %".format(parameter, value.asCompileString)).warn;
+		^nil
+	}
+
+	octave_ {|value|
+		var v;
+		if( value.isNil ) { octave = 4; ^this };
+		v = this.numberOrWarn(\octave, value);
+		if( v.notNil ) { octave = v };
+	}
+
 	amp_ {|value|
+		if( value.notNil ) {
+			value = this.numberOrWarn(\amp, value);
+		};
 		if( value.notNil ) {
 
 			synth_parameters[\amp] = value;
@@ -643,6 +662,9 @@ I8TSynthPlayer : I8TSynthInstrument
 	}
 
 	amp {|value|
+		if( value.notNil ) {
+			value = this.numberOrWarn(\amp, value);
+		};
 		if( value.notNil ) {
 			synth_parameters[\amp] = value;
 			if( synth.isPlaying ) {

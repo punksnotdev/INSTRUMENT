@@ -304,6 +304,46 @@ TestI8TSynthPlayerFixes : UnitTest {
 		this.assert(sent > 0, "the replacement fx synth keeps receiving the sequenced param (%)".format(sent));
 	}
 
+	// ---------------------------------------------------------------- P10
+	test_p10_ampSetterRejectsNonNumbers {
+		var p = this.rawPlayer(perc), err;
+		p.amp = 0.5;
+		p.amp = "loud";
+		try { p.trigger(\trigger, (val: 1)); p.trigger(\note, this.noteEvent(0)) } {|e| err = e.errorString };
+		this.assert(err.isNil, "notes after amp = \"loud\" do not throw (%)".format(err));
+		this.assertFloatEquals(this.lastSNewArg(\amp), 0.25, "amp kept its previous value", 0.0001);
+		p.amp("0.4");
+		p.trigger(\note, this.noteEvent(0));
+		this.assertFloatEquals(this.lastSNewArg(\amp), 0.2, "numeric string amp accepted", 0.0001);
+	}
+
+	test_p10_ampSetBeforeAnySynthDoesNotThrow {
+		var p = this.rawPlayer(perc), err;
+		try { p.amp = 0.3 } {|e| err = e.errorString };
+		this.assert(err.isNil, "amp = 0.3 on a fresh player does not throw (%)".format(err));
+	}
+
+	test_p10_nonNumericAmpParameterIsIgnoredAtUse {
+		var p = this.rawPlayer(perc), err;
+		p.set(\amp, "loud");
+		try { p.trigger(\trigger, (val: 1)); p.trigger(\note, this.noteEvent(0)) } {|e| err = e.errorString };
+		this.assert(err.isNil, "notes after set(\\amp, \"loud\") do not throw (%)".format(err));
+	}
+
+	test_p10_octaveSetterRejectsNonNumbers {
+		var p = this.rawPlayer(perc), err;
+		p.octave = 3;
+		p.octave = "x";
+		this.assertEquals(p.octave, 3, "non-numeric octave keeps previous value");
+		p.octave = "5";
+		this.assertEquals(p.octave, 5.0, "numeric string octave accepted");
+		p.octave = nil;
+		this.assertEquals(p.octave, 4, "nil octave falls back to the default");
+		try { p.trigger(\note, this.noteEvent(0)) } {|e| err = e.errorString };
+		this.assert(err.isNil, "note after octave = nil does not throw (%)".format(err));
+		this.assertFloatEquals(this.lastSNewArg(\freq), 48.midicps, "note plays at default octave", 0.01);
+	}
+
 }
 
 // Proxy with a fake NodeProxy that records set calls
