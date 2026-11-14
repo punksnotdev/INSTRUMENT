@@ -308,8 +308,12 @@ I8TSynthPlayer : I8TSynthInstrument
 
 		// No isPlaying guard: a note shorter than server.latency has not started yet
 		// when this fires. Sending with latency keeps the release after its s_new.
+		// NodeWatcher keeps a registered synth from creation until /n_end, so a synth
+		// that already freed itself (perc envelope, DetectSilence) is not sent a gate-0.
 		main.clock.sched(holdBeats, {
-			main.server.makeBundle(main.server.latency, { targetSynth.set(\gate,0) });
+			if( NodeWatcher.newFrom(main.server).nodes[targetSynth.nodeID] === targetSynth ) {
+				main.server.makeBundle(main.server.latency, { targetSynth.set(\gate,0) });
+			};
 			nil;
 		});
 	}

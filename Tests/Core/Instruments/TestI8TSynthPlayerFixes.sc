@@ -127,6 +127,33 @@ TestI8TSynthPlayerFixes : UnitTest {
 		this.assert(I8TTestTrapAddr.gateOffs.every {|e| e[1].notNil }, "gate-0 is sent as a timestamped bundle");
 	}
 
+	// R1: a release goes only to a synth the NodeWatcher still holds (not started yet or
+	// running); one that already sent /n_end (self-freeing def) gets no gate-0.
+	// The watcher is fed /n_go and /n_end by hand, the way scsynth would.
+	lastNewNode {
+		var id = I8TTestTrapAddr.sNews.last[2][2];
+		^NodeWatcher.newFrom(fake).nodes[id]
+	}
+
+	test_r1_releaseSkipsEndedButReachesPendingAndRunningNodes {
+		var p = this.rawPlayer(gated), w = NodeWatcher.newFrom(fake), pending, running, ended, offsTo;
+		offsTo = {|n| I8TTestTrapAddr.gateOffs.count {|e| e[2][1] == n.nodeID } };
+		p.trigger(\note, this.noteEvent(0, 0.1));
+		pending = this.lastNewNode;                        // never gets /n_go: shorter than latency
+		p.trigger(\note, this.noteEvent(2, 0.1));
+		running = this.lastNewNode; w.n_go(running);
+		p.trigger(\note, this.noteEvent(4, 0.1));
+		ended = this.lastNewNode; w.n_go(ended); w.n_end(ended);   // freed itself before its release
+		p.trigger(\trigger, (val: 1, duration: 0.1));
+		w.n_go(this.lastNewNode); w.n_end(this.lastNewNode);
+		0.6.wait;
+		this.assert(pending.notNil and: { running.notNil }, "synths are registered with the NodeWatcher on creation");
+		this.assertEquals(offsTo.(pending), 1, "release sent to a node not started yet");
+		this.assertEquals(offsTo.(running), 1, "release sent to a running node");
+		this.assertEquals(offsTo.(ended), 0, "no release to a node that already ended");
+		this.assertEquals(I8TTestTrapAddr.gateOffs.size, 2, "\\trigger path: no release to an ended node either");
+	}
+
 	// ---------------------------------------------------------------- P2
 	test_p2_perNoteCostDoesNotGrowAndNoCollectionGrows {
 		var p = this.rawPlayer(perc);
