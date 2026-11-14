@@ -572,6 +572,11 @@ I8TMain : Event
 
 	go {|time=0|
 
+		time = time ? 0;
+		if( time.isNumber.not ) {
+			("go: time must be a number, got " ++ time.cs).warn;
+			^this
+		};
 		sequencer.go(time);
 
 	}

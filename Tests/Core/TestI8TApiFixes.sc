@@ -59,4 +59,30 @@ TestI8TApiFixes : UnitTest {
 		this.assert(this.trackAlive(\a), "other track alive");
 		this.assert(this.trackAlive(\b), "NaN-duration track plays (as duration 1)");
 	}
+
+	test_A20_pattern_nilElements_areRests {
+		var p = I8TPattern([nil, 1, nil]);
+		this.assertEquals(p.pattern.collect(_.val), [\r, 1, \r], "nil -> \\r");
+	}
+
+	test_A20_seqWithNil_trackSurvives {
+		main.a = "test";
+		main.a.seq(["1", nil]);
+		main.b = "test";
+		main.b.seq([nil]);
+		(this.bar * 3).wait;
+		this.assert(this.trackAlive(\a), "[\"1\", nil] track alive after 3 bars");
+		this.assert(this.trackAlive(\b), "[nil] track alive after 3 bars");
+	}
+
+	test_A20_goWithString_isIgnored_tracksSurvive {
+		main.a = "test";
+		main.a.seq("1 0 1 0");
+		(this.bar * 1.5).wait;
+		this.assert(this.threw { main.go("x") }.isNil, "i.go(\"x\") does not throw");
+		this.assert(this.threw { main.a.go("x") }.isNil, "i.a.go(\"x\") does not throw");
+		(this.bar * 3).wait;
+		this.assert(this.trackAlive(\a), "track alive after i.go(\"x\")");
+		this.assert(this.threw { main.go(4) }.isNil, "numeric go still works");
+	}
 }

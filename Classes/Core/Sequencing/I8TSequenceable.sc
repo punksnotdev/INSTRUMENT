@@ -290,6 +290,9 @@ Sequenceable : I8TNode
 	}
 
 	go{|time|
+		if( time.notNil and: { time.isKindOf(Number).not } ) {
+			("go: time must be a number, got " ++ time.cs).warn;
+		};
 		if( time.isKindOf(Number)) {
 			sequencer.sequencerTracks[name].parameterTracks.collect{|track|
 				track.go(time)

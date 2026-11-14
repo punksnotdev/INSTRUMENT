@@ -90,6 +90,8 @@ I8TPattern
 			if( pattern_.isArray, {
 
 				pattern = pattern_.collect({|patternValue|
+					// a nil element is a rest (it would kill the track at play time)
+					if( patternValue.isNil ) { patternValue = \r };
 					if( patternValue.isKindOf(Event), {
 						patternValue;
 					}, {
