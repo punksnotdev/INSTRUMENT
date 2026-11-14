@@ -98,6 +98,14 @@ Sequenceable : I8TNode
 				
 				var subsubarrays = subarrays.select({|item| item.select({|subitem| subitem.isKindOf(Array) }).size == item.size });
 
+				// seq([[..], [..]]) without a parameter re-entered seq with the
+				// whole array as parameter_ forever (sclang hang)
+				if( parameter_.isKindOf(Symbol).not ) {
+					"seq: a multi-pattern needs a parameter, e.g. seq(\\note, [[...], [...]])".warn;
+					^this
+				};
+
+
 				
 				this.multiPattern = true;
 

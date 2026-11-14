@@ -352,6 +352,20 @@ TestI8TApiFixes : UnitTest {
 		main.k.x(3);
 		this.assertEquals(reps.value, 3, "x(3) accepted");
 	}
+
+	// ------------------------------------------------------------ A18 multi-pattern without parameter
+
+	test_A18_multiPatternWithoutParameter_warnsInsteadOfHanging {
+		var t0 = Main.elapsedTime, r, e;
+		main.k = "test";
+		main.k.seq("1 0 1 0");
+		e = this.threw { r = main.k.seq([["1 0"], ["1 1"]]) };
+		this.assert((Main.elapsedTime - t0) < 1, "does not hang");
+		this.assert(e.isNil, "does not throw (%)".format(e !? { e.errorString }));
+		this.assert(r === main.k, "returns the instrument");
+		(this.bar * 2).wait;
+		this.assert(this.trackAlive(\k), "previous pattern keeps playing");
+	}
 }
 
 // an Array pattern whose I8TPattern conversion throws (injects an error inside seq)
