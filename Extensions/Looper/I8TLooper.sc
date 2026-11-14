@@ -23,6 +23,10 @@ Looper : I8TSynthInstrument
 
 		init{|main_,bus_|
 
+			// the superclass constructors (I8TSynthInstrument/I8TInstrument *new)
+			// re-run init with a nil main; *new's own call passes the graph
+			if( main_.isNil ) { ^this };
+
 			if( bus_.isInteger, {
 				bus = bus_;
 			}, {
