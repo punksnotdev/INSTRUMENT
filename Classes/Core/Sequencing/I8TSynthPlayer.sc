@@ -342,10 +342,10 @@ I8TSynthPlayer : I8TSynthInstrument
 
 		holdBeats = this.getPolyGateBeats(event);
 
+		// No isPlaying guard: a note shorter than server.latency has not started yet
+		// when this fires. Sending with latency keeps the release after its s_new.
 		main.clock.sched(holdBeats, {
-			if(targetSynth.isPlaying) {
-				targetSynth.set(\gate,0);
-			};
+			main.server.makeBundle(main.server.latency, { targetSynth.set(\gate,0) });
 			nil;
 		});
 	}

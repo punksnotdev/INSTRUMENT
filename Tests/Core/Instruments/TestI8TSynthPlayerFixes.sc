@@ -1,0 +1,130 @@
+// Regression tests for the synth-player fixes (P1-P10).
+// Everything runs against a never-booted fake server whose NetAddr is an
+// I8TTestTrapAddr: every OSC message is logged, nothing is sent.
+// Run headless with Tests/Core/Instruments/runSynthTests.scd.
+TestI8TSynthPlayerFixes : UnitTest {
+	classvar <main, <fake, <gated, <perc, <fxDef, keyCount = 0;
+	var created;
+
+	*setupMain {
+		if(main.notNil) { ^main };
+		fake = I8TTestTrapAddr.fakeServer;
+		Server.default = fake;
+		Server.local = fake;
+		SynthDef.synthDefDir = Platform.defaultTempDir +/+ "i8t-synth-tests/";
+		File.mkdir(SynthDef.synthDefDir);
+		I8TTestTrapAddr.resetLog;
+		gated = SynthDef(\i8tTestGate, {|out=0, freq=440, amp=0.1, gate=1, cutoff=1000|
+			Out.ar(out, LPF.ar(Saw.ar(freq), cutoff) * EnvGen.kr(Env.asr(0.01, 1, 0.1), gate, doneAction: 2) * amp ! 2)
+		}).add;
+		perc = SynthDef(\i8tTestPerc, {|out=0, freq=440, amp=0.1, cutoff=1000|
+			Out.ar(out, LPF.ar(Saw.ar(freq), cutoff) * EnvGen.kr(Env.perc(0.01, 0.1), doneAction: 2) * amp ! 2)
+		}).add;
+		fxDef = SynthDef(\i8tTestFx, {|inBus=0, outBus=0, room=0.5|
+			ReplaceOut.ar(outBus, FreeVerb.ar(In.ar(inBus, 2), 0.5, room))
+		}).add;
+		main = I8TMain(fake);
+		I8TNode.graph = main;
+		^main
+	}
+
+	setUp {
+		this.class.setupMain;
+		I8TTestTrapAddr.resetLog;
+	}
+
+	tearDown {
+		main.stop;
+		main.tempo = 120;
+		// drop what this test added so later tests' main.play does not restart it
+		(created ? []).do {|key|
+			var node = main.nodes[key];
+			if(node.notNil) { node.remove; main.nodes.removeAt(key) };
+			main.sequencer.sequencerTracks.removeAt(key);
+		};
+		created = nil;
+	}
+
+	// a fresh instrument key per test so tracks never collide
+	newKey {|base|
+		var key;
+		keyCount = keyCount + 1;
+		key = (base ++ keyCount).asSymbol;
+		created = created.add(key);
+		^key
+	}
+
+	newPlayer {|def|
+		var key = this.newKey("p");
+		main.put(key, def);
+		^main.nodes[key]
+	}
+
+	// tracks start on the next bar (quant = time signature beats): wait for it, then `beats` more
+	waitBarThen {|beats|
+		var bar = main.sequencer.timeSignature.beats;
+		(((bar - (main.clock.beats % bar)) + beats) / main.clock.tempo + 0.05).wait;
+	}
+
+	// a poly SynthPlayer with no sequencer involvement
+	rawPlayer {|def| ^I8TSynthPlayer.new(def, def.name.asSymbol, main) }
+
+	defIDs {|defName|
+		^I8TTestTrapAddr.sNews.select({|e| e[2][1].asSymbol == defName }).collect({|e| e[2][2] })
+	}
+
+	// every /s_new of `defName` has a later-stamped gate-0 /n_set for the same node
+	checkAllReleased {|defName, label|
+		var news = I8TTestTrapAddr.sNews.select({|e| e[2][1].asSymbol == defName });
+		var offs = I8TTestTrapAddr.gateOffs;
+		var unreleased = news.reject {|n|
+			offs.any {|o| (o[2][1] == n[2][2]) and: { (o[0] + (o[1] ? 0)) > (n[0] + (n[1] ? 0)) } }
+		};
+		this.assert(news.size > 0, "% : notes were created (%)".format(label, news.size));
+		this.assert(unreleased.isEmpty, "% : % of % notes released".format(label, news.size - unreleased.size, news.size));
+	}
+
+	lastSNewArg {|argName|
+		var m = I8TTestTrapAddr.sNews.last;
+		var k;
+		if(m.isNil) { ^nil };
+		m = m[2];
+		k = m.indexOf(argName);
+		^k !? { m[k + 1] }
+	}
+
+	noteEvent {|val, dur = 0.25| ^(val: val, amplitude: 0.5, duration: dur) }
+
+	// ---------------------------------------------------------------- P1
+	test_p1_gatedNotesAreReleasedAtFastTempo {
+		var p = this.newPlayer(gated);
+		main.tempo = 160;
+		p.note("0 2 4 5");
+		p.speed(4);
+		main.play;
+		this.waitBarThen(4);
+		main.stop;
+		1.wait;
+		this.checkAllReleased(\i8tTestGate, "tempo 160 speed 4");
+	}
+
+	test_p1_gatedNotesAreReleasedAtSlowTempo {
+		var p = this.newPlayer(gated);
+		main.tempo = 90;
+		p.note("0 2");
+		main.play;
+		this.waitBarThen(4);
+		main.stop;
+		2.wait;
+		this.checkAllReleased(\i8tTestGate, "tempo 90");
+	}
+
+	test_p1_releaseIsSentWithServerLatency {
+		var p = this.rawPlayer(gated);
+		p.trigger(\note, this.noteEvent(0, 0.1));
+		0.5.wait;
+		this.assert(I8TTestTrapAddr.gateOffs.size == 1, "one gate-0 sent");
+		this.assert(I8TTestTrapAddr.gateOffs.every {|e| e[1].notNil }, "gate-0 is sent as a timestamped bundle");
+	}
+
+}
