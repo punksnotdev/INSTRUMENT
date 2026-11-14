@@ -391,16 +391,14 @@ ParameterTrack
 
 	clear {
 
-		patterns.do({|p,k|
-
-			this.removePattern(k);
-
-		});
-
+		// (removing pattern by pattern while iterating `patterns` skipped entries,
+		// and the sequence info was never rebuilt: the last pattern kept playing)
 		patterns = IdentityDictionary.new;
 		patternEvents = IdentityDictionary.new;
 		sequence = List.new;
 
+		// a playing track goes quiet at the next bar; a later seq revives it
+		this.updateSequenceInfo;
 
 	}
 
