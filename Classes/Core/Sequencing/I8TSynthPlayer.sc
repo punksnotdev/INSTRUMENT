@@ -1,8 +1,6 @@
 I8TSynthPlayer : I8TSynthInstrument
 {
 
-	var nodeID;
-	var nodeIDs;
 	var <>mode;
 
 	var synth_parameters;
@@ -43,8 +41,6 @@ I8TSynthPlayer : I8TSynthInstrument
 
 	init{|main_,synthdef_,name_|
 		if( main_.isKindOf(I8TMain) && synthdef_.notNil ) {
-		
-			nodeIDs=IdentityDictionary.new;
 
 			mode = \poly;
 
@@ -120,41 +116,6 @@ I8TSynthPlayer : I8TSynthInstrument
 	createSynth {|parameters|
 			
 		if( synthdef.notNil, {
-			
-			// if( synths.isKindOf(List), {
-				// clean dead synths' id
-			var removeKey;
-
-			synths.collect({|synth_,key|
-				if( synth_.isPlaying == false, {
-					nodeIDs[synth_.nodeID]=false;
-					nodeID=synth_.nodeID;
-					removeKey = key;
-				});
-			});
-			if( removeKey.notNil,{
-				synths.removeAt( removeKey );
-			}, {
-				nodeID = nil;
-			});
-		// });
-
-			if( nodeID.isNil, {
-
-				var idIndex = nil;
-
-				nodeIDs.collect({|id_set,key|
-					if( id_set==false, { idIndex=key });
-				});
-
-				if(idIndex.notNil, {
-					nodeID = idIndex;
-				}, {
-					nodeID = graph.server.nextNodeID;
-				});
-
-			});
-
 
 			if( fxSynth.isKindOf(Synth), {
 
@@ -181,10 +142,6 @@ I8TSynthPlayer : I8TSynthInstrument
 				};
 
 			});
-
-			nodeID = synth.nodeID;
-
-			nodeIDs[nodeID]=true;
 
 
 		}, {

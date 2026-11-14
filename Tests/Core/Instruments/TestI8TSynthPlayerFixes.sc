@@ -127,4 +127,21 @@ TestI8TSynthPlayerFixes : UnitTest {
 		this.assert(I8TTestTrapAddr.gateOffs.every {|e| e[1].notNil }, "gate-0 is sent as a timestamped bundle");
 	}
 
+	// ---------------------------------------------------------------- P2
+	test_p2_perNoteCostDoesNotGrowAndNoCollectionGrows {
+		var p = this.rawPlayer(perc);
+		var sizes, before, after, first, last, grown;
+		sizes = { p.class.instVarNames.collect({|n| var v = p.instVarAt(n); if(v.isKindOf(Collection)) { [n, v.size] } }).select(_.notNil) };
+		20.do { p.trigger(\trigger, (val: 1)) };
+		before = sizes.value;
+		first = { 500.do { p.trigger(\trigger, (val: 1)) } }.bench(false);
+		4000.do { p.trigger(\trigger, (val: 1)) };
+		last = { 500.do { p.trigger(\trigger, (val: 1)) } }.bench(false);
+		after = sizes.value;
+		"  P2 timing: first 500 notes % ms, last 500 % ms".format((first * 1000).round(0.1), (last * 1000).round(0.1)).postln;
+		grown = after.select {|a| var b = before.detect {|x| x[0] == a[0] }; b.notNil and: { a[1] > b[1] } };
+		this.assert(grown.isEmpty, "no player collection grows with note count (grew: %)".format(grown));
+		this.assert(last < ((first * 3) + 0.05), "per-note cost flat: first 500 % ms, last 500 % ms".format((first * 1000).round(0.1), (last * 1000).round(0.1)));
+	}
+
 }
