@@ -4,8 +4,11 @@ I8TFXChain : Event
 	var <seq;
 
 	set {|parameter,value|
-		this.collect({|fx|
-			fx.set(parameter,value);
+		// \channel is the owning channel, not an fx
+		this.collect({|fx, key|
+			if( key != \channel ) {
+				fx.set(parameter,value);
+			};
 		})
 	}
 
