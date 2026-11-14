@@ -56,7 +56,18 @@ Sequenceable : I8TNode
 		^this;
 	}
 
+	// a bad pattern posts a warning instead of throwing; what was playing is
+	// left as it was
 	seq {|parameter_,pattern_,test_|
+		try {
+			this.prSeq(parameter_, pattern_, test_);
+		} {|error|
+			("seq: " ++ error.errorString).warn;
+		};
+		^this
+	}
+
+	prSeq {|parameter_,pattern_,test_|
 
 		var parameter;
 		var pattern;

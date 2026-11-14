@@ -301,4 +301,26 @@ TestI8TApiFixes : UnitTest {
 		main.k.seq("1 0 0");
 		this.assert(this.threw { main.k.reverse }.isNil, "reverse after seq still works");
 	}
+
+	// ------------------------------------------------------------ A13 seq never throws
+
+	test_A13_throwingPattern_warnsKeepsTrackAndReturnsThis {
+		var r, e, bad;
+		main.k = "test";
+		main.k.seq("1 0 1 0");
+		(this.bar * 1.5).wait;
+		bad = TestI8TThrowingPattern.newClear(1);
+		bad[0] = 1;
+		e = this.threw { r = main.k.seq(bad) };
+		this.assert(e.isNil, "seq with a pattern that throws does not throw (%)".format(e !? { e.errorString }));
+		this.assert(r === main.k, "seq returns the instrument");
+		(this.bar * 2).wait;
+		this.assert(this.trackAlive(\k), "previous pattern keeps playing");
+		this.assertEquals(this.ptrack(\k).newSequenceInfo.asArray.collect(_[\val]).size, 4, "previous pattern untouched");
+	}
+}
+
+// an Array pattern whose I8TPattern conversion throws (injects an error inside seq)
+TestI8TThrowingPattern[slot] : Array {
+	isString { Error("TestI8TThrowingPattern: injected").throw }
 }
