@@ -18,6 +18,8 @@ Sequenceable : I8TNode
 	var multiPattern;
 
 
+	*maxRepeat { ^256 }
+
 	*new{|main_,name_|
 		
 		if(main_.notNil) {
@@ -400,6 +402,16 @@ Sequenceable : I8TNode
 
 
 	repeat {|n|
+		// x(inf) built an endless repetition loop (sclang hang). Accept finite
+		// numbers >= 0 (x0 is left as it was), clamp to maxRepeat.
+		if( n.notNil and: { n.isKindOf(Number).not or: { n.isNaN } or: { n.abs == inf } or: { n < 0 } } ) {
+			("x/repeat: expected a finite number >= 1, got " ++ n.cs).warn;
+			^this
+		};
+		if( n.isKindOf(Number) and: { n > this.class.maxRepeat } ) {
+			("x/repeat: clamped to " ++ this.class.maxRepeat).warn;
+			n = this.class.maxRepeat;
+		};
 		if(n.isKindOf(Number)) {
 			if(currentPatternEvent.isKindOf(PatternEvent)) {
 				currentPatternEvent.parameters[\repeat]=n.ceil.asInteger;

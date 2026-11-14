@@ -334,6 +334,24 @@ TestI8TApiFixes : UnitTest {
 		main.k.clock = 4;
 		this.assertEquals(main.k.clock, 4, "valid clock accepted");
 	}
+
+	// ------------------------------------------------------------ A17 repeat
+
+	test_A17_repeatInfNegativeString_rejected_hugeClamped {
+		var t0, reps = { this.ptrack(\k).sequence.last.parameters[\repeat] };
+		main.k = "test";
+		main.k.seq("1 0 1 0").x(2);
+		[inf, -1, "2", 0/0].do {|v|
+			t0 = Main.elapsedTime;
+			this.assert(this.threw { main.k.x(v) }.isNil, "x(%) does not throw".format(v.cs));
+			this.assert((Main.elapsedTime - t0) < 1, "x(%) does not hang".format(v.cs));
+			this.assertEquals(reps.value, 2, "x(%) keeps repeat 2".format(v.cs));
+		};
+		main.k.x(1e6);
+		this.assertEquals(reps.value, Sequenceable.maxRepeat, "x(1e6) clamped");
+		main.k.x(3);
+		this.assertEquals(reps.value, 3, "x(3) accepted");
+	}
 }
 
 // an Array pattern whose I8TPattern conversion throws (injects an error inside seq)
