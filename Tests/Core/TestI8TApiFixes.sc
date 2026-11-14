@@ -128,4 +128,21 @@ TestI8TApiFixes : UnitTest {
 		main.restore(\s);
 		this.assertEquals(main.sequencer.sequencerTracks[\a].playing, true, "named: restore after two clears brings the track back");
 	}
+
+	// ------------------------------------------------------------ A16 / A4 tempo
+
+	test_A16_tempoRejectsNilStringZeroNegative {
+		var t0;
+		main.tempo = 1920;
+		[nil, "abc", 0, -120, inf, 0/0].do {|v|
+			t0 = Main.elapsedTime;
+			this.assert(this.threw { main.tempo = v }.isNil, "tempo = % does not throw".format(v.cs));
+			this.assert((Main.elapsedTime - t0) < 1, "tempo = % does not hang".format(v.cs));
+			this.assertFloatEquals(main.tempo, 1920, "tempo = % keeps the current tempo".format(v.cs));
+		};
+		main.tempo = "960";
+		this.assertFloatEquals(main.tempo, 960, "numeric String accepted");
+		main.tempo = 1920;
+		this.assertFloatEquals(main.tempo, 1920, "number accepted");
+	}
 }

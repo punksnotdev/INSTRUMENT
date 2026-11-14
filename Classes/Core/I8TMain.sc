@@ -750,7 +750,14 @@ I8TMain : Event
 	}
 
 	tempo_ {|bpm|
-		clock.tempo = bpm/120;
+		var value = bpm;
+		// nil and Strings hung sclang, 0 / negatives failed in TempoClock
+		if( value.isString ) { value = value.asFloat };
+		if( value.isNumber.not or: { value.isNaN } or: { value.abs == inf } or: { value <= 0 } ) {
+			("tempo: expected a number > 0, got " ++ bpm.cs ++ " (tempo stays " ++ this.tempo ++ ")").warn;
+			^this
+		};
+		clock.tempo = value/120;
 
 		if( proxyspace.isKindOf(ProxySpace)) {
 			proxyspace.makeTempoClock(clock.tempo,'instrument',clock);
