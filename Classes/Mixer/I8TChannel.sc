@@ -160,7 +160,6 @@ I8TChannel : Sequenceable
 	}
 
 	group_ {|group_|
-		"channel group CHANGE".postln;
 		super.group=group_;
 	}
 

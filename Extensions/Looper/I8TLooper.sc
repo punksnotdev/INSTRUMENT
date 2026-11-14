@@ -106,7 +106,6 @@ Looper : I8TSynthInstrument
 				// recDuration = recDuration / TempoClock.default.tempo;
 				durations[nextLayer]= recDuration / TempoClock.default.tempo;
 				recSynths[nextLayer] = nil;
-				["Duration:", recDuration].postln;
 			};
 
 		}
@@ -145,7 +144,6 @@ Looper : I8TSynthInstrument
 		}
 
 		performRec {|nextLayer|
-			["performRec",nextLayer].postln;
 			if( nextLayer.notNil, {
 
 				this.recordBuffer(nextLayer)
@@ -156,8 +154,6 @@ Looper : I8TSynthInstrument
 
 
 		performStart {|nextLayer|
-
-			["performStart",nextLayer].postln;
 
 			if( nextLayer.notNil, {
 
@@ -221,7 +217,6 @@ Looper : I8TSynthInstrument
 		}
 
 		performStop {|nextLayer|
-			["performStop",nextLayer].postln;
 
 			if( nextLayer.notNil, {
 
