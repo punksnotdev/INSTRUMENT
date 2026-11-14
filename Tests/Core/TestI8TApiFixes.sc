@@ -85,4 +85,27 @@ TestI8TApiFixes : UnitTest {
 		this.assert(this.trackAlive(\a), "track alive after i.go(\"x\")");
 		this.assert(this.threw { main.go(4) }.isNil, "numeric go still works");
 	}
+
+	// ------------------------------------------------------------ A2 / A3 clear / restore
+
+	test_A3_secondClear_keepsSnapshot_restoreBringsTrackBack {
+		main.a = "test";
+		main.a.seq("1 0 1 0");
+		(this.bar * 1.5).wait;
+		main.clear;
+		main.clear;
+		this.assert(main.sequencer.sequencerTracks[\a].playing != true, "cleared track stopped");
+		main.restore;
+		this.assertEquals(main.sequencer.sequencerTracks[\a].playing, true, "unnamed: restore after two clears brings the track back");
+	}
+
+	test_A3_secondNamedClear_keepsSnapshot {
+		main.a = "test";
+		main.a.seq("1 0 1 0");
+		(this.bar * 1.5).wait;
+		main.clear(\s);
+		main.clear(\s);
+		main.restore(\s);
+		this.assertEquals(main.sequencer.sequencerTracks[\a].playing, true, "named: restore after two clears brings the track back");
+	}
 }

@@ -462,6 +462,7 @@ I8TMain : Event
 		var clearName;
 		var snapshotGroups;
 		var snapshotNodes;
+		var snapshotEmpty;
 
 		clearName = if( name.notNil, { name.asSymbol }, { nil });
 
@@ -472,24 +473,32 @@ I8TMain : Event
 		snapshotGroups = snapshotGroups.select({|g| this.isTrackPlaying(g) });
 		snapshotNodes = snapshotNodes.select({|n| this.isTrackPlaying(n) });
 
+		// a second clear sees nothing playing: keep the earlier snapshot
+		// instead of replacing it with an empty one
+		snapshotEmpty = snapshotGroups.isEmpty and: { snapshotNodes.isEmpty } and: { sequencer.repeatFunctions.isEmpty };
+
 		if( name.notNil, {
 
 			if( data.storage.isNil ) {
 				data.storage = ();
 			};
 
-			data.storage[clearName] = (
-				groups: snapshotGroups.copy,
-				nodes: snapshotNodes.copy,
-				functions: sequencer.repeatFunctions.copy,
-			);
+			if( snapshotEmpty.not or: { data.storage[clearName].isNil } ) {
+				data.storage[clearName] = (
+					groups: snapshotGroups.copy,
+					nodes: snapshotNodes.copy,
+					functions: sequencer.repeatFunctions.copy,
+				);
+			};
 
 		}, {
 
-			clearedGroups = snapshotGroups.copy;
-			clearedNodes = snapshotNodes.copy;
+			if( snapshotEmpty.not or: { clearedFunctions.isNil } ) {
+				clearedGroups = snapshotGroups.copy;
+				clearedNodes = snapshotNodes.copy;
 
-			clearedFunctions = sequencer.repeatFunctions.copy;
+				clearedFunctions = sequencer.repeatFunctions.copy;
+			};
 
 		});
 
