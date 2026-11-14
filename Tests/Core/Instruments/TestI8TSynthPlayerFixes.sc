@@ -213,6 +213,23 @@ TestI8TSynthPlayerFixes : UnitTest {
 		s.free;
 	}
 
+	// ---------------------------------------------------------------- P6
+	test_p6_triggerPathReleasesGatedSynths {
+		var p = this.rawPlayer(gated);
+		5.do { p.trigger(\trigger, (val: 1, duration: 0.1)) };
+		1.wait;
+		this.checkAllReleased(\i8tTestGate, "trigger x5 on gated def");
+		this.assertEquals(I8TTestTrapAddr.gateOffs.size, 5, "one release per hit");
+	}
+
+	test_p6_triggerPathLeavesOneShotsAlone {
+		var p = this.rawPlayer(perc);
+		5.do { p.trigger(\trigger, (val: 1, duration: 0.1)) };
+		1.wait;
+		this.assertEquals(this.defIDs(\i8tTestPerc).size, 5, "5 one-shots created");
+		this.assertEquals(I8TTestTrapAddr.gateOffs.size, 0, "no gate messages for a one-shot def");
+	}
+
 }
 
 // Proxy with a fake NodeProxy that records set calls

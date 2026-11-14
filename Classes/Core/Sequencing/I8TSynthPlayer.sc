@@ -564,6 +564,10 @@ I8TSynthPlayer : I8TSynthInstrument
 							use_synth_parameters = computed_params;
 						});
 						this.createSynth([\t_trig,1,\amp,amp,\out,outbus]++this.createParametersArray(use_synth_parameters));
+						// as on the \note path: poly gated defs get a release, one-shots are left alone
+						if( mode == \poly ) {
+							this.schedulePolyGateRelease(synth, value);
+						};
 					}
 				},
 				// \t_trig, { this.createSynth([\t_trig,1,\note,(octave*12)+value.val]); },
