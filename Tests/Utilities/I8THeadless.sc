@@ -92,6 +92,10 @@ I8THeadless {
 		};
 	}
 
+	// Every test and harness path must build its main here, never with
+	// I8TMain() / INSTRUMENT(): with no Server argument I8TMain.init falls back
+	// to Server.local, and Group.new would send /g_new to localhost:57110,
+	// the live-coding server.
 	// A fresh I8TMain on the fake server. createNew = true keeps it out of the
 	// I8TMain singleton so each harness case gets its own instance.
 	*makeMain {|createNew = true|
