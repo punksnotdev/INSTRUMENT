@@ -30,6 +30,9 @@ Sequencer : I8TNode
 
 	var >printBeats;
 
+	// function -> Set of error messages already warned about (processSingle/RepeatFunctions)
+	var <functionErrors;
+
 
 	// V2
 	var <queue;
@@ -151,11 +154,22 @@ Sequencer : I8TNode
 		});
 	}
 
+	// warn once per function per distinct error message (a failing every() would warn on each call)
+	reportFunctionError {|function, label, error|
+		var message = (error.tryPerform(\errorString) ? error).asString;
+		if(functionErrors.isNil) { functionErrors = IdentityDictionary.new };
+		if(functionErrors[function].isNil) { functionErrors[function] = Set.new };
+		if(functionErrors[function].includes(message).not) {
+			functionErrors[function].add(message);
+			("Sequencer: % failed (further identical errors are not reported): %".format(label, message)).warn;
+		};
+	}
+
 	processSingleFunctions {
 		if( singleFunctions[beats].isKindOf(Function) ) {
 			// one failing function must not kill the beat routine
 			try { singleFunctions[beats].value() } {|error|
-				("Sequencer: function at beat % failed: %".format(beats, error.tryPerform(\errorString) ? error)).warn;
+				this.reportFunctionError(singleFunctions[beats], "function at beat %".format(beats), error);
 			};
 		};
 	}
@@ -170,7 +184,8 @@ Sequencer : I8TNode
 				if( (beats - offset) % k.asInteger == 0 ) {
 					// one failing function must not kill the beat routine
 					try { rf.function.value() } {|error|
-						("Sequencer: function every % beats failed: %".format(k, error.tryPerform(\errorString) ? error)).warn;
+						this.reportFunctionError(rf[\function], // (rf.function would call it again)
+							"function every % beats".format(k), error);
 					};
 				};
 			});
