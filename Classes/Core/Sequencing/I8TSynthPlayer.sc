@@ -207,6 +207,13 @@ I8TSynthPlayer : I8TSynthInstrument
 		^(ok && hasDigit);
 	}
 
+	// a sequenced value that means "do nothing this step": nil, or the parser's "r" / "rest"
+	isRestValue {|v|
+		if( v.isNil ) { ^true };
+		if( v.isKindOf(String) || v.isKindOf(Symbol) ) { ^[\r, \rest].includes(v.asSymbol) };
+		^false
+	}
+
 	coerceNumericValue {|parameter, value|
 		var v = value;
 		if(v.isKindOf(String)) {
@@ -568,7 +575,7 @@ I8TSynthPlayer : I8TSynthInstrument
 
 
 					// if( (value.val.notNil && (value.val != 0) && (value.val.asSymbol !=\r)), {
-					if( (value.val.notNil && (value.val !=\r)), {
+					if( this.isRestValue(value.val).not, {
 
 						var v = this.coerceNumericValue(parameter, value.val);
 						if( v.isKindOf(String) ) { v = v.asFloat; };

@@ -132,10 +132,22 @@ I8TSynth : Sequenceable {
 	trigger {|name,event|
 
 		if( name.isKindOf(Symbol) && event.isKindOf(Event) ) {
-			if( event.val.notNil ) {
-				synth.set(name,event.val);
+			var value = event.val;
+			if( this.isRestValue(value).not ) {
+				// the parser hands over Strings: send numbers, not "0.1"
+				if( value.isKindOf(String) and: { "^[-+]?([0-9]+\\.?[0-9]*|\\.[0-9]+)$".matchRegexp(value) } ) {
+					value = value.asFloat;
+				};
+				synth.set(name,value);
 			}
 		}
+	}
+
+	// a sequenced value that means "do nothing this step": nil, or the parser's "r" / "rest"
+	isRestValue {|v|
+		if( v.isNil ) { ^true };
+		if( v.isKindOf(String) || v.isKindOf(Symbol) ) { ^[\r, \rest].includes(v.asSymbol) };
+		^false
 	}
 
 }

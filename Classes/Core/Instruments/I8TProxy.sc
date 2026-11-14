@@ -69,6 +69,13 @@ Proxy : I8TInstrument
 		^(ok && hasDigit);
 	}
 
+	// a sequenced value that means "do nothing this step": nil, or the parser's "r" / "rest"
+	isRestValue {|v|
+		if( v.isNil ) { ^true };
+		if( v.isKindOf(String) || v.isKindOf(Symbol) ) { ^[\r, \rest].includes(v.asSymbol) };
+		^false
+	}
+
 	coerceNumericValue {|parameter, value|
 		var v = value;
 		if(v.isKindOf(String)) {
@@ -82,11 +89,11 @@ Proxy : I8TInstrument
 
 	trigger {|parameter,event|
 		var value = event;
-		if( event.val != \r ) {
+		if( event.isKindOf(Event)) {
+			value = event.val;
+		};
+		if( this.isRestValue(value).not ) {
 
-			if( event.isKindOf(Event)) {
-				value = event.val;
-			};
 	        //
 			// if( parameter == \note, {
 			// 	proxy.set(\t_trig,1,\note,(octave*12)+value);

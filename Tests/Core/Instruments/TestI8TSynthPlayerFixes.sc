@@ -181,4 +181,53 @@ TestI8TSynthPlayerFixes : UnitTest {
 		this.assertEquals(i1, i0, "audio bus allocator does not advance across 50 constructions");
 	}
 
+	// ---------------------------------------------------------------- P5
+	test_p5_synthPlayerRestKeepsParameter {
+		var p = this.rawPlayer(perc);
+		p.trigger(\cutoff, (val: "500"));
+		p.trigger(\cutoff, (val: "r"));
+		p.trigger(\cutoff, (val: \rest));
+		p.trigger(\cutoff, (val: nil));
+		p.trigger(\note, this.noteEvent(0));
+		this.assertEquals(this.lastSNewArg(\cutoff), 500.0, "rest does not turn cutoff into 0");
+	}
+
+	test_p5_proxyRestIsNotSent {
+		var p = I8TTestProxySpy.spy;
+		p.trigger(\cutoff, (val: "500"));
+		p.trigger(\cutoff, (val: "r"));
+		p.trigger(\cutoff, (val: nil));
+		this.assertEquals(p.proxy.log.asArray, [[\cutoff, 500.0]], "only the numeric value reaches proxy.set");
+	}
+
+	test_p5_synthTriggerSendsNumbersAndSkipsRests {
+		var s = I8TSynth.before(this.newKey("fx"), Group(fake), fxDef, [\inBus, 20, \outBus, 20]);
+		var sets;
+		I8TTestTrapAddr.resetLog;
+		s.trigger(\room, (val: "0.1"));
+		s.trigger(\room, (val: "r"));
+		s.trigger(\room, (val: 0.7));
+		sets = I8TTestTrapAddr.nSets.collect({|e| e[2].last });
+		this.assert(sets.every(_.isKindOf(Number)), "n_set values are Numbers (%)".format(sets.collect(_.class)));
+		this.assertEquals(sets.asArray, [0.1, 0.7], "n_set values are numbers and rests are skipped");
+		s.free;
+	}
+
+}
+
+// Proxy with a fake NodeProxy that records set calls
+I8TTestProxySpy : Proxy {
+	*spy { ^this.raw.spyInit }
+	*raw {|maxSize = 0| _BasicNew ^this.primitiveFailed }
+	spyInit {
+		proxy = I8TTestFakeNodeProxy.new;
+		octave = 4;
+	}
+}
+
+I8TTestFakeNodeProxy {
+	var <log;
+	*new { ^super.new.init }
+	init { log = List.new }
+	set {|... args| log.add(args) }
 }
