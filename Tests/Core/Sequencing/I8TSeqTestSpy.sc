@@ -3,12 +3,12 @@
 
 // Instrument that logs [beat, parameter, value] for every trigger; throws when the value matches throwOn.
 I8TSeqTestSpy : I8TInstrument {
-	var <>log, <>throwOn;
+	var <>log, <>throwOn, <>throwAll = false;
 	trigger {|param, event|
 		var v = if(event.isKindOf(Dictionary), { event[\val] }, { event });
 		if(log.isNil) { log = List.new };
 		log.add([thisThread.beats, param, v]);
-		if(throwOn.notNil and: { v.asString == throwOn.asString }) { Error("spy throw on " ++ v).throw };
+		if(throwAll or: { throwOn.notNil and: { v.asString == throwOn.asString } }) { Error("spy throw on " ++ v).throw };
 	}
 	// [beat, value] pairs with lo <= beat < hi
 	vals {|lo = 0, hi = inf|
