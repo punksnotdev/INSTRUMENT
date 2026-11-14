@@ -502,8 +502,11 @@ ParameterTrack
 		posInPair = beatPosition - pairStart;
 		tolerance = shuffleGrid * 0.1;
 
+		// second half of each pair: piecewise warp, so the off-beat moves by
+		// shuffle * grid (as before) and the rest of the half is compressed to
+		// end on the next pair. (A plain shift carried events past the next one.)
 		if(posInPair >= (shuffleGrid - tolerance)) {
-			^(beatPosition + (shuffle * shuffleGrid))
+			^(pairStart + (shuffleGrid * (1 + shuffle)) + ((posInPair - shuffleGrid) * (1 - shuffle)))
 		};
 		^beatPosition
 	}
