@@ -291,6 +291,16 @@ I8TMixer : Sequenceable
 		// };
 	}
 
+	// every channel this mixer holds that has not been killed
+	liveChannels {
+		var all = IdentitySet.new;
+		channels.do({|ch| all.add(ch) });
+		channelGroups.do({|group| group.do({|ch| all.add(ch) }) });
+		master.do({|ch| all.add(ch) });
+		fx.allChannels.do({|ch| all.add(ch) });
+		^all.select({|ch| ch.isKindOf(I8TChannel) and: { ch.getchannelGroup.notNil } })
+	}
+
 	removeChannel {|key|
 		^channelGroups.removeAt(key)
 	}

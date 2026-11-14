@@ -58,6 +58,10 @@ I8TChannelGroup : Sequenceable
 		^channels.at(key);
 	}
 
+	allChannels {
+		^channels.values
+	}
+
 	rm {|key|
 		^channels.removeAt(key);
 	}

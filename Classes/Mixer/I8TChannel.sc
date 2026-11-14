@@ -30,8 +30,8 @@ I8TChannel : Sequenceable
 
 	var sourceListeners;
 
-	var connectedTo;      // the channel whose inbus this channel's outSynth writes to (connect)
-	var connectedSources; // channels connected into this channel's inbus
+	var connectedTo;        // the channel this one was connected to (connect), nil otherwise
+	var <currentOutIndex;   // the bus index outSynth actually writes to (nil outBus = 0)
 
 
 
@@ -101,6 +101,7 @@ I8TChannel : Sequenceable
 				channelGroup,
 				\addToTail
 			);
+			currentOutIndex = this.outIndexOf(outbus);
 
 
 			^this;
@@ -175,6 +176,7 @@ I8TChannel : Sequenceable
 		outbus = outbus_;
 
 		outSynth.set(\outBus,outbus);
+		currentOutIndex = this.outIndexOf(outbus);
 
 	}
 
@@ -962,49 +964,30 @@ I8TChannel : Sequenceable
             ^nil
         };
 
-		firstOutbus=outbus;
+		// the pre-connect outbus, kept only from an unconnected state
+		if( connectedTo.isNil ) { firstOutbus = outbus };
 
 		this.setOutbus(targetChannel.inbus);
-
-		// remembered on the target so its kill can point this channel away first
-		if( connectedTo.notNil && (connectedTo !== targetChannel) ) {
-			connectedTo.removeConnectedSource(this);
-		};
 		connectedTo = targetChannel;
-		targetChannel.addConnectedSource(this);
 
     }
 
+    // back to bus 0, what every outSynth writes to when no outBus is set
     disconnect {
-		if( firstOutbus.isKindOf(Bus) ) {
-	        this.setOutbus(firstOutbus);
-		};
-		if( connectedTo.notNil ) {
-			connectedTo.removeConnectedSource(this);
-			connectedTo = nil;
-		};
-
+		this.routeToDefault;
     }
 
-	addConnectedSource {|source|
-		if( connectedSources.isNil ) { connectedSources = IdentitySet.new };
-		connectedSources.add(source);
+	routeToDefault {
+		this.setOutbus(0);
+		outbus = nil;
+		connectedTo = nil;
 	}
 
-	removeConnectedSource {|source|
-		if( connectedSources.notNil ) { connectedSources.remove(source) };
-	}
-
-	// called by the target's kill before it frees its buses: write to the
-	// pre-connect outbus if it is still allocated, else bus 0 (what outSynth
-	// writes to when no outBus is set)
-	targetKilled {|target|
-		var back = firstOutbus;
-		if( connectedTo === target ) {
-			if( back.isKindOf(Bus).not or: { back.index.isNil } ) { back = 0 };
-			this.setOutbus(back);
-			connectedTo = nil;
-		};
+	// index an outbus value (Bus, Integer or nil) makes outSynth write to
+	outIndexOf {|outbus_|
+		if( outbus_.isKindOf(Bus) ) { ^(outbus_.index ? 0) };
+		if( outbus_.isNumber ) { ^outbus_.asInteger };
+		^0
 	}
 
 
@@ -1036,18 +1019,30 @@ I8TChannel : Sequenceable
 			channelGroup = nil;
 		};
 
-		// point connected sources away before their target buses are freed and reused
-		if( connectedSources.notNil ) {
-			connectedSources.copy.do({|source| source.targetKilled(this) });
-			connectedSources = nil;
-		};
-		if( connectedTo.notNil ) { connectedTo.removeConnectedSource(this); connectedTo = nil };
+		// any live channel still writing into a bus freed below would write into
+		// whichever channel the allocator hands it to next: send it to bus 0 first
+		this.releaseWritersOf([bus, inputsBus, ownedInbus]);
+		connectedTo = nil;
 
 		if( bus.notNil ) { bus.free; bus = nil };
 		if( inputsBus.notNil ) { inputsBus.free; inputsBus = nil };
 		// only free an inbus this channel allocated (master channels share the mixer bus)
 		if( ownedInbus.notNil ) { ownedInbus.free; ownedInbus = nil };
 
+	}
+
+	releaseWritersOf {|buses|
+		var ranges = buses.select({|b| b.isKindOf(Bus) and: { b.index.notNil } })
+			.collect({|b| [b.index, b.index + b.numChannels - 1] });
+		var mixer = main !? { main.mixer };
+		if( ranges.notEmpty && mixer.notNil ) {
+			mixer.liveChannels.do({|ch|
+				var i = ch.currentOutIndex;
+				if( (ch !== this) and: { i.notNil } and: { ranges.any({|r| (i >= r[0]) and: { i <= r[1] } }) } ) {
+					ch.routeToDefault;
+				};
+			});
+		};
 	}
 
 }
