@@ -90,41 +90,52 @@ SequencerTrack
 
 	}
 
+	// the parameter track, or nil with a warning when this track has none for `parameter`
+	parameterTrackOrWarn {|parameter, action|
+		var parameterTrack = parameterTracks[parameter];
+		if( parameterTrack.isNil ) {
+			("SequencerTrack %: % ignored, no parameter %".format(name, action, parameter.asCompileString)).warn;
+		};
+		^parameterTrack
+	}
+
 	removePattern {|parameter,key|
-		parameterTracks[parameter].removePattern(key);
+		var parameterTrack = this.parameterTrackOrWarn(parameter, "rm");
+		if( parameterTrack.isNil ) { ^nil };
+		parameterTrack.removePattern(key);
 	}
 
 	removePatterns {|parameter,pattern|
-
-		parameterTracks[parameter].removePatterns(pattern);
+		var parameterTrack = this.parameterTrackOrWarn(parameter, "removePatterns");
+		if( parameterTrack.isNil ) { ^nil };
+		parameterTrack.removePatterns(pattern);
 
 	}
 
 	clearPatterns {|parameter|
-		parameterTracks[parameter].clear;
+		var parameterTrack = this.parameterTrackOrWarn(parameter, "clear");
+		if( parameterTrack.isNil ) { ^nil };
+		parameterTrack.clear;
 	}
 
 
 
 	getPattern{|parameter,key|
-		^parameterTracks[parameter].getPattern(key);
+		var parameterTrack = this.parameterTrackOrWarn(parameter, "get");
+		if( parameterTrack.isNil ) { ^nil };
+		^parameterTrack.getPattern(key);
 	}
 
 	getPatterns{|parameter,key|
-		^parameterTracks[parameter].getPatterns();
+		var parameterTrack = this.parameterTrackOrWarn(parameter, "getPatterns");
+		if( parameterTrack.isNil ) { ^nil };
+		^parameterTrack.getPatterns();
 	}
 
 
 	setPatternParameters{|parameter,key,play_parameters|
-		// if( key.isArray, {}, {
-		// 	[]
-		// })
-		parameterTracks[parameter].setPatternParameters(key,play_parameters);
-
-		["key,play_parameters", key,play_parameters].postln;
-
-		"TO-DO: implement set pattern!"
-
+		// TO-DO: implement set pattern! (ParameterTrack has no setPatternParameters yet)
+		("SequencerTrack %: set(%, %) is not implemented yet, ignored".format(name, parameter.asCompileString, key.asCompileString)).warn;
 	}
 
 
