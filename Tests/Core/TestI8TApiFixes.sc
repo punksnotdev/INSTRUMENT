@@ -287,4 +287,18 @@ TestI8TApiFixes : UnitTest {
 		this.assert(r.isNil, "seq(\\amp, an Event) does not throw (%)".format(r !? { r.errorString }));
 		this.assert(main.k.seq(\amp, Object.new) === main.k, "returns the instrument");
 	}
+
+	// ------------------------------------------------------------ A12 transforms before seq
+
+	test_A12_transformsBeforeSeq_warnAndReturnThis {
+		main.k = "test";
+		[\reverse, \mirror, \mirror1, \mirror2, \pyramid, \random, \maybe, \rotate, \shift, \lace, \permute, \transport, \waitBefore, \x].do {|sel|
+			var r, e = this.threw { r = main.k.perform(sel, 1) };
+			this.assert(e.isNil, "k.% before seq does not throw (%)".format(sel, e !? { e.errorString }));
+		};
+		this.assert(main.k.reverse === main.k, "returns the instrument");
+		this.assertEquals(main.k.duration, 0, "duration with no pattern is 0");
+		main.k.seq("1 0 0");
+		this.assert(this.threw { main.k.reverse }.isNil, "reverse after seq still works");
+	}
 }

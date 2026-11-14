@@ -401,6 +401,7 @@ Sequenceable : I8TNode
 
 
 	waitBefore {|n|
+		if( this.prNoPattern(\waitBefore) ) { ^this };
 		if(n.isKindOf(Number)) {
 			var speed = max(n.asFloat,0.01);
 
@@ -415,55 +416,66 @@ Sequenceable : I8TNode
 
 
 	reverse {
+		if( this.prNoPattern(\reverse) ) { ^this };
 		currentPatternEvent.reverse;
 		this.updateSequence();
 	}
 
 	mirror {
+		if( this.prNoPattern(\mirror) ) { ^this };
 		currentPatternEvent.mirror();
 		this.updateSequence();
 	}
 	mirror1 {
+		if( this.prNoPattern(\mirror1) ) { ^this };
 		currentPatternEvent.mirror1();
 		this.updateSequence();
 	}
 	mirror2 {
+		if( this.prNoPattern(\mirror2) ) { ^this };
 		currentPatternEvent.mirror2();
 		this.updateSequence();
 	}
 
 	pyramid {
+		if( this.prNoPattern(\pyramid) ) { ^this };
 		currentPatternEvent.pyramid;
 		this.updateSequence();
 	}
 
 	random {
+		if( this.prNoPattern(\random) ) { ^this };
 		currentPatternEvent.random;
 		this.updateSequence();
 	}
 
 	maybe {|probability=0.5|
+		if( this.prNoPattern(\maybe) ) { ^this };
 		currentPatternEvent.maybe(probability);
 		this.updateSequence();
 	}
 
 
 	rotate {|n=0|
+		if( this.prNoPattern(\rotate) ) { ^this };
 		currentPatternEvent.rotate(n);
 		this.updateSequence();
 	}
 
 	shift {|n=0|
+		if( this.prNoPattern(\shift) ) { ^this };
 		currentPatternEvent.shift(n);
 		this.updateSequence();
 	}
 
 	lace {|length=0|
+		if( this.prNoPattern(\lace) ) { ^this };
 		currentPatternEvent.lace(length);
 		this.updateSequence();
 	}
 
 	permute {|n=0|
+		if( this.prNoPattern(\permute) ) { ^this };
 		currentPatternEvent.permute(n);
 		this.updateSequence();
 	}
@@ -472,6 +484,7 @@ Sequenceable : I8TNode
 
 	// transpose the current pattern by n: semitones for notes, scale steps for degrees (accidentals kept)
 	transport {|n=0|
+		if( this.prNoPattern(\transport) ) { ^this };
 		currentPatternEvent.transport(n, currentParameter);
 		this.updateSequence();
 	}
@@ -553,7 +566,15 @@ Sequenceable : I8TNode
 	}
 
 	duration {
+		if( currentPattern.isNil ) { ^0 };
 		^currentPattern.collect({|e| e.duration }).sum()
+	}
+
+	// pattern transforms need a pattern from an earlier seq
+	prNoPattern {|what|
+		if( currentPatternEvent.isKindOf(PatternEvent) ) { ^false };
+		("%: no pattern yet (call seq first)".format(what)).warn;
+		^true
 	}
 
 }
