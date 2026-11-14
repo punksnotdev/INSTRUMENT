@@ -89,6 +89,8 @@ Proxy : I8TInstrument
 
 	trigger {|parameter,event|
 		var value = event;
+		// i.x.trigger("1 0"): the Sequenceable shorthand for seq(\trigger, pattern)
+		if( parameter.isKindOf(Symbol).not ) { ^this.seq(\trigger, parameter, event) };
 		if( event.isKindOf(Event)) {
 			value = event.val;
 		};

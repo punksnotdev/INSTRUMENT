@@ -230,6 +230,25 @@ TestI8TSynthPlayerFixes : UnitTest {
 		this.assertEquals(I8TTestTrapAddr.gateOffs.size, 0, "no gate messages for a one-shot def");
 	}
 
+	// ---------------------------------------------------------------- P7
+	test_p7_synthPlayerTriggerPatternShorthand {
+		var p = this.newPlayer(perc), err;
+		try { p.trigger("1 0") } {|e| err = e.errorString };
+		this.assert(err.isNil, "i.x.trigger(\"1 0\") does not throw (%)".format(err));
+		this.assert(main.sequencer.sequencerTracks[p.name].parameterTracks[\trigger].notNil, "trigger pattern is sequenced");
+	}
+
+	test_p7_proxyTriggerPatternShorthand {
+		var np = NodeProxy.audio(fake, 2), key = this.newKey("lead"), p, err;
+		np.source = {|freq=440, amp=0.1, t_trig=0| SinOsc.ar(freq) * amp ! 2 };
+		main.put(key, np);
+		p = main.nodes[key];
+		this.assert(p.isKindOf(Proxy), "proxy created");
+		try { p.trigger("1 0") } {|e| err = e.errorString };
+		this.assert(err.isNil, "proxy.trigger(\"1 0\") does not throw (%)".format(err));
+		this.assert(main.sequencer.sequencerTracks[p.name].parameterTracks[\trigger].notNil, "trigger pattern is sequenced");
+	}
+
 }
 
 // Proxy with a fake NodeProxy that records set calls

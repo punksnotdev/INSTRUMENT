@@ -471,7 +471,12 @@ I8TSynthPlayer : I8TSynthInstrument
 
 	trigger {|parameter,value_|
 
-		var value = value_.copy;
+		var value;
+
+		// i.x.trigger("1 0"): the Sequenceable shorthand for seq(\trigger, pattern)
+		if( parameter.isKindOf(Symbol).not ) { ^this.seq(\trigger, parameter, value_) };
+
+		value = value_.copy;
 
 
 		if( value.notNil ) {
