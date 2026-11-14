@@ -177,7 +177,7 @@ I8TMixer : Sequenceable
 							channels[node.name].getchannelGroup.isNil
 						}, {
 
-							channel = I8TChannel(mixNodeGroup, bus);
+							channel = I8TChannel(mixNodeGroup, bus, main_:main);
 
 							channel.setupSequencer( sequencer );
 
@@ -324,7 +324,7 @@ I8TMixer : Sequenceable
 
 		if( fxChannel.isNil ) {
 
-			fxChannel = I8TChannel(fxNodeGroup, bus);
+			fxChannel = I8TChannel(fxNodeGroup, bus, main_:main);
 			fxChannel.name=key;
 
 			this.setupChannelSequencer( fxChannel );
