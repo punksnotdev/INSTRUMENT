@@ -319,39 +319,49 @@ Sequencer : I8TNode
 		^sequencerTracks[ track ].setPatternParameters(parameter,key,play_parameters);
 	}
 
+	// the key a track is stored under: the name for any Sequenceable
+	// (I8TInstrument, InstrumentGroup, ...), the object itself otherwise
+	trackKey {|instrument|
+		^if( instrument.isKindOf(Sequenceable), { instrument.name }, { instrument });
+	}
+
 	createTrack {|instrument|
 
+		var key = this.trackKey(instrument);
+		var isNew = sequencerTracks[key].isNil;
 
 		if( ( instrument.isKindOf(Sequenceable) ), {
 		// if( ( instrument.isKindOf(I8TInstrument) || instrument.isKindOf(InstrumentGroup) ), {
 
-			if( sequencerTracks[instrument.name] == nil, {
-				sequencerTracks[instrument.name] = SequencerTrack.new(instrument, main );
+			if( isNew, {
+				sequencerTracks[key] = SequencerTrack.new(instrument, main );
 			}, {
-				sequencerTracks[instrument.name].instrument = instrument;
+				sequencerTracks[key].instrument = instrument;
 			});
 
 		}, {
 
-			if( sequencerTracks[instrument] == nil, {
-				sequencerTracks[instrument] = SequencerTrack.new(instrument);
+			if( isNew, {
+				sequencerTracks[key] = SequencerTrack.new(instrument);
 			});
 
 		});
 
-		sequencerTracks[instrument].play;
+		// For a Sequenceable this used to look the track up by the object, so it
+		// never ran: only a new, empty one is played now, so re-registering an
+		// instrument does not restart a track that was stopped.
+		if( isNew or: { instrument.isKindOf(Sequenceable).not } ) { sequencerTracks[key].play };
 
 	}
 
 	deleteTrack {|instrument|
 
-		if( instrument.isKindOf(I8TInstrument), {
-			sequencerTracks[instrument.name].stop;
-			sequencerTracks.removeAt(instrument.name);
-		},{
-			sequencerTracks[instrument].stop;
-			sequencerTracks.removeAt(instrument);
-		});
+		var key = this.trackKey(instrument);
+
+		if( sequencerTracks[key].notNil ) {
+			sequencerTracks[key].stop;
+			sequencerTracks.removeAt(key);
+		};
 
 		main.displayTracks();
 
