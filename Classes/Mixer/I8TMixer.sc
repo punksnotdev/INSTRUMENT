@@ -172,7 +172,7 @@ I8TMixer : Sequenceable
 					}, {
 
 						// no group
-						if( channels[node.name].isKindOf( I8TChannel ) == false ) {
+						if( channels[node.name].isKindOf( I8TChannel ) == false, {
 
 							channel = I8TChannel(mixNodeGroup, bus);
 
@@ -182,7 +182,9 @@ I8TMixer : Sequenceable
 
 							channel = channels[node.name];
 
-						};
+						}, {
+							channel = channels[node.name];
+						});
 
 					});
 
