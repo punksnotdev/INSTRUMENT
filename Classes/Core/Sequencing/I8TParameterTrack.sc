@@ -32,6 +32,9 @@ ParameterTrack
 	var <>shuffle;
 	var <>shuffleGrid;
 
+	// distinct error messages already warned about by the play routine
+	var <triggerErrors;
+
 	*new{|track_,name_,main_|
 		^super.new.init(track_,name_,main_);
 	}
@@ -59,6 +62,15 @@ ParameterTrack
 	play {|position, quantize|
 		var startBeat;
 
+		// already running and no position asked for: keep it sounding and restart
+		// it from step 0 exactly on the next bar line (no gap until the bar, and a
+		// track that was off the bar grid, e.g. after a mid-bar go, is back on it)
+		if(position.isNil and: { routine.notNil } and: { routine.state != 6 }) {
+			playing = true;
+			pendingRestart = true;
+			^playing
+		};
+
 		playing = true;
 		quantize = quantize ? main.sequencer.timeSignature.beats;
 
@@ -83,7 +95,15 @@ ParameterTrack
 				cycleDuration = activeSequenceDuration;
 				restart = false;
 
-				previousBeatPos = startBeat * speed;
+				// the track speed may have changed since the cycle was adopted
+				if(this.isPlayableCycle(cycleDuration).not) {
+					this.warnUnplayableCycle(cycleDuration);
+					routine = nil;
+					nil.alwaysYield;
+				};
+
+				// a start position beyond the cycle wraps around it
+				previousBeatPos = (startBeat * speed) % cycleDuration;
 				previousShuffledPos = this.applyShuffle(previousBeatPos);
 
 				block {|break|
@@ -95,9 +115,12 @@ ParameterTrack
 						// without moving the reference point
 						if(waitBeats >= 0) {
 							if(this.waitOrRestart(waitBeats)) { restart = true; break.value };
-							main.server.makeBundle(main.server.latency, {
-								track.instrument.trigger(name, event);
-							});
+							// an error in the instrument must not kill the routine (it keeps time)
+							try {
+								main.server.makeBundle(main.server.latency, {
+									track.instrument.trigger(name, event);
+								});
+							} {|error| this.reportTriggerError(error) };
 							previousBeatPos = beatPosition;
 							previousShuffledPos = shuffledPos;
 						};
@@ -122,6 +145,17 @@ ParameterTrack
 		^playing;
 	}
 
+	// Warn once per distinct error message (the routine would otherwise warn on every event).
+	reportTriggerError {|error|
+		var message = if(error.respondsTo(\errorString), { error.errorString }, { error.asString });
+		if(triggerErrors.isNil) { triggerErrors = Set.new };
+		if(triggerErrors.includes(message).not) {
+			triggerErrors.add(message);
+			("ParameterTrack %.%: trigger failed, event skipped (further identical errors are not reported): %"
+				.format(track.name, name, message)).warn;
+		};
+	}
+
 	// Take over the latest sequence data for playback.
 	// Returns false when there is nothing playable.
 	adoptSequenceInfo {
@@ -129,10 +163,32 @@ ParameterTrack
 		if(newSequenceInfo.isNil) { ^false };
 		if(newSequenceInfo.size == 0) { ^false };
 		if(sequenceDuration.isNil) { ^false };
-		if(sequenceDuration <= 0) { ^false };
+		if(this.isPlayableCycle(sequenceDuration).not) {
+			this.warnUnplayableCycle(sequenceDuration);
+			^false
+		};
 		activeSequenceInfo = newSequenceInfo;
 		activeSequenceDuration = sequenceDuration;
 		^true
+	}
+
+	// A cycle shorter than 1e-3 beats (after speed) or not finite would make the
+	// play routine spin forever without letting the clock advance.
+	isPlayableCycle {|duration|
+		var cycle;
+		if(duration.isNumber.not or: { speed.isNumber.not }) { ^false };
+		cycle = duration / speed;
+		^(cycle.isNaN.not and: { cycle != inf } and: { cycle >= 1e-3 })
+	}
+
+	warnUnplayableCycle {|duration|
+		("ParameterTrack %.%: cycle of % beats at speed % is not playable (must be finite and at least 0.001 beats); track silenced"
+			.format(track.name, name, duration, speed)).warn;
+	}
+
+	// an event duration the sequence can be built from
+	isValidDuration {|duration|
+		^(duration.isNumber and: { duration.isNaN.not } and: { duration != inf } and: { duration >= 0 })
 	}
 
 	// Wait 'beats' (must be called from the play routine), stepping through
@@ -266,17 +322,15 @@ ParameterTrack
 
 			if( test.isNil || (test.asSymbol != \test) ) {
 
-				if(sequence[key].notNil,{
-
-					sequence[key] = newPatternEvent;
-
-				},{
-					sequence.add( newPatternEvent );
-				});
-
-
-				patternEvents[key].add(newPatternEvent);
+				// one pattern event per key (re-running a key replaces it), and the
+				// sequence follows key order. (It used to be indexed by position,
+				// which no longer matched the keys after a removal.)
+				patternEvents[key] = List[ newPatternEvent ];
 				patterns[ key ] = pattern;
+
+				sequence = List.newFrom(
+					patternEvents.keys.asArray.sort.collect({|k| patternEvents[k].last }).reject(_.isNil)
+				);
 
 
 				this.updateSequenceInfo();
@@ -345,16 +399,14 @@ ParameterTrack
 
 	clear {
 
-		patterns.do({|p,k|
-
-			this.removePattern(k);
-
-		});
-
+		// (removing pattern by pattern while iterating `patterns` skipped entries,
+		// and the sequence info was never rebuilt: the last pattern kept playing)
 		patterns = IdentityDictionary.new;
 		patternEvents = IdentityDictionary.new;
 		sequence = List.new;
 
+		// a playing track goes quiet at the next bar; a later seq revives it
+		this.updateSequenceInfo;
 
 	}
 
@@ -401,6 +453,9 @@ ParameterTrack
 			});
 
 		});
+
+		// the key has no pattern event any more (addPattern rebuilds the sequence from these)
+		patternEvents.removeAt(key);
 	}
 
 	totalBeats {
@@ -456,8 +511,11 @@ ParameterTrack
 		posInPair = beatPosition - pairStart;
 		tolerance = shuffleGrid * 0.1;
 
+		// second half of each pair: piecewise warp, so the off-beat moves by
+		// shuffle * grid (as before) and the rest of the half is compressed to
+		// end on the next pair. (A plain shift carried events past the next one.)
 		if(posInPair >= (shuffleGrid - tolerance)) {
-			^(beatPosition + (shuffle * shuffleGrid))
+			^(pairStart + (shuffleGrid * (1 + shuffle)) + ((posInPair - shuffleGrid) * (1 - shuffle)))
 		};
 		^beatPosition
 	}
@@ -466,6 +524,7 @@ ParameterTrack
 
 		var totalSequenceEventBeats;
 		var totalSequenceDurations;
+		var skippedEvents = 0;
 
 		newSequenceInfo = Order.new;
 
@@ -497,7 +556,13 @@ ParameterTrack
 
 				patternEvent.pattern.pattern.do({|event|
 
-					totalSequenceEventDurations = totalSequenceEventDurations  + this.getScaledDuration(event,patternEvent);
+					var duration = this.getScaledDuration(event,patternEvent);
+					// negative or non-finite durations are skipped (they would hang or garble the cycle)
+					if( this.isValidDuration(duration), {
+						totalSequenceEventDurations = totalSequenceEventDurations  + duration;
+					}, {
+						skippedEvents = skippedEvents + 1;
+					});
 
 				});
 
@@ -520,9 +585,13 @@ ParameterTrack
 
 						// this.getScaledDuration(event,patternEvent);
 
-						newSequenceInfo[ eventMoment ] = modifiedEvent;
+						if( this.isValidDuration(modifiedEvent.duration) ) {
 
-						lastEventMoment = lastEventMoment + modifiedEvent.duration;
+							newSequenceInfo[ eventMoment ] = modifiedEvent;
+
+							lastEventMoment = lastEventMoment + modifiedEvent.duration;
+
+						};
 
 					});
 
@@ -540,11 +609,17 @@ ParameterTrack
 
 		});
 
+		if( skippedEvents > 0 ) {
+			("ParameterTrack %.%: skipped % event(s) with a negative or non-finite duration"
+				.format(track.name, name, skippedEvents)).warn;
+		};
+
 		// If currently playing, the routine swaps to the new data on the
 		// next bar line (see waitOrRestart). If playing but idle (no data
-		// before), start it now, quantized to the bar.
+		// before) or its routine died, start it now, quantized to the bar.
+		// (state 6 = done; a routine still waiting for its first bar is state 0)
 		if(playing == true) {
-			if(routine.isNil, { this.play }, { pendingRestart = true });
+			if(routine.isNil or: { routine.state == 6 }, { this.play }, { pendingRestart = true });
 		};
 
 	}

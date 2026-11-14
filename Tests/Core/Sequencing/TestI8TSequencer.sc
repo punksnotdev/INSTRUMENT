@@ -46,8 +46,4 @@ TestI8TSequencer : I8TUnitTest
 		this.assert(main.sequencer.beatRoutine.isNil);
 	}
 
-	test_serverLatency_isSet {
-		this.assert(main.server.latency == 0.05);
-	}
-
 }

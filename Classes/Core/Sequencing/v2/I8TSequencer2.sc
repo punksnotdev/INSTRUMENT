@@ -3,6 +3,11 @@
 
 
 	setTimeSignature {|beats, tick|
+		// 0 beats per bar silently froze every track (and NaN/inf cannot be a bar length)
+		if( beats.isNumber.not or: { beats.isNaN } or: { beats <= 0 } or: { beats == inf } ) {
+			("Sequencer: setTimeSignature ignored, beats must be a number > 0 (got %)".format(beats)).warn;
+			^this
+		};
 		timeSignature = (
 			beats: beats,
 			tick: tick
@@ -54,8 +59,12 @@
 
 	queueDo {|action|
 
-		queue.select({|q|q.action==action}).do({
-			var q = queue.removeAt(0);
+		// take exactly the items of this action out of the queue, then run them
+		// (removeAt(0) took the wrong item when the queue held mixed actions)
+		var items = queue.select({|q|q.action==action});
+		items.do({|q| queue.remove(q) });
+
+		items.do({|q|
 
 			switch( q.action,
 				\play, {

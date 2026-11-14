@@ -30,6 +30,9 @@ Sequencer : I8TNode
 
 	var >printBeats;
 
+	// function -> Set of error messages already warned about (processSingle/RepeatFunctions)
+	var <functionErrors;
+
 
 	// V2
 	var <queue;
@@ -95,7 +98,10 @@ Sequencer : I8TNode
 				this.queueDo(\go);
 				this.queueDo(\play);
 				this.processLoopers;
-				timeSignature.beats.wait;
+				// wait to the next multiple of the bar length from beat 0 (the rule
+				// ParameterTrack:waitOrRestart uses), not N beats from the last bar,
+				// so both agree after a time-signature change
+				this.waitToNextBar;
 			};
 		}).play(main.clock, quant: timeSignature.beats);
 
@@ -114,30 +120,57 @@ Sequencer : I8TNode
 
 	}
 
+	// must be called from the bar routine
+	waitToNextBar {
+		var barLength = timeSignature.beats, tolerance = 1e-6, now = thisThread.beats;
+		((((now + tolerance) / barLength).floor + 1) * barLength - now).wait;
+	}
+
 	processLoopers {
-		loopers.do({|stateArray, looper|
-			stateArray.do({|state, stateIndex|
-				switch( state,
-					\awaitingRec, {
-						looper.performRec(stateIndex);
-						loopers[looper][stateIndex] = \recording;
-					},
-					\awaitingStart, {
-						looper.performStart(stateIndex);
-						loopers[looper][stateIndex] = \playing;
-					},
-					\awaitingStop, {
-						looper.performStop(stateIndex);
-						loopers[looper][stateIndex] = \stopped;
-					}
-				);
+		// keys are the looper objects and their layer indices
+		loopers.keysValuesDo({|looper, stateArray|
+			stateArray.keysValuesDo({|stateIndex, state|
+				// one failing looper must not kill the bar routine; its pending action is dropped
+				try {
+					switch( state,
+						\awaitingRec, {
+							looper.performRec(stateIndex);
+							loopers[looper][stateIndex] = \recording;
+						},
+						\awaitingStart, {
+							looper.performStart(stateIndex);
+							loopers[looper][stateIndex] = \playing;
+						},
+						\awaitingStop, {
+							looper.performStop(stateIndex);
+							loopers[looper][stateIndex] = \stopped;
+						}
+					);
+				} {|error|
+					loopers[looper][stateIndex] = \failed;
+					("Sequencer: looper % layer % (%) failed: %".format(looper, stateIndex, state, error.tryPerform(\errorString) ? error)).warn;
+				};
 			});
 		});
 	}
 
+	// warn once per function per distinct error message (a failing every() would warn on each call)
+	reportFunctionError {|function, label, error|
+		var message = (error.tryPerform(\errorString) ? error).asString;
+		if(functionErrors.isNil) { functionErrors = IdentityDictionary.new };
+		if(functionErrors[function].isNil) { functionErrors[function] = Set.new };
+		if(functionErrors[function].includes(message).not) {
+			functionErrors[function].add(message);
+			("Sequencer: % failed (further identical errors are not reported): %".format(label, message)).warn;
+		};
+	}
+
 	processSingleFunctions {
 		if( singleFunctions[beats].isKindOf(Function) ) {
-			singleFunctions[beats].value();
+			// one failing function must not kill the beat routine
+			try { singleFunctions[beats].value() } {|error|
+				this.reportFunctionError(singleFunctions[beats], "function at beat %".format(beats), error);
+			};
 		};
 	}
 
@@ -149,7 +182,11 @@ Sequencer : I8TNode
 					offset = rf.offset;
 				};
 				if( (beats - offset) % k.asInteger == 0 ) {
-					rf.function.value();
+					// one failing function must not kill the beat routine
+					try { rf.function.value() } {|error|
+						this.reportFunctionError(rf[\function], // (rf.function would call it again)
+							"function every % beats".format(k), error);
+					};
 				};
 			});
 		});
@@ -297,39 +334,49 @@ Sequencer : I8TNode
 		^sequencerTracks[ track ].setPatternParameters(parameter,key,play_parameters);
 	}
 
+	// the key a track is stored under: the name for any Sequenceable
+	// (I8TInstrument, InstrumentGroup, ...), the object itself otherwise
+	trackKey {|instrument|
+		^if( instrument.isKindOf(Sequenceable), { instrument.name }, { instrument });
+	}
+
 	createTrack {|instrument|
 
+		var key = this.trackKey(instrument);
+		var isNew = sequencerTracks[key].isNil;
 
 		if( ( instrument.isKindOf(Sequenceable) ), {
 		// if( ( instrument.isKindOf(I8TInstrument) || instrument.isKindOf(InstrumentGroup) ), {
 
-			if( sequencerTracks[instrument.name] == nil, {
-				sequencerTracks[instrument.name] = SequencerTrack.new(instrument, main );
+			if( isNew, {
+				sequencerTracks[key] = SequencerTrack.new(instrument, main );
 			}, {
-				sequencerTracks[instrument.name].instrument = instrument;
+				sequencerTracks[key].instrument = instrument;
 			});
 
 		}, {
 
-			if( sequencerTracks[instrument] == nil, {
-				sequencerTracks[instrument] = SequencerTrack.new(instrument);
+			if( isNew, {
+				sequencerTracks[key] = SequencerTrack.new(instrument);
 			});
 
 		});
 
-		sequencerTracks[instrument].play;
+		// For a Sequenceable this used to look the track up by the object, so it
+		// never ran: only a new, empty one is played now, so re-registering an
+		// instrument does not restart a track that was stopped.
+		if( isNew or: { instrument.isKindOf(Sequenceable).not } ) { sequencerTracks[key].play };
 
 	}
 
 	deleteTrack {|instrument|
 
-		if( instrument.isKindOf(I8TInstrument), {
-			sequencerTracks[instrument.name].stop;
-			sequencerTracks.removeAt(instrument.name);
-		},{
-			sequencerTracks[instrument].stop;
-			sequencerTracks.removeAt(instrument);
-		});
+		var key = this.trackKey(instrument);
+
+		if( sequencerTracks[key].notNil ) {
+			sequencerTracks[key].stop;
+			sequencerTracks.removeAt(key);
+		};
 
 		main.displayTracks();
 
@@ -375,11 +422,19 @@ Sequencer : I8TNode
 		if( layer.isNil ) {
 			layer = 0;
 		};
+		if( loopers[looper].isNil ) {
+			"Sequencer: startLooper ignored, this looper never recorded".warn;
+			^this
+		};
 		loopers[looper][layer] = \awaitingStart;
 	}
 	stopLooper {|looper,layer|
 		if( layer.isNil ) {
 			layer = 0;
+		};
+		if( loopers[looper].isNil ) {
+			"Sequencer: stopLooper ignored, this looper never recorded".warn;
+			^this
 		};
 		loopers[looper][layer] = \awaitingStop;
 	}
