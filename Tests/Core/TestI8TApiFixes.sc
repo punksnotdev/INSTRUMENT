@@ -145,4 +145,10 @@ TestI8TApiFixes : UnitTest {
 		main.tempo = 1920;
 		this.assertFloatEquals(main.tempo, 1920, "number accepted");
 	}
+
+	test_A4_bpmSetter_changesTempo {
+		main.bpm = 140;
+		this.assertFloatEquals(main.tempo, 140, "i.bpm = 140 sets the tempo");
+		this.assertFloatEquals(main.bpm, 140, "i.bpm reads it back");
+	}
 }

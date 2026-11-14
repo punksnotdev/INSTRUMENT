@@ -766,7 +766,7 @@ I8TMain : Event
 	}
 
 	bpm_ {|bpm|
-		this.tempo( bpm );
+		this.tempo_( bpm );
 	}
 
 	// ------------------------------------------------------------ scale / key (see I8TScale)
