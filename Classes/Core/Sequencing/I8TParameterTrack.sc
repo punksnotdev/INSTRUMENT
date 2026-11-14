@@ -62,10 +62,12 @@ ParameterTrack
 	play {|position, quantize|
 		var startBeat;
 
-		// already running and no position asked for: keep it running (restarting
-		// would silence it until the next bar and start again from step 0)
+		// already running and no position asked for: keep it sounding and restart
+		// it from step 0 exactly on the next bar line (no gap until the bar, and a
+		// track that was off the bar grid, e.g. after a mid-bar go, is back on it)
 		if(position.isNil and: { routine.notNil } and: { routine.state != 6 }) {
 			playing = true;
+			pendingRestart = true;
 			^playing
 		};
 
