@@ -172,7 +172,10 @@ I8TMixer : Sequenceable
 					}, {
 
 						// no group
-						if( channels[node.name].isKindOf( I8TChannel ) == false, {
+						// a killed channel (channelGroup nil) counts as absent
+						if( ( channels[node.name].isKindOf( I8TChannel ) == false ) or: {
+							channels[node.name].getchannelGroup.isNil
+						}, {
 
 							channel = I8TChannel(mixNodeGroup, bus);
 
