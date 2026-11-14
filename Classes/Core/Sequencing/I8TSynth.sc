@@ -166,10 +166,10 @@ I8TSynth : Sequenceable {
 		}
 	}
 
-	// a sequenced value that means "do nothing this step": nil, or the parser's "r" / "rest"
+	// a sequenced value that means "do nothing this step": nil, or the parser's "r"
 	isRestValue {|v|
 		if( v.isNil ) { ^true };
-		if( v.isKindOf(String) || v.isKindOf(Symbol) ) { ^[\r, \rest].includes(v.asSymbol) };
+		if( v.isKindOf(String) || v.isKindOf(Symbol) ) { ^(v.asSymbol == \r) };
 		^false
 	}
 

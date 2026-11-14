@@ -213,7 +213,7 @@ TestI8TSynthPlayerFixes : UnitTest {
 		var p = this.rawPlayer(perc);
 		p.trigger(\cutoff, (val: "500"));
 		p.trigger(\cutoff, (val: "r"));
-		p.trigger(\cutoff, (val: \rest));
+		p.trigger(\cutoff, (val: \r));
 		p.trigger(\cutoff, (val: nil));
 		p.trigger(\note, this.noteEvent(0));
 		this.assertEquals(this.lastSNewArg(\cutoff), 500.0, "rest does not turn cutoff into 0");
@@ -232,6 +232,14 @@ TestI8TSynthPlayerFixes : UnitTest {
 		this.assertEquals(p.scaleOverride, scaleBefore, "key/scale rests leave the scale alone");
 		p.trigger(\note, this.noteEvent(0));
 		this.assertFloatEquals(this.lastSNewArg(\freq), 50.midicps, "note still in D", 0.01);
+	}
+
+	test_r5_onlyNilAndRAreRests {
+		var p = this.rawPlayer(perc);
+		this.assertEquals([nil, "r", \r, "rest", \rest, 0, "0", "R"].collect {|v| p.isRestValue(v) },
+			[true, true, true, false, false, false, false, false], "SynthPlayer.isRestValue");
+		this.assertEquals([nil, "r", \r, "rest", \rest, 0].collect {|v| I8TTestProxySpy.spy.isRestValue(v) },
+			[true, true, true, false, false, false], "Proxy.isRestValue");
 	}
 
 	test_p5_proxyRestIsNotSent {
