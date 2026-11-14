@@ -3,6 +3,7 @@ I8TSynth : Sequenceable {
 	var <>synthdef;
 	var <>synth;
 	var <>userParams;
+	var <stoppedTrackOnFree;
 
 	*new { arg name, synthdef, args, target, addAction=\addToHead;
 		^super.new.init(name, graph,synthdef, args, target, addAction)
@@ -16,9 +17,27 @@ I8TSynth : Sequenceable {
 
 
 	free { arg target, synthdef, args;
+		var track;
+		// stop this synth's sequencing so nothing is sent to the freed node (patterns are kept)
+		if( sequencer.notNil ) {
+			track = sequencer.sequencerTracks[name];
+			if( track.notNil and: { track.instrument === this } ) {
+				if( track.parameterTracks.any({|p| p.playing == true }) ) { stoppedTrackOnFree = true };
+				track.stop;
+			};
+		};
 		if(synth.isKindOf(Synth)) {
 			^synth.free;
 		}
+	}
+
+	// a replacement registered under the same name (fx re-evaluation) resumes the track its predecessor stopped
+	setupSequencer {|sequencer_|
+		var previous = sequencer_.sequencerTracks[name] !? {|t| t.instrument };
+		super.setupSequencer(sequencer_);
+		if( previous.isKindOf(I8TSynth) and: { previous !== this } and: { previous.stoppedTrackOnFree == true } ) {
+			sequencer_.sequencerTracks[name].play;
+		};
 	}
 
 	set { arg ...args;

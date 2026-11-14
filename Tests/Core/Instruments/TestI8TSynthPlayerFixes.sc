@@ -262,6 +262,48 @@ TestI8TSynthPlayerFixes : UnitTest {
 		this.assert(err.isNil, "fxSet step with no fxSynth does not throw (%)".format(err));
 	}
 
+	// ---------------------------------------------------------------- P9
+	test_p9_freedFxSynthStopsSequencing {
+		var key = this.newKey("fx");
+		var s = I8TSynth.before(key, Group(fake), fxDef, [\inBus, 20, \outBus, 20]);
+		var id = s.synth.nodeID, sent;
+		s.setupSequencer(main.sequencer);
+		main.tempo = 240;
+		s.seq(\room, "0.1 0.5 0.9");
+		main.play;
+		this.waitBarThen(3);
+		sent = I8TTestTrapAddr.nSets.count {|e| e[2][1] == id };
+		this.assert(sent > 0, "sequenced param reaches the live node (%)".format(sent));
+		s.free;
+		I8TTestTrapAddr.resetLog;
+		this.waitBarThen(3);
+		sent = I8TTestTrapAddr.nSets.count {|e| e[2][1] == id };
+		main.stop;
+		this.assertEquals(sent, 0, "no /n_set to the freed node");
+		this.assert(main.sequencer.sequencerTracks[key].parameterTracks[\room].notNil, "patterns are kept");
+	}
+
+	test_p9_recreatedFxSynthKeepsSequencing {
+		var key = this.newKey("fx");
+		var s = I8TSynth.before(key, Group(fake), fxDef, [\inBus, 20, \outBus, 20]), s2, id2, sent;
+		s.setupSequencer(main.sequencer);
+		main.tempo = 240;
+		s.seq(\room, "0.1 0.5 0.9");
+		main.play;
+		this.waitBarThen(1);
+		// what I8TChannel does on fx re-evaluation: free the old, create and register the new
+		s.free;
+		s2 = I8TSynth.before(key, Group(fake), fxDef, [\inBus, 20, \outBus, 20]);
+		s2.setupSequencer(main.sequencer);
+		id2 = s2.synth.nodeID;
+		I8TTestTrapAddr.resetLog;
+		this.waitBarThen(3);
+		sent = I8TTestTrapAddr.nSets.count {|e| e[2][1] == id2 };
+		main.stop;
+		s2.free;
+		this.assert(sent > 0, "the replacement fx synth keeps receiving the sequenced param (%)".format(sent));
+	}
+
 }
 
 // Proxy with a fake NodeProxy that records set calls
