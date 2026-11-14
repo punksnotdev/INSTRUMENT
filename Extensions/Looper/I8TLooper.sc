@@ -17,15 +17,21 @@ Looper : I8TSynthInstrument
 
 		// var }<nextLayer;
 
+		classvar constructing = false;
+
 		*new{|bus_|
-			^super.new.init(this.graph,bus_);
+			var looper;
+			// the superclass constructors (I8TNode ... I8TSynthInstrument *new)
+			// each call init; skip those so the looper is built once, below
+			constructing = true;
+			looper = super.new;
+			constructing = false;
+			^looper.init(this.graph,bus_);
 		}
 
 		init{|main_,bus_|
 
-			// the superclass constructors (I8TSynthInstrument/I8TInstrument *new)
-			// re-run init with a nil main; *new's own call passes the graph
-			if( main_.isNil ) { ^this };
+			if( constructing or: { main_.isNil } ) { ^this };
 
 			if( bus_.isInteger, {
 				bus = bus_;

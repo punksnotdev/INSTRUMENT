@@ -16,4 +16,14 @@ TestI8TMixerFixLooperNew : I8TMixerTestCase {
 		this.assert(err.isNil, "i.loop1 = Looper(0) does not throw (%)".format(err));
 		this.assert(node.isKindOf(Looper), "main holds the looper");
 	}
+
+	// R5: the constructor chain used to run a full init twice (2 groups per Looper).
+	test_looperNew_buildsOneGroup {
+		var lp, base = I8TMixerTestEnv.busChannels;
+		I8TMixerTestTrapAddr.resetLog;
+		lp = Looper(3);
+		this.assertEquals(I8TMixerTestTrapAddr.gNews.size, 1, "one /g_new per Looper");
+		this.assertEquals(lp.bus, 3, "bus argument kept");
+		this.assertEquals(I8TMixerTestEnv.busChannels - base, 2, "one 2-channel fx bus allocated");
+	}
 }
