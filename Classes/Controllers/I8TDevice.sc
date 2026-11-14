@@ -52,11 +52,7 @@ Device {
 
 				normalizedValue = (value / 127).asFloat;
 
-				outRange = (range[1] - range[0]).abs;
-
-				minOutVal = range[0];
-
-				outValue = minOutVal + outRange*normalizedValue;
+				outValue = normalizedValue.linlin(0, 1, range[0], range[1]);
 
 			}
 		);

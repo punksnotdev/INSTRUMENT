@@ -93,18 +93,8 @@ ControllerManager {
 
 						if( range.notNil, {
 
-							outRange = (range[1] - range[0]).abs;
-
-							minOutVal = range[0].min(range[1]);
-
-							if( range[0] > range[1] , {
-
-								outValue = minOutVal + (1 - (outRange * value) );
-
-							}, {
-
-								outValue = minOutVal + outRange * value;
-							});
+							// value is cc / 127 (0..1); inverted ranges map high to low
+							outValue = value.linlin(0, 1, range[0], range[1]);
 
 						}, {
 
