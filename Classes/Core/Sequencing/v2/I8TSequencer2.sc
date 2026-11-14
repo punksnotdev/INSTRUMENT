@@ -59,8 +59,12 @@
 
 	queueDo {|action|
 
-		queue.select({|q|q.action==action}).do({
-			var q = queue.removeAt(0);
+		// take exactly the items of this action out of the queue, then run them
+		// (removeAt(0) took the wrong item when the queue held mixed actions)
+		var items = queue.select({|q|q.action==action});
+		items.do({|q| queue.remove(q) });
+
+		items.do({|q|
 
 			switch( q.action,
 				\play, {
