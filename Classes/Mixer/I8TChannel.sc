@@ -783,8 +783,8 @@ I8TChannel : Sequenceable
 			channelGroup.free;
 			// freeFxChain skips fxChain[\channel], which is this channel itself
 			this.freeFxChain;
-			fxChain.clear;
-			fxChain = nil;
+			// keep the (emptied) chain object and its \channel entry so fx can be set again
+			fxChain.keys.copy.do({|key| if( key != \channel ) { fxChain.removeAt(key) } });
 			inSynth.free;
 			inputsSynth.free;
 			outSynth.free;
