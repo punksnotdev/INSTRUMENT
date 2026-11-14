@@ -122,7 +122,10 @@ Looper : I8TSynthInstrument
 						recSynths[ nextLayer ] = nil;
 					};
 					if( buffers[ nextLayer ].isKindOf(Buffer) ) {
-						buffers[ nextLayer ].free;
+						var old = buffers[ nextLayer ], play = playSynths[ nextLayer ];
+						// a loopRead may still be playing it (its bufnum would be
+						// reused at once): free it when that synth has ended
+						if( play.isKindOf(Synth), { play.onFree({ old.free }) }, { old.free });
 					};
 					buffers[ nextLayer ] = Buffer.alloc(
 						main.server,
@@ -207,6 +210,8 @@ Looper : I8TSynthInstrument
 
 
 					playSynths[nextLayer] = synth;
+					// forget it once it has ended, so a later re-rec frees the buffer at once
+					synth.onFree({ if( playSynths[nextLayer] === synth ) { playSynths.removeAt(nextLayer) } });
 
 				}, {
 					"I8TLooper: layer id not found".postln;
