@@ -115,22 +115,29 @@ Sequencer : I8TNode
 	}
 
 	processLoopers {
-		loopers.do({|stateArray, looper|
-			stateArray.do({|state, stateIndex|
-				switch( state,
-					\awaitingRec, {
-						looper.performRec(stateIndex);
-						loopers[looper][stateIndex] = \recording;
-					},
-					\awaitingStart, {
-						looper.performStart(stateIndex);
-						loopers[looper][stateIndex] = \playing;
-					},
-					\awaitingStop, {
-						looper.performStop(stateIndex);
-						loopers[looper][stateIndex] = \stopped;
-					}
-				);
+		// keys are the looper objects and their layer indices
+		loopers.keysValuesDo({|looper, stateArray|
+			stateArray.keysValuesDo({|stateIndex, state|
+				// one failing looper must not kill the bar routine; its pending action is dropped
+				try {
+					switch( state,
+						\awaitingRec, {
+							looper.performRec(stateIndex);
+							loopers[looper][stateIndex] = \recording;
+						},
+						\awaitingStart, {
+							looper.performStart(stateIndex);
+							loopers[looper][stateIndex] = \playing;
+						},
+						\awaitingStop, {
+							looper.performStop(stateIndex);
+							loopers[looper][stateIndex] = \stopped;
+						}
+					);
+				} {|error|
+					loopers[looper][stateIndex] = \failed;
+					("Sequencer: looper % layer % (%) failed: %".format(looper, stateIndex, state, error.tryPerform(\errorString) ? error)).warn;
+				};
 			});
 		});
 	}
@@ -381,11 +388,19 @@ Sequencer : I8TNode
 		if( layer.isNil ) {
 			layer = 0;
 		};
+		if( loopers[looper].isNil ) {
+			"Sequencer: startLooper ignored, this looper never recorded".warn;
+			^this
+		};
 		loopers[looper][layer] = \awaitingStart;
 	}
 	stopLooper {|looper,layer|
 		if( layer.isNil ) {
 			layer = 0;
+		};
+		if( loopers[looper].isNil ) {
+			"Sequencer: stopLooper ignored, this looper never recorded".warn;
+			^this
 		};
 		loopers[looper][layer] = \awaitingStop;
 	}
