@@ -515,7 +515,7 @@ I8TSynthPlayer : I8TSynthInstrument
 
 				\synthdef, {
 
-					if( ( (value.val != \r) || (value.val != nil ) ) ) {
+					if( this.isRestValue(value.val).not ) {
 						// TODO: Check that this is working:
 						synthdef = SynthDescLib.global.at(value.val);
 						// main.postln;
@@ -541,8 +541,8 @@ I8TSynthPlayer : I8TSynthInstrument
 				\note, { this.playPitchEvent(value, \note) },
 				\degree, { this.playPitchEvent(value, \degree) },
 				\chord, { this.playPitchEvent(value, \chord) },
-				\key, { if( (value.val.notNil) && (value.val != \r) ) { this.key_(value.val) } },
-				\scale, { if( (value.val.notNil) && (value.val != \r) ) { this.scale_(value.val) } },
+				\key, { if( this.isRestValue(value.val).not ) { this.key_(value.val) } },
+				\scale, { if( this.isRestValue(value.val).not ) { this.scale_(value.val) } },
 				// \speed, {
 				//
 				// 	if(

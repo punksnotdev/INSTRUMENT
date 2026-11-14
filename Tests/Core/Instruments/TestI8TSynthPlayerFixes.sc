@@ -219,6 +219,21 @@ TestI8TSynthPlayerFixes : UnitTest {
 		this.assertEquals(this.lastSNewArg(\cutoff), 500.0, "rest does not turn cutoff into 0");
 	}
 
+	// R2: \synthdef, \key and \scale steps skip the parser's "r" too
+	test_r2_synthdefKeyScaleRestsAreSkipped {
+		var p = this.rawPlayer(perc), scaleBefore;
+		p.trigger(\synthdef, (val: "r"));
+		this.assert(p.synthdef === perc, "synthdef rest keeps the synthdef (%)".format(p.synthdef));
+		p.trigger(\key, (val: "D"));
+		scaleBefore = p.scaleOverride.copy;
+		p.trigger(\key, (val: "r"));
+		p.trigger(\scale, (val: "r"));
+		p.trigger(\key, (val: nil));
+		this.assertEquals(p.scaleOverride, scaleBefore, "key/scale rests leave the scale alone");
+		p.trigger(\note, this.noteEvent(0));
+		this.assertFloatEquals(this.lastSNewArg(\freq), 50.midicps, "note still in D", 0.01);
+	}
+
 	test_p5_proxyRestIsNotSent {
 		var p = I8TTestProxySpy.spy;
 		p.trigger(\cutoff, (val: "500"));
