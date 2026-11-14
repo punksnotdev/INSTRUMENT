@@ -151,4 +151,15 @@ TestI8TApiFixes : UnitTest {
 		this.assertFloatEquals(main.tempo, 140, "i.bpm = 140 sets the tempo");
 		this.assertFloatEquals(main.bpm, 140, "i.bpm reads it back");
 	}
+
+	// ------------------------------------------------------------ A5 pause
+
+	test_A5_pause_marksInstrumentNotPlaying {
+		main.a = "test";
+		main.a.seq("1 0 1 0");
+		main.a.pause;
+		this.assertEquals(main.a.playing, false, "i.a.pause -> playing false");
+		main.a.play;
+		this.assertEquals(main.a.playing, true, "i.a.play -> playing true");
+	}
 }

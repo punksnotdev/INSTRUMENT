@@ -246,7 +246,7 @@ Sequenceable : I8TNode
 
 	pause {|position|
 
-		playing = true;
+		playing = false;
 
 		if( sequencer.notNil ) {
 			^sequencer.stopInstrument( this );
