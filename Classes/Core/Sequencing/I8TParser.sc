@@ -839,7 +839,7 @@ I8TParser {
 			// add any pattern before first bracket
 			if( opening[0] > 0 ) {
 				subsequences.add((
-					pattern: input.copyFromStart(opening[0]-2),
+					pattern: input.copyFromStart(opening[0]-1).stripWhiteSpace,
 					operators: ""
 				));
 			};

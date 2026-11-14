@@ -16,7 +16,7 @@
 (
 var classes = [
 	// pure-language
-	TestI8TScale, TestI8THarmony, TestI8TControllerSpec,
+	TestI8TScale, TestI8THarmony, TestI8TControllerSpec, TestI8TParser,
 	// need I8TUnitTest.main (fake-server I8TMain)
 	TestI8TSequencer, TestI8TFolder, TestI8TSynthLoader, TestI8TMain,
 	TestI8TChannel, TestI8TMixer, TestSynthPlayer, TestInstrumentGroup,
