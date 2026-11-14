@@ -162,4 +162,16 @@ TestI8TApiFixes : UnitTest {
 		main.a.play;
 		this.assertEquals(main.a.playing, true, "i.a.play -> playing true");
 	}
+
+	// ------------------------------------------------------------ A6 / A7 groups
+
+	test_A6_groupPutOnStoppedMember_restartsIt {
+		var member;
+		main.g = (a: 'test');
+		member = main.g.dictionary[\a];
+		member.seq("1 0 1 0");
+		main.g.stop(\a);
+		this.assert(this.threw { main.g.put(\a, member) }.isNil, "put on a stopped member does not throw");
+		this.assertEquals(member.playing, true, "stopped member plays again");
+	}
 }

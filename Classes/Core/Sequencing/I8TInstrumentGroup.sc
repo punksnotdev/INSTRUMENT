@@ -261,7 +261,7 @@ InstrumentGroup : Sequenceable
 				dictionary.at(key).setContent(something);
 
 				if( childrenStopped[key] == true ) {
-					dictionary.at[key].play;
+					dictionary.at(key).play;
 					childrenStopped[key] = false;
 				};
 
