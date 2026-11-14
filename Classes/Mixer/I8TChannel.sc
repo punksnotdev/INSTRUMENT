@@ -20,6 +20,7 @@ I8TChannel : Sequenceable
 	var <bus;
 	var <>inbus;
 	var <>outbus;
+	var ownedInbus; // the inbus this channel allocated itself (freed by kill)
 
 	var <>firstOutbus;
 
@@ -61,6 +62,7 @@ I8TChannel : Sequenceable
 				inbus=inbus_;
 			}, {
 				inbus = Bus.audio(main.server,2);
+				ownedInbus = inbus;
 			});
 
 			bus = Bus.audio(main.server,2);
@@ -963,18 +965,35 @@ I8TChannel : Sequenceable
 
 	kill {
 
-		this.setFxChain(nil);
+		if( fxChain.notNil ) {
+			this.setFxChain(nil);
+			this.clearGroupFx;
+		};
 
-		sourceListeners.collect(_.free);
+		if( sourceListeners.notNil ) {
+			sourceListeners.collect(_.free);
+			sourceListeners.clear;
+		};
 
-		inSynth.free;
-		inputsSynth.free;
-		outSynth.free;
+		// nil after the first kill, so a second kill frees nothing twice
+		if( channelGroup.notNil ) {
 
-		eq.free;
-		locut.free;
-		compressor.free;
+			inSynth.free;
+			inputsSynth.free;
+			outSynth.free;
 
+			eq.free;
+			locut.free;
+			compressor.free;
+
+			channelGroup.free;
+			channelGroup = nil;
+		};
+
+		if( bus.notNil ) { bus.free; bus = nil };
+		if( inputsBus.notNil ) { inputsBus.free; inputsBus = nil };
+		// only free an inbus this channel allocated (master channels share the mixer bus)
+		if( ownedInbus.notNil ) { ownedInbus.free; ownedInbus = nil };
 
 	}
 
