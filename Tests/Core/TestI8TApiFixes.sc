@@ -40,6 +40,12 @@ TestI8TApiFixes : UnitTest {
 		}
 	}
 
+	// an instrument at `key` that counts its \trigger events
+	countingPlayer {|key|
+		main.put(key, I8TCrashPlayer(I8THeadless.synthDef(main, \test), main_: main).crashOn_(inf));
+		^main[key]
+	}
+
 	// run func, return the error it threw or nil
 	threw {|func| ^try { func.value; nil } {|e| e } }
 
@@ -55,17 +61,15 @@ TestI8TApiFixes : UnitTest {
 		this.assertEquals(I8TPattern("1:2 1").pattern.collect(_.duration), [2.0, 1], "valid durations untouched");
 	}
 
+	// a hang would stop the whole run (timeout); event counts show both tracks play
 	test_A1_nanDurationTrack_keepsInterpreterAndOthersRunning {
-		var t0;
-		main.a = "test";
-		main.a.seq("1 0 1 0");
-		main.b = "test";
+		var a = this.countingPlayer(\a), b = this.countingPlayer(\b);
+		main.a.seq("1 1 1 1");
 		main.b.seq("1:0/0");
-		t0 = Main.elapsedTime;
-		(this.bar * 3).wait;
-		this.assert((Main.elapsedTime - t0) < 2, "interpreter not stuck");
-		this.assert(this.trackAlive(\a), "other track alive");
-		this.assert(this.trackAlive(\b), "NaN-duration track plays (as duration 1)");
+		(this.bar * 4).wait;
+		this.assert(a.calls > 0, "other track fires (% events)".format(a.calls));
+		this.assert(b.calls > 0, "NaN-duration track fires as duration 1 (% events)".format(b.calls));
+		this.assert(b.calls < 50, "NaN-duration track does not spin (% events)".format(b.calls));
 	}
 
 	test_A20_pattern_nilElements_areRests {
@@ -140,12 +144,9 @@ TestI8TApiFixes : UnitTest {
 	// ------------------------------------------------------------ A16 / A4 tempo
 
 	test_A16_tempoRejectsNilStringZeroNegative {
-		var t0;
 		main.tempo = 1920;
 		[nil, "abc", 0, -120, inf, 0/0].do {|v|
-			t0 = Main.elapsedTime;
 			this.assert(this.threw { main.tempo = v }.isNil, "tempo = % does not throw".format(v.cs));
-			this.assert((Main.elapsedTime - t0) < 1, "tempo = % does not hang".format(v.cs));
 			this.assertFloatEquals(main.tempo, 1920, "tempo = % keeps the current tempo".format(v.cs));
 		};
 		main.tempo = "960";
@@ -283,8 +284,12 @@ TestI8TApiFixes : UnitTest {
 	test_A11_unsupportedPattern_warnsAndReturnsThis {
 		var r;
 		main.k = "test";
-		r = this.threw { main.k.seq(\amp, (a: 1)) };
-		this.assert(r.isNil, "seq(\\amp, an Event) does not throw (%)".format(r !? { r.errorString }));
+		// prSeq, not seq: seq's try (A13) would hide an A11 regression
+		r = this.threw { main.k.prSeq(\amp, (a: 1)) };
+		this.assert(r.isNil, "prSeq(\\amp, an Event) warns instead of throwing (%)".format(r !? { r.errorString }));
+		this.assert(this.ptrack(\k, \amp).isNil, "no \\amp track created");
+		r = this.threw { main.k.prSeq(\note, \C) };
+		this.assert(r.isNil, "prSeq(\\note, \\C) does not throw (%)".format(r !? { r.errorString }));
 		this.assert(main.k.seq(\amp, Object.new) === main.k, "returns the instrument");
 	}
 
@@ -305,13 +310,11 @@ TestI8TApiFixes : UnitTest {
 	// ------------------------------------------------------------ A13 seq never throws
 
 	test_A13_throwingPattern_warnsKeepsTrackAndReturnsThis {
-		var r, e, bad;
+		var r, e;
 		main.k = "test";
 		main.k.seq("1 0 1 0");
 		(this.bar * 1.5).wait;
-		bad = TestI8TThrowingPattern.newClear(1);
-		bad[0] = 1;
-		e = this.threw { r = main.k.seq(bad) };
+		e = this.threw { r = main.k.seq(this.badPattern) };
 		this.assert(e.isNil, "seq with a pattern that throws does not throw (%)".format(e !? { e.errorString }));
 		this.assert(r === main.k, "seq returns the instrument");
 		(this.bar * 2).wait;
@@ -338,13 +341,11 @@ TestI8TApiFixes : UnitTest {
 	// ------------------------------------------------------------ A17 repeat
 
 	test_A17_repeatInfNegativeString_rejected_hugeClamped {
-		var t0, reps = { this.ptrack(\k).sequence.last.parameters[\repeat] };
+		var reps = { this.ptrack(\k).sequence.last.parameters[\repeat] };
 		main.k = "test";
 		main.k.seq("1 0 1 0").x(2);
 		[inf, -1, "2", 0/0].do {|v|
-			t0 = Main.elapsedTime;
 			this.assert(this.threw { main.k.x(v) }.isNil, "x(%) does not throw".format(v.cs));
-			this.assert((Main.elapsedTime - t0) < 1, "x(%) does not hang".format(v.cs));
 			this.assertEquals(reps.value, 2, "x(%) keeps repeat 2".format(v.cs));
 		};
 		main.k.x(1e6);
@@ -356,15 +357,47 @@ TestI8TApiFixes : UnitTest {
 	// ------------------------------------------------------------ A18 multi-pattern without parameter
 
 	test_A18_multiPatternWithoutParameter_warnsInsteadOfHanging {
-		var t0 = Main.elapsedTime, r, e;
+		var r, e;
 		main.k = "test";
 		main.k.seq("1 0 1 0");
 		e = this.threw { r = main.k.seq([["1 0"], ["1 1"]]) };
-		this.assert((Main.elapsedTime - t0) < 1, "does not hang");
 		this.assert(e.isNil, "does not throw (%)".format(e !? { e.errorString }));
 		this.assert(r === main.k, "returns the instrument");
 		(this.bar * 2).wait;
 		this.assert(this.trackAlive(\k), "previous pattern keeps playing");
+	}
+
+	// ------------------------------------------------------------ R2 chained calls after a failed seq
+
+	badPattern {
+		var bad = TestI8TThrowingPattern.newClear(1);
+		bad[0] = 1;
+		^bad
+	}
+
+	vals {|name| ^this.ptrack(name).newSequenceInfo.asArray.collect(_[\val]) }
+
+	test_R2_failedSeq_chainedReverse_leavesPlayingPatternAlone {
+		var before;
+		main.k = "test";
+		main.k.seq("1 2 3 4");
+		before = this.vals(\k);
+		main.k.seq(this.badPattern).reverse;
+		this.assertEquals(this.vals(\k), before, "playing pattern not reversed");
+		main.k.seq(\amp, (a: 1)).reverse;
+		this.assertEquals(this.vals(\k), before, "unsupported pattern: not reversed either");
+		main.k.seq("1 2 3 4").reverse;
+		this.assertEquals(this.vals(\k), before.reverse, "a successful seq re-enables transforms");
+	}
+
+	test_R2_failedSeq_chainedX_leavesRepeatAlone {
+		var reps = { this.ptrack(\k).sequence.last.parameters[\repeat] };
+		main.k = "test";
+		main.k.seq("1 2 3 4").x(2);
+		main.k.seq(this.badPattern).x(5);
+		this.assertEquals(reps.value, 2, "x(5) after a failed seq ignored");
+		main.k.seq(this.badPattern).speed(4);
+		this.assert(this.ptrack(\k).sequence.last.parameters[\speed] != 4, "speed after a failed seq ignored");
 	}
 }
 

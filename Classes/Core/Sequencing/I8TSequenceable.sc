@@ -17,6 +17,11 @@ Sequenceable : I8TNode
 
 	var multiPattern;
 
+	// true after a seq that failed (error or unsupported pattern): chained
+	// .reverse / .x / .speed etc. would otherwise change the pattern that is
+	// still playing. The next successful seq clears it.
+	var lastSeqFailed = false;
+
 
 	*maxRepeat { ^256 }
 
@@ -61,9 +66,11 @@ Sequenceable : I8TNode
 	// a bad pattern posts a warning instead of throwing; what was playing is
 	// left as it was
 	seq {|parameter_,pattern_,test_|
+		lastSeqFailed = false;
 		try {
 			this.prSeq(parameter_, pattern_, test_);
 		} {|error|
+			lastSeqFailed = true;
 			("seq: " ++ error.errorString).warn;
 		};
 		^this
@@ -102,6 +109,7 @@ Sequenceable : I8TNode
 				// whole array as parameter_ forever (sclang hang)
 				if( parameter_.isKindOf(Symbol).not ) {
 					"seq: a multi-pattern needs a parameter, e.g. seq(\\note, [[...], [...]])".warn;
+					lastSeqFailed = true;
 					^this
 				};
 
@@ -143,6 +151,7 @@ Sequenceable : I8TNode
 			);
 			if( parameters.isNil ) {
 				("seq: unsupported pattern " ++ pattern.cs.keep(80) ++ " for \\" ++ parameter).warn;
+				lastSeqFailed = true;
 				^this
 			};
 			currentParameter = parameters.parameter;
@@ -386,6 +395,7 @@ Sequenceable : I8TNode
 
 	speed {|n|
 
+		if( lastSeqFailed == true ) { ^this };
 		// if( this.multiPattern ) {
 
 		// 	"MULTIPATTERN".warn;
@@ -410,10 +420,11 @@ Sequenceable : I8TNode
 
 
 	repeat {|n|
+		if( lastSeqFailed == true ) { ^this };
 		// x(inf) built an endless repetition loop (sclang hang). Accept finite
 		// numbers >= 0 (x0 is left as it was), clamp to maxRepeat.
 		if( n.notNil and: { n.isKindOf(Number).not or: { n.isNaN } or: { n.abs == inf } or: { n < 0 } } ) {
-			("x/repeat: expected a finite number >= 1, got " ++ n.cs).warn;
+			("x/repeat: expected a finite number >= 0, got " ++ n.cs).warn;
 			^this
 		};
 		if( n.isKindOf(Number) and: { n > this.class.maxRepeat } ) {
@@ -604,8 +615,11 @@ Sequenceable : I8TNode
 		^currentPattern.collect({|e| e.duration }).sum()
 	}
 
-	// pattern transforms need a pattern from an earlier seq
+	// pattern transforms need a pattern from an earlier seq (and are skipped
+	// right after a failed seq)
 	prNoPattern {|what|
+		// after a failed seq, a chained transform must not touch the old pattern
+		if( lastSeqFailed == true ) { ^true };
 		if( currentPatternEvent.isKindOf(PatternEvent) ) { ^false };
 		("%: no pattern yet (call seq first)".format(what)).warn;
 		^true
