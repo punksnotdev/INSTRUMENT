@@ -95,7 +95,10 @@ Sequencer : I8TNode
 				this.queueDo(\go);
 				this.queueDo(\play);
 				this.processLoopers;
-				timeSignature.beats.wait;
+				// wait to the next multiple of the bar length from beat 0 (the rule
+				// ParameterTrack:waitOrRestart uses), not N beats from the last bar,
+				// so both agree after a time-signature change
+				this.waitToNextBar;
 			};
 		}).play(main.clock, quant: timeSignature.beats);
 
@@ -112,6 +115,12 @@ Sequencer : I8TNode
 			};
 		}).play(main.clock, quant: 1);
 
+	}
+
+	// must be called from the bar routine
+	waitToNextBar {
+		var barLength = timeSignature.beats, tolerance = 1e-6, now = thisThread.beats;
+		((((now + tolerance) / barLength).floor + 1) * barLength - now).wait;
 	}
 
 	processLoopers {
