@@ -93,4 +93,13 @@ TestI8TMixerFixRouting : I8TMixerTestCase {
 		this.fx(\b5k2, nil);
 		this.checkRouting("after kill k2", [s]);
 	}
+
+	// review N2: a stereo writer starting one bus below a freed range still overlaps it
+	test_oddOffsetWriter_isReleased {
+		var k = this.putNode(\n2k, \kick).channel, rc = this.fx(\n2rc, \reverb);
+		// one below the lowest bus rc frees (its inputsBus, inbus and bus are contiguous)
+		k.setOutbus([rc.inputsBus, rc.inbus, rc.bus].collect(_.index).minItem - 1);
+		this.fx(\n2rc, nil);
+		this.assertEquals(this.serverOut(k), 0, "writer overlapping a freed bus re-pointed to 0");
+	}
 }

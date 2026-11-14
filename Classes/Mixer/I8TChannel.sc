@@ -1037,8 +1037,9 @@ I8TChannel : Sequenceable
 		var mixer = main !? { main.mixer };
 		if( ranges.notEmpty && mixer.notNil ) {
 			mixer.liveChannels.do({|ch|
+				// outSynth writes stereo: [i, i + 1] overlapping a freed range counts
 				var i = ch.currentOutIndex;
-				if( (ch !== this) and: { i.notNil } and: { ranges.any({|r| (i >= r[0]) and: { i <= r[1] } }) } ) {
+				if( (ch !== this) and: { i.notNil } and: { ranges.any({|r| (i <= r[1]) and: { (i + 1) >= r[0] } }) } ) {
 					ch.routeToDefault;
 				};
 			});
