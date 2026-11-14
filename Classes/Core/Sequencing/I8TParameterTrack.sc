@@ -62,6 +62,13 @@ ParameterTrack
 	play {|position, quantize|
 		var startBeat;
 
+		// already running and no position asked for: keep it running (restarting
+		// would silence it until the next bar and start again from step 0)
+		if(position.isNil and: { routine.notNil } and: { routine.state != 6 }) {
+			playing = true;
+			^playing
+		};
+
 		playing = true;
 		quantize = quantize ? main.sequencer.timeSignature.beats;
 
