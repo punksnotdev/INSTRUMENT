@@ -172,4 +172,13 @@ TestI8TSynthPlayerFixes : UnitTest {
 		this.assert(this.defIDs(\i8tTestPerc).size > 0, "notes still play after octave steps (% in the sampled window)".format(this.defIDs(\i8tTestPerc).size));
 	}
 
+	// ---------------------------------------------------------------- P4
+	test_p4_constructionDoesNotLeakAudioBuses {
+		var b, i0, i1;
+		b = Bus.audio(fake, 2); i0 = b.index; b.free;
+		50.do { this.rawPlayer(perc) };
+		b = Bus.audio(fake, 2); i1 = b.index; b.free;
+		this.assertEquals(i1, i0, "audio bus allocator does not advance across 50 constructions");
+	}
+
 }
