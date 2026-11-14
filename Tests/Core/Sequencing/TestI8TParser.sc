@@ -19,4 +19,11 @@ TestI8TParser : UnitTest {
 		this.assertEquals(v.first, "1", "spaced form keeps the leading 1");
 		this.assertEquals(v, ["1", "2", "3"], "bracket contents parsed (%)".format(v));
 	}
+
+	// R1: extra spaces before a bracket are rests and must survive
+	test_A14_extraSpacesBeforeBracket_areRests {
+		this.assertEquals(this.vals("1  (2 3)"), ["1", "r", "2", "3"], "\"1  (2 3)\" = 1 r 2 3");
+		this.assertEquals(this.vals(" 1 (2 3)"), ["r", "1", "2", "3"], "\" 1 (2 3)\" = r 1 2 3");
+		this.assertEquals(this.vals("C D E  (Dx2 Ex2):1/2x3").keep(4), ["C", "D", "E", "r"], "README example keeps its rest");
+	}
 }
