@@ -769,9 +769,8 @@ I8TChannel : Sequenceable
 
 		if( module.isNil, {
 			channelGroup.free;
-			fxChain.collect({|fx,key|
-				fx.free;
-			});
+			// freeFxChain skips fxChain[\channel], which is this channel itself
+			this.freeFxChain;
 			fxChain.clear;
 			fxChain = nil;
 			inSynth.free;
