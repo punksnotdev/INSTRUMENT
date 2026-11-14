@@ -860,6 +860,10 @@ I8TChannel : Sequenceable
 			sl = this.createSourceListener( source );
 
 			if( sl.isKindOf(Synth) ) {
+				// re-sending the same source replaces its listener
+				if( sourceListeners[key].isKindOf(Synth) ) {
+					sourceListeners[key].free;
+				};
 				sourceListeners[key] = sl;
 			};
 
