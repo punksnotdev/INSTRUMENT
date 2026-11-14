@@ -24,8 +24,7 @@ Looper : I8TSynthInstrument
 			// the superclass constructors (I8TNode ... I8TSynthInstrument *new)
 			// each call init; skip those so the looper is built once, below
 			constructing = true;
-			looper = super.new;
-			constructing = false;
+			protect { looper = super.new } { constructing = false };
 			^looper.init(this.graph,bus_);
 		}
 
