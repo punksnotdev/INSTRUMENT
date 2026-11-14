@@ -346,6 +346,27 @@ TestI8TSynthPlayerFixes : UnitTest {
 		this.assert(sent > 0, "the replacement fx synth keeps receiving the sequenced param (%)".format(sent));
 	}
 
+	// R3: fx freed while playing, INSTRUMENT stopped, fx re-created: its track stays stopped
+	test_r3_recreatedFxSynthStaysStoppedWhileInstrumentIsStopped {
+		var key = this.newKey("fx");
+		var s = I8TSynth.before(key, Group(fake), fxDef, [\inBus, 20, \outBus, 20]), s2, id2, sent;
+		s.setupSequencer(main.sequencer);
+		main.tempo = 240;
+		s.seq(\room, "0.1 0.5 0.9");
+		main.play;
+		this.waitBarThen(1);
+		s.free;
+		main.stop;
+		s2 = I8TSynth.before(key, Group(fake), fxDef, [\inBus, 20, \outBus, 20]);
+		s2.setupSequencer(main.sequencer);
+		id2 = s2.synth.nodeID;
+		I8TTestTrapAddr.resetLog;
+		this.waitBarThen(3);
+		sent = I8TTestTrapAddr.nSets.count {|e| e[2][1] == id2 };
+		s2.free;
+		this.assertEquals(sent, 0, "no sequenced /n_set while INSTRUMENT is stopped");
+	}
+
 	// ---------------------------------------------------------------- P10
 	test_p10_ampSetterRejectsNonNumbers {
 		var p = this.rawPlayer(perc), err;

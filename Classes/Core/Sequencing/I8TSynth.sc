@@ -31,11 +31,15 @@ I8TSynth : Sequenceable {
 		}
 	}
 
-	// a replacement registered under the same name (fx re-evaluation) resumes the track its predecessor stopped
+	// a replacement registered under the same name (fx re-evaluation) resumes the track its predecessor
+	// stopped, but only while INSTRUMENT is playing
 	setupSequencer {|sequencer_|
 		var previous = sequencer_.sequencerTracks[name] !? {|t| t.instrument };
 		super.setupSequencer(sequencer_);
-		if( previous.isKindOf(I8TSynth) and: { previous !== this } and: { previous.stoppedTrackOnFree == true } ) {
+		if(
+			previous.isKindOf(I8TSynth) and: { previous !== this } and: { previous.stoppedTrackOnFree == true }
+			and: { main.notNil and: { main.playing == true } }
+		) {
 			sequencer_.sequencerTracks[name].play;
 		};
 	}
