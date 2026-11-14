@@ -189,4 +189,31 @@ TestI8TApiFixes : UnitTest {
 		main.g.speed(2);
 		this.assertFloatEquals(main.g.groupSpeed, 2, "group speed 2 accepted");
 	}
+
+	// ------------------------------------------------------------ A8 / A10 / A19 put
+
+	test_A8_userAddedSynthDef_makesSynthPlayer {
+		SynthDef(\i8tTestUserLead, {|out = 0, gate = 1, amp = 0.1|
+			Out.ar(out, SinOsc.ar(440) * amp * EnvGen.kr(Env.perc, gate, doneAction: 2) ! 2)
+		}).add; // Server.default is the fake server: nothing is sent anywhere
+		main.lead = \i8tTestUserLead;
+		this.assert(main[\lead].isKindOf(I8TSynthPlayer), "i.lead = \\userDef is a SynthPlayer (got %)".format(main[\lead].class));
+		this.assert(main[\lead] !== main, "i.lead is not the main object");
+	}
+
+	test_A8_unknownSynthName_storesNothing {
+		var r = main.bass = \typoSynth;
+		this.assert(r.isNil, "assignment returns nil");
+		this.assert(main[\bass].isNil, "i.bass stays nil (got %)".format(main[\bass].class));
+		main.k2 = "nopeSynth";
+		this.assert(main[\k2].isNil, "string name: i.k2 stays nil");
+		this.assert(main.nodes[\bass].isNil, "no node registered");
+	}
+
+	test_A8_folderName_stillMakesSynthPlayer {
+		main.k = "test";
+		this.assert(main[\k].isKindOf(I8TSynthPlayer), "folder name -> SynthPlayer");
+		main.k2 = 'test';
+		this.assert(main[\k2].isKindOf(I8TSynthPlayer), "folder symbol -> SynthPlayer");
+	}
 }

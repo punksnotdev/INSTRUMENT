@@ -295,6 +295,8 @@ I8TMain : Event
 
 		};
 
+		// not a node (e.g. I8TSynthPlayer returned nil): nothing was set up
+		^nil
 
 	}
 
@@ -835,9 +837,12 @@ I8TMain : Event
 				});
 
 
-				if( synthLoader.validateSynthName(something) ) {
+				// a folder name is handled by the folder branch below
+				if( synthLoader.validateSynthName(something) and: { synthLoader.validateFolderName(something).not } ) {
 
 					var synthdef = synthLoader.getSynthDefByName(something);
+					// a def added by the user is found as a SynthDesc in SynthDescLib
+					if( synthdef.isKindOf(SynthDesc) ) { synthdef = synthdef.def };
 					if(synthLoader.validateSynthDef(synthdef)) {
 						if(nodes[synthdef].notNil, {
 							item = this.setupNode(nodes[synthdef], key);
@@ -905,6 +910,11 @@ I8TMain : Event
 
 
 				if( item.isNil ) {
+					if( something.isString or: { something.isKindOf(Symbol) } ) {
+						("INSTRUMENT: no synth or folder named '" ++ something ++ "' (i." ++ key ++ " not set)").warn;
+					} {
+						("INSTRUMENT: can't make an instrument from " ++ something.cs.keep(80) ++ " (i." ++ key ++ " not set)").warn;
+					};
 					^nil
 				};
 
