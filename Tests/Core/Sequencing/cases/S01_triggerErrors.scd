@@ -13,7 +13,9 @@
 			var f = List.new, pt = h.pt(m, \a);
 			h.expect(f, h.sameEvents(m.a.vals(4, 16), [[4,1],[5,2],[6,3],[7,4],[8,1],[9,2],[10,3],[11,4],[12,5],[13,6],[14,7],[15,8]]),
 				"events 4..16 = " ++ m.a.vals(4, 16).asCompileString);
-			h.expect(f, pt.triggerErrors.size == 1, "distinct trigger errors recorded = " ++ pt.triggerErrors.asCompileString);
+			// (checked separately so the event assertion above fails on its own without the fix)
+			h.expect(f, pt.respondsTo(\triggerErrors) and: { pt.triggerErrors.size == 1 },
+				"distinct trigger errors recorded = " ++ pt.tryPerform(\triggerErrors).asCompileString);
 			f
 		}
 	),
