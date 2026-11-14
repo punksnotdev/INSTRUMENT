@@ -120,6 +120,10 @@ Sequenceable : I8TNode
 				parameter,
 				pattern
 			);
+			if( parameters.isNil ) {
+				("seq: unsupported pattern " ++ pattern.cs.keep(80) ++ " for \\" ++ parameter).warn;
+				^this
+			};
 			currentParameter = parameters.parameter;
 
 			if( sequencer.notNil, {
@@ -506,7 +510,13 @@ Sequenceable : I8TNode
 
 			}, {
 
-				^nil;
+				// a single note name / chord symbol / chord object: a one-step pattern
+				// (i.bass.note(\C), i.bass.chord(\Cm), i.bass.note(C(0, \m)))
+				if( pattern_.isKindOf(Symbol) || pattern_.isKindOf(I8TChord), {
+					pattern = [pattern_];
+				}, {
+					^nil;
+				});
 
 			});
 

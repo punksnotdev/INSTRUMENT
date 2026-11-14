@@ -266,4 +266,25 @@ TestI8TApiFixes : UnitTest {
 		(this.bar * 2).wait;
 		this.assert(this.routineAlive(main.sequencer.barRoutine), "bar routine alive");
 	}
+
+	// ------------------------------------------------------------ A11 single symbol / chord patterns
+
+	test_A11_symbolAndChordPatterns_play {
+		main.k = "test";
+		this.assert(this.threw { main.k.note(\C) }.isNil, "note(\\C) does not throw");
+		this.assertEquals(this.ptrack(\k, \note).newSequenceInfo.asArray.collect(_[\val]), [\C], "note(\\C) is a one-step pattern");
+		this.assert(this.threw { main.k.chord(\Cm) }.isNil, "chord(\\Cm) does not throw");
+		this.assert(this.threw { main.k.note(C(0, \m)) }.isNil, "note(C(0, \\m)) does not throw");
+		(this.bar * 3).wait;
+		this.assert(this.trackAlive(\k, \note), "note track plays");
+		this.assert(this.trackAlive(\k, \chord), "chord track plays");
+	}
+
+	test_A11_unsupportedPattern_warnsAndReturnsThis {
+		var r;
+		main.k = "test";
+		r = this.threw { main.k.seq(\amp, (a: 1)) };
+		this.assert(r.isNil, "seq(\\amp, an Event) does not throw (%)".format(r !? { r.errorString }));
+		this.assert(main.k.seq(\amp, Object.new) === main.k, "returns the instrument");
+	}
 }
