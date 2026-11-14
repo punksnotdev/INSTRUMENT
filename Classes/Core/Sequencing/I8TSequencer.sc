@@ -137,7 +137,10 @@ Sequencer : I8TNode
 
 	processSingleFunctions {
 		if( singleFunctions[beats].isKindOf(Function) ) {
-			singleFunctions[beats].value();
+			// one failing function must not kill the beat routine
+			try { singleFunctions[beats].value() } {|error|
+				("Sequencer: function at beat % failed: %".format(beats, error.tryPerform(\errorString) ? error)).warn;
+			};
 		};
 	}
 
@@ -149,7 +152,10 @@ Sequencer : I8TNode
 					offset = rf.offset;
 				};
 				if( (beats - offset) % k.asInteger == 0 ) {
-					rf.function.value();
+					// one failing function must not kill the beat routine
+					try { rf.function.value() } {|error|
+						("Sequencer: function every % beats failed: %".format(k, error.tryPerform(\errorString) ? error)).warn;
+					};
 				};
 			});
 		});
