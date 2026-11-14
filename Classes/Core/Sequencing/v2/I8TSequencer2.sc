@@ -3,6 +3,11 @@
 
 
 	setTimeSignature {|beats, tick|
+		// 0 beats per bar silently froze every track (and NaN/inf cannot be a bar length)
+		if( beats.isNumber.not or: { beats.isNaN } or: { beats <= 0 } or: { beats == inf } ) {
+			("Sequencer: setTimeSignature ignored, beats must be a number > 0 (got %)".format(beats)).warn;
+			^this
+		};
 		timeSignature = (
 			beats: beats,
 			tick: tick
