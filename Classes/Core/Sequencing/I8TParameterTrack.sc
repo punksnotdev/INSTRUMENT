@@ -93,7 +93,8 @@ ParameterTrack
 					nil.alwaysYield;
 				};
 
-				previousBeatPos = startBeat * speed;
+				// a start position beyond the cycle wraps around it
+				previousBeatPos = (startBeat * speed) % cycleDuration;
 				previousShuffledPos = this.applyShuffle(previousBeatPos);
 
 				block {|break|
