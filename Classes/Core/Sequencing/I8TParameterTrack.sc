@@ -313,17 +313,15 @@ ParameterTrack
 
 			if( test.isNil || (test.asSymbol != \test) ) {
 
-				if(sequence[key].notNil,{
-
-					sequence[key] = newPatternEvent;
-
-				},{
-					sequence.add( newPatternEvent );
-				});
-
-
-				patternEvents[key].add(newPatternEvent);
+				// one pattern event per key (re-running a key replaces it), and the
+				// sequence follows key order. (It used to be indexed by position,
+				// which no longer matched the keys after a removal.)
+				patternEvents[key] = List[ newPatternEvent ];
 				patterns[ key ] = pattern;
+
+				sequence = List.newFrom(
+					patternEvents.keys.asArray.sort.collect({|k| patternEvents[k].last }).reject(_.isNil)
+				);
 
 
 				this.updateSequenceInfo();
@@ -446,6 +444,9 @@ ParameterTrack
 			});
 
 		});
+
+		// the key has no pattern event any more (addPattern rebuilds the sequence from these)
+		patternEvents.removeAt(key);
 	}
 
 	totalBeats {
