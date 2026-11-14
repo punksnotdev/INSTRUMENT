@@ -26,7 +26,8 @@ I8TSynthInstrument : I8TInstrument
 
         fx_parameters = IdentityDictionary.new;
         fxSynth = nil;
-        fxBus = Bus.audio(main_.server,2);
+        // fxSynth is never assigned, so nothing reads fxBus; allocating it leaked a bus per instance
+        fxBus = nil;
 
         super.init(main_,name_);
 

@@ -14,7 +14,6 @@ Proxy : I8TInstrument
 
 	init{|main_,proxy_|
 		if( proxy_.isKindOf(NodeProxy), {
-			proxy_.postln;
 			proxy = proxy_;
 			fxSlotCount = 0;
 			fxHandles = IdentityDictionary.new;
@@ -69,6 +68,13 @@ Proxy : I8TInstrument
 		^(ok && hasDigit);
 	}
 
+	// a sequenced value that means "do nothing this step": nil, or the parser's "r"
+	isRestValue {|v|
+		if( v.isNil ) { ^true };
+		if( v.isKindOf(String) || v.isKindOf(Symbol) ) { ^(v.asSymbol == \r) };
+		^false
+	}
+
 	coerceNumericValue {|parameter, value|
 		var v = value;
 		if(v.isKindOf(String)) {
@@ -82,11 +88,13 @@ Proxy : I8TInstrument
 
 	trigger {|parameter,event|
 		var value = event;
-		if( event.val != \r ) {
+		// i.x.trigger("1 0"): the Sequenceable shorthand for seq(\trigger, pattern)
+		if( parameter.isKindOf(Symbol).not ) { ^this.seq(\trigger, parameter, event) };
+		if( event.isKindOf(Event)) {
+			value = event.val;
+		};
+		if( this.isRestValue(value).not ) {
 
-			if( event.isKindOf(Event)) {
-				value = event.val;
-			};
 	        //
 			// if( parameter == \note, {
 			// 	proxy.set(\t_trig,1,\note,(octave*12)+value);

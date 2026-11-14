@@ -1,8 +1,9 @@
 I8TSynthPlayer : I8TSynthInstrument
 {
 
-	var nodeID;
-	var nodeIDs;
+	// fallback when octave is nil or not a number; matches the default set in I8TInstrument.init
+	classvar <defaultOctave = 4;
+
 	var <>mode;
 
 	var synth_parameters;
@@ -43,8 +44,6 @@ I8TSynthPlayer : I8TSynthInstrument
 
 	init{|main_,synthdef_,name_|
 		if( main_.isKindOf(I8TMain) && synthdef_.notNil ) {
-		
-			nodeIDs=IdentityDictionary.new;
 
 			mode = \poly;
 
@@ -120,41 +119,6 @@ I8TSynthPlayer : I8TSynthInstrument
 	createSynth {|parameters|
 			
 		if( synthdef.notNil, {
-			
-			// if( synths.isKindOf(List), {
-				// clean dead synths' id
-			var removeKey;
-
-			synths.collect({|synth_,key|
-				if( synth_.isPlaying == false, {
-					nodeIDs[synth_.nodeID]=false;
-					nodeID=synth_.nodeID;
-					removeKey = key;
-				});
-			});
-			if( removeKey.notNil,{
-				synths.removeAt( removeKey );
-			}, {
-				nodeID = nil;
-			});
-		// });
-
-			if( nodeID.isNil, {
-
-				var idIndex = nil;
-
-				nodeIDs.collect({|id_set,key|
-					if( id_set==false, { idIndex=key });
-				});
-
-				if(idIndex.notNil, {
-					nodeID = idIndex;
-				}, {
-					nodeID = graph.server.nextNodeID;
-				});
-
-			});
-
 
 			if( fxSynth.isKindOf(Synth), {
 
@@ -181,10 +145,6 @@ I8TSynthPlayer : I8TSynthInstrument
 				};
 
 			});
-
-			nodeID = synth.nodeID;
-
-			nodeIDs[nodeID]=true;
 
 
 		}, {
@@ -248,6 +208,13 @@ I8TSynthPlayer : I8TSynthInstrument
 			};
 		});
 		^(ok && hasDigit);
+	}
+
+	// a sequenced value that means "do nothing this step": nil, or the parser's "r"
+	isRestValue {|v|
+		if( v.isNil ) { ^true };
+		if( v.isKindOf(String) || v.isKindOf(Symbol) ) { ^(v.asSymbol == \r) };
+		^false
 	}
 
 	coerceNumericValue {|parameter, value|
@@ -342,9 +309,13 @@ I8TSynthPlayer : I8TSynthInstrument
 
 		holdBeats = this.getPolyGateBeats(event);
 
+		// No isPlaying guard: a note shorter than server.latency has not started yet
+		// when this fires. Sending with latency keeps the release after its s_new.
+		// NodeWatcher keeps a registered synth from creation until /n_end, so a synth
+		// that already freed itself (perc envelope, DetectSilence) is not sent a gate-0.
 		main.clock.sched(holdBeats, {
-			if(targetSynth.isPlaying) {
-				targetSynth.set(\gate,0);
+			if( NodeWatcher.newFrom(main.server).nodes[targetSynth.nodeID] === targetSynth ) {
+				main.server.makeBundle(main.server.latency, { targetSynth.set(\gate,0) });
 			};
 			nil;
 		});
@@ -355,6 +326,7 @@ I8TSynthPlayer : I8TSynthInstrument
 	playPitchEvent {|event, kind|
 		var gateDuration = event[\gateDuration] ?? { event.duration };
 		var pitches = this.resolvePitches(event.val, kind);
+		var useOctave = if( octave.isKindOf(Number) ) { octave } { defaultOctave };
 		if( pitches.isNil ) { ^this };
 		pitches.do({|p, i|
 			var nE = event.copy;
@@ -363,7 +335,7 @@ I8TSynthPlayer : I8TSynthInstrument
 			if( i < (pitches.size - 1) ) {
 				nE.duration = 0;
 			};
-			this.playMidiNote((octave*12) + p, nE);
+			this.playMidiNote((useOctave*12) + p, nE);
 		});
 	}
 
@@ -382,7 +354,7 @@ I8TSynthPlayer : I8TSynthInstrument
 
 			if( ((synth_parameters.notNil) && (synth_parameters[\amp].notNil)), {
 				var computed_params;
-				amp = amp * synth_parameters[\amp];
+				if( synth_parameters[\amp].isKindOf(Number) ) { amp = amp * synth_parameters[\amp] };
 
 				computed_params = synth_parameters.copy;
 				computed_params.removeAt(\amp);
@@ -507,7 +479,12 @@ I8TSynthPlayer : I8TSynthInstrument
 
 	trigger {|parameter,value_|
 
-		var value = value_.copy;
+		var value;
+
+		// i.x.trigger("1 0"): the Sequenceable shorthand for seq(\trigger, pattern)
+		if( parameter.isKindOf(Symbol).not ) { ^this.seq(\trigger, parameter, value_) };
+
+		value = value_.copy;
 
 
 		if( value.notNil ) {
@@ -541,31 +518,34 @@ I8TSynthPlayer : I8TSynthInstrument
 
 				\synthdef, {
 
-					if( ( (value.val != \r) || (value.val != nil ) ) ) {
+					if( this.isRestValue(value.val).not ) {
 						// TODO: Check that this is working:
 						synthdef = SynthDescLib.global.at(value.val);
 						// main.postln;
 					}
 					// synth_parameters = IdentityDictionary.new;
 				},
-				\octave, { octave = value.val },
+				\octave, {
+					// the parser hands over Strings; rests and non-numbers leave the octave alone
+					var newOctave = this.coerceNumericValue(parameter, value.val);
+					if( newOctave.isKindOf(Number) ) { octave = newOctave };
+				},
 				\fx, {
 
 					this.fx( value.val );
 
 				},
 				\fxSet, {
-					["fxSet", value].postln;
 					value.keysValuesDo({|k,v|
 						fx_parameters[k]=v;
-						fxSynth.set(k,v);
+						if( fxSynth.notNil ) { fxSynth.set(k,v) };
 					});
 				},
 				\note, { this.playPitchEvent(value, \note) },
 				\degree, { this.playPitchEvent(value, \degree) },
 				\chord, { this.playPitchEvent(value, \chord) },
-				\key, { if( (value.val.notNil) && (value.val != \r) ) { this.key_(value.val) } },
-				\scale, { if( (value.val.notNil) && (value.val != \r) ) { this.scale_(value.val) } },
+				\key, { if( this.isRestValue(value.val).not ) { this.key_(value.val) } },
+				\scale, { if( this.isRestValue(value.val).not ) { this.scale_(value.val) } },
 				// \speed, {
 				//
 				// 	if(
@@ -590,12 +570,16 @@ I8TSynthPlayer : I8TSynthInstrument
 
 						if( ((synth_parameters.notNil) && (synth_parameters[\amp].notNil)), {
 							var computed_params;
-							amp = amp * synth_parameters[\amp];
+							if( synth_parameters[\amp].isKindOf(Number) ) { amp = amp * synth_parameters[\amp] };
 							computed_params = synth_parameters.copy;
 							computed_params.removeAt(\amp);
 							use_synth_parameters = computed_params;
 						});
 						this.createSynth([\t_trig,1,\amp,amp,\out,outbus]++this.createParametersArray(use_synth_parameters));
+						// as on the \note path: poly gated defs get a release, one-shots are left alone
+						if( mode == \poly ) {
+							this.schedulePolyGateRelease(synth, value);
+						};
 					}
 				},
 				// \t_trig, { this.createSynth([\t_trig,1,\note,(octave*12)+value.val]); },
@@ -607,7 +591,7 @@ I8TSynthPlayer : I8TSynthInstrument
 
 
 					// if( (value.val.notNil && (value.val != 0) && (value.val.asSymbol !=\r)), {
-					if( (value.val.notNil && (value.val !=\r)), {
+					if( this.isRestValue(value.val).not, {
 
 						var v = this.coerceNumericValue(parameter, value.val);
 						if( v.isKindOf(String) ) { v = v.asFloat; };
@@ -656,7 +640,25 @@ I8TSynthPlayer : I8TSynthInstrument
 		}
 	}
 
+	// a number (or numeric string) for a setter; anything else warns and returns nil
+	numberOrWarn {|parameter, value|
+		var v = this.coerceNumericValue(parameter, value);
+		if( v.isKindOf(Number) ) { ^v };
+		("%: ignoring non-numeric value %".format(parameter, value.asCompileString)).warn;
+		^nil
+	}
+
+	octave_ {|value|
+		var v;
+		if( value.isNil ) { octave = defaultOctave; ^this };
+		v = this.numberOrWarn(\octave, value);
+		if( v.notNil ) { octave = v };
+	}
+
 	amp_ {|value|
+		if( value.notNil ) {
+			value = this.numberOrWarn(\amp, value);
+		};
 		if( value.notNil ) {
 
 			synth_parameters[\amp] = value;
@@ -667,6 +669,9 @@ I8TSynthPlayer : I8TSynthInstrument
 	}
 
 	amp {|value|
+		if( value.notNil ) {
+			value = this.numberOrWarn(\amp, value);
+		};
 		if( value.notNil ) {
 			synth_parameters[\amp] = value;
 			if( synth.isPlaying ) {
