@@ -32,6 +32,9 @@ ParameterTrack
 	var <>shuffle;
 	var <>shuffleGrid;
 
+	// distinct error messages already warned about by the play routine
+	var <triggerErrors;
+
 	*new{|track_,name_,main_|
 		^super.new.init(track_,name_,main_);
 	}
@@ -95,9 +98,12 @@ ParameterTrack
 						// without moving the reference point
 						if(waitBeats >= 0) {
 							if(this.waitOrRestart(waitBeats)) { restart = true; break.value };
-							main.server.makeBundle(main.server.latency, {
-								track.instrument.trigger(name, event);
-							});
+							// an error in the instrument must not kill the routine (it keeps time)
+							try {
+								main.server.makeBundle(main.server.latency, {
+									track.instrument.trigger(name, event);
+								});
+							} {|error| this.reportTriggerError(error) };
 							previousBeatPos = beatPosition;
 							previousShuffledPos = shuffledPos;
 						};
@@ -120,6 +126,17 @@ ParameterTrack
 		}).play(main.clock, quant: quantize);
 
 		^playing;
+	}
+
+	// Warn once per distinct error message (the routine would otherwise warn on every event).
+	reportTriggerError {|error|
+		var message = if(error.respondsTo(\errorString), { error.errorString }, { error.asString });
+		if(triggerErrors.isNil) { triggerErrors = Set.new };
+		if(triggerErrors.includes(message).not) {
+			triggerErrors.add(message);
+			("ParameterTrack %.%: trigger failed, event skipped (further identical errors are not reported): %"
+				.format(track.name, name, message)).warn;
+		};
 	}
 
 	// Take over the latest sequence data for playback.
@@ -542,9 +559,10 @@ ParameterTrack
 
 		// If currently playing, the routine swaps to the new data on the
 		// next bar line (see waitOrRestart). If playing but idle (no data
-		// before), start it now, quantized to the bar.
+		// before) or its routine died, start it now, quantized to the bar.
+		// (state 6 = done; a routine still waiting for its first bar is state 0)
 		if(playing == true) {
-			if(routine.isNil, { this.play }, { pendingRestart = true });
+			if(routine.isNil or: { routine.state == 6 }, { this.play }, { pendingRestart = true });
 		};
 
 	}
