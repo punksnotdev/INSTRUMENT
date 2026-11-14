@@ -86,6 +86,13 @@ ParameterTrack
 				cycleDuration = activeSequenceDuration;
 				restart = false;
 
+				// the track speed may have changed since the cycle was adopted
+				if(this.isPlayableCycle(cycleDuration).not) {
+					this.warnUnplayableCycle(cycleDuration);
+					routine = nil;
+					nil.alwaysYield;
+				};
+
 				previousBeatPos = startBeat * speed;
 				previousShuffledPos = this.applyShuffle(previousBeatPos);
 
@@ -146,10 +153,32 @@ ParameterTrack
 		if(newSequenceInfo.isNil) { ^false };
 		if(newSequenceInfo.size == 0) { ^false };
 		if(sequenceDuration.isNil) { ^false };
-		if(sequenceDuration <= 0) { ^false };
+		if(this.isPlayableCycle(sequenceDuration).not) {
+			this.warnUnplayableCycle(sequenceDuration);
+			^false
+		};
 		activeSequenceInfo = newSequenceInfo;
 		activeSequenceDuration = sequenceDuration;
 		^true
+	}
+
+	// A cycle shorter than 1e-3 beats (after speed) or not finite would make the
+	// play routine spin forever without letting the clock advance.
+	isPlayableCycle {|duration|
+		var cycle;
+		if(duration.isNumber.not or: { speed.isNumber.not }) { ^false };
+		cycle = duration / speed;
+		^(cycle.isNaN.not and: { cycle != inf } and: { cycle >= 1e-3 })
+	}
+
+	warnUnplayableCycle {|duration|
+		("ParameterTrack %.%: cycle of % beats at speed % is not playable (must be finite and at least 0.001 beats); track silenced"
+			.format(track.name, name, duration, speed)).warn;
+	}
+
+	// an event duration the sequence can be built from
+	isValidDuration {|duration|
+		^(duration.isNumber and: { duration.isNaN.not } and: { duration != inf } and: { duration >= 0 })
 	}
 
 	// Wait 'beats' (must be called from the play routine), stepping through
@@ -483,6 +512,7 @@ ParameterTrack
 
 		var totalSequenceEventBeats;
 		var totalSequenceDurations;
+		var skippedEvents = 0;
 
 		newSequenceInfo = Order.new;
 
@@ -514,7 +544,13 @@ ParameterTrack
 
 				patternEvent.pattern.pattern.do({|event|
 
-					totalSequenceEventDurations = totalSequenceEventDurations  + this.getScaledDuration(event,patternEvent);
+					var duration = this.getScaledDuration(event,patternEvent);
+					// negative or non-finite durations are skipped (they would hang or garble the cycle)
+					if( this.isValidDuration(duration), {
+						totalSequenceEventDurations = totalSequenceEventDurations  + duration;
+					}, {
+						skippedEvents = skippedEvents + 1;
+					});
 
 				});
 
@@ -537,9 +573,13 @@ ParameterTrack
 
 						// this.getScaledDuration(event,patternEvent);
 
-						newSequenceInfo[ eventMoment ] = modifiedEvent;
+						if( this.isValidDuration(modifiedEvent.duration) ) {
 
-						lastEventMoment = lastEventMoment + modifiedEvent.duration;
+							newSequenceInfo[ eventMoment ] = modifiedEvent;
+
+							lastEventMoment = lastEventMoment + modifiedEvent.duration;
+
+						};
 
 					});
 
@@ -556,6 +596,11 @@ ParameterTrack
 
 
 		});
+
+		if( skippedEvents > 0 ) {
+			("ParameterTrack %.%: skipped % event(s) with a negative or non-finite duration"
+				.format(track.name, name, skippedEvents)).warn;
+		};
 
 		// If currently playing, the routine swaps to the new data on the
 		// next bar line (see waitOrRestart). If playing but idle (no data

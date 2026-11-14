@@ -98,6 +98,7 @@ Routine({
 			};
 			results.add([t.name, fails]);
 		};
+		("rm -rf % %".format(outDir.shellQuote, conf.shellQuote)).unixCmdGetStdOut;
 	};
 
 	"\n==== Sequencer regression tests (% s) ====".format((Main.elapsedTime - t0).round(0.1)).postln;
