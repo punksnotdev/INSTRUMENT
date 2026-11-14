@@ -117,6 +117,14 @@ Looper : I8TSynthInstrument
 			if( main.server.sampleRate.notNil && maxDuration.isKindOf(Number) ) {
 				if( maxDuration > 0 ) {
 				// if( buffers[ nextLayer ].isKindOf(Buffer) == false ) {
+					// re-recording a layer replaces its buffer and rec synth
+					if( recSynths[ nextLayer ].isKindOf(Synth) ) {
+						recSynths[ nextLayer ].free;
+						recSynths[ nextLayer ] = nil;
+					};
+					if( buffers[ nextLayer ].isKindOf(Buffer) ) {
+						buffers[ nextLayer ].free;
+					};
 					buffers[ nextLayer ] = Buffer.alloc(
 						main.server,
 						main.server.sampleRate * maxDuration,
@@ -125,7 +133,7 @@ Looper : I8TSynthInstrument
 							recSynths[ nextLayer ] = Synth(\loopWrite, [
 								\inBus, bus,
 								\buffer, buffer
-							]);
+							], group ? main.server);
 							lastDuration = TempoClock.default.beats;
 						}
 					);

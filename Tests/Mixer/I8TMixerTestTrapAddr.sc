@@ -24,7 +24,11 @@ I8TMixerTestTrapAddr : NetAddr {
 		(log ? []).do {|e| e[2].do {|m| if(m.isArray) { out.add(m) } } };
 		^out
 	}
-	*isCmd {|m, num, name| ^(m[0] == num) or: { m[0].asString == name } }
+	// commands arrive as numbers, "/name" strings or \name symbols
+	*isCmd {|m, num, name|
+		var s = m[0].asString;
+		^(m[0] == num) or: { s == name } or: { ("/" ++ s) == name }
+	}
 	*cmds {|num, name| ^this.messages.select {|m| this.isCmd(m, num, name) } }
 	*sNews { ^this.cmds(9, "/s_new") }
 	*gNews { ^this.cmds(21, "/g_new") }
