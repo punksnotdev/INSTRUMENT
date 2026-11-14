@@ -174,4 +174,19 @@ TestI8TApiFixes : UnitTest {
 		this.assert(this.threw { main.g.put(\a, member) }.isNil, "put on a stopped member does not throw");
 		this.assertEquals(member.playing, true, "stopped member plays again");
 	}
+
+	test_A7_groupSpeedZero_isRejected_membersKeepFiniteSpeed {
+		var member, speeds;
+		main.g = (a: 'test');
+		member = main.g.dictionary[\a];
+		member.seq("1 0 1 0");
+		main.g.speed(0);
+		main.g.speed(-1);
+		main.g.speed(1/1000);
+		speeds = main.sequencer.sequencerTracks[member.name].parameterTracks.collect(_.speed).values;
+		this.assert(speeds.every {|v| v.isNaN.not and: { v.abs != inf } and: { v > 0 } }, "member speeds finite and > 0 (%)".format(speeds));
+		this.assertFloatEquals(main.g.groupSpeed, 1/32, "tiny speed clamped to 1/32");
+		main.g.speed(2);
+		this.assertFloatEquals(main.g.groupSpeed, 2, "group speed 2 accepted");
+	}
 }

@@ -174,8 +174,18 @@ InstrumentGroup : Sequenceable
 	}
 
 	speed {|n|
-		if(n.isKindOf(Number)) {
-			var ratio = n / groupSpeed;
+		// 0 divided by zero below and left members at NaN speed forever
+		if( n.isKindOf(Number) and: { n.isNaN.not } and: { n.abs != inf } and: { n <= 0 } ) {
+			("speed: expected a number > 0, got " ++ n.cs).warn;
+			^this
+		};
+		if(n.isKindOf(Number) and: { n.isNaN.not } and: { n.abs != inf }) {
+			var ratio;
+			if( n < (1/32) ) {
+				("speed set to min speed value:" ++ (1/32)).warn;
+				n = 1/32;
+			};
+			ratio = n / groupSpeed;
 			this.collect({|item|
 				if(item.isKindOf(InstrumentGroup)) {
 					item.speed(n);
