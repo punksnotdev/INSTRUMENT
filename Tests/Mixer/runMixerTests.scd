@@ -10,7 +10,8 @@
 (
 Routine({
 	var errors = List.new, t = Main.elapsedTime;
-	var filter = "I8T_TEST".getenv;
+	// an empty I8T_TEST means no filter
+	var filter = "I8T_TEST".getenv !? {|f| if(f.isEmpty) { nil } { f } };
 	var classes = UnitTest.allSubclasses
 		.select {|c| c.name.asString.beginsWith("TestI8TMixerFix") }
 		.sort {|a, b| a.name < b.name };
