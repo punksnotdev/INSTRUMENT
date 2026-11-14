@@ -22,7 +22,6 @@ I8TChannel : Sequenceable
 	var <>outbus;
 	var ownedInbus; // the inbus this channel allocated itself (freed by kill)
 
-	var <>firstOutbus;
 
 	var <inputsBus;
 
@@ -964,9 +963,6 @@ I8TChannel : Sequenceable
             ^nil
         };
 
-		// the pre-connect outbus, kept only from an unconnected state
-		if( connectedTo.isNil ) { firstOutbus = outbus };
-
 		this.setOutbus(targetChannel.inbus);
 		connectedTo = targetChannel;
 
@@ -978,6 +974,7 @@ I8TChannel : Sequenceable
     }
 
 	routeToDefault {
+		// 0 matches outSynth's nil outBus today; must become the mixer bus once outbus is assigned at init
 		this.setOutbus(0);
 		outbus = nil;
 		connectedTo = nil;

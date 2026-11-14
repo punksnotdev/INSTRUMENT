@@ -47,7 +47,7 @@ TestI8TMixerFixKill : I8TMixerTestCase {
 		effective = outSets.last !? {|m| m[m.indexOf(\outBus) + 1] };
 		this.assert(effective.notNil and: { owned.includes(effective).not },
 			"a.outSynth does not write to dly's buses (outBus % vs %)".format(effective, owned));
-		held = [a, b, dly].collect {|c| [c.outbus, c.inbus, c.bus, c.inputsBus, c.firstOutbus] }.flatten.select(_.isKindOf(Bus));
+		held = [a, b, dly].collect {|c| [c.outbus, c.inbus, c.bus, c.inputsBus] }.flatten.select(_.isKindOf(Bus));
 		this.assert(held.every {|bus| bus.index.notNil }, "no live channel holds a freed Bus");
 		main.mixer.fx.perform(\r1dly_, nil);
 	}
