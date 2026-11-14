@@ -34,6 +34,7 @@ ParameterTrack
 
 	// distinct error messages already warned about by the play routine
 	var <triggerErrors;
+	var triggerErrorsFullBar;   // bar of the last "too many distinct errors" warning
 
 	*new{|track_,name_,main_|
 		^super.new.init(track_,name_,main_);
@@ -146,13 +147,24 @@ ParameterTrack
 	}
 
 	// Warn once per distinct error message (the routine would otherwise warn on every event).
+	// At most 16 distinct messages are stored (bounded over a long set); once full,
+	// new messages are not stored and are warned at most once per bar.
 	reportTriggerError {|error|
 		var message = if(error.respondsTo(\errorString), { error.errorString }, { error.asString });
+		var bar;
 		if(triggerErrors.isNil) { triggerErrors = Set.new };
-		if(triggerErrors.includes(message).not) {
+		if(triggerErrors.includes(message)) { ^this };
+		if(triggerErrors.size < 16) {
 			triggerErrors.add(message);
 			("ParameterTrack %.%: trigger failed, event skipped (further identical errors are not reported): %"
 				.format(track.name, name, message)).warn;
+		} {
+			bar = (thisThread.beats / main.sequencer.timeSignature.beats).floor;
+			if(triggerErrorsFullBar != bar) {
+				triggerErrorsFullBar = bar;
+				("ParameterTrack %.%: trigger failed, event skipped (too many distinct errors, reporting at most once per bar): %"
+					.format(track.name, name, message)).warn;
+			};
 		};
 	}
 

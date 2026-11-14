@@ -32,6 +32,7 @@ Sequencer : I8TNode
 
 	// function -> Set of error messages already warned about (processSingle/RepeatFunctions)
 	var <functionErrors;
+	var functionErrorsFullBar;   // function -> bar of the last "too many distinct errors" warning
 
 
 	// V2
@@ -154,15 +155,39 @@ Sequencer : I8TNode
 		});
 	}
 
-	// warn once per function per distinct error message (a failing every() would warn on each call)
+	// warn once per function per distinct error message (a failing every() would warn on each call).
+	// Bounded over a long set: entries of functions no longer scheduled are dropped, and at most
+	// 16 distinct messages are stored per function; once full, new ones are warned at most once per bar.
 	reportFunctionError {|function, label, error|
 		var message = (error.tryPerform(\errorString) ? error).asString;
-		if(functionErrors.isNil) { functionErrors = IdentityDictionary.new };
-		if(functionErrors[function].isNil) { functionErrors[function] = Set.new };
-		if(functionErrors[function].includes(message).not) {
-			functionErrors[function].add(message);
-			("Sequencer: % failed (further identical errors are not reported): %".format(label, message)).warn;
+		var messages, bar;
+		if(functionErrors.isNil) { functionErrors = IdentityDictionary.new; functionErrorsFullBar = IdentityDictionary.new };
+		if(functionErrors[function].isNil) {
+			this.pruneFunctionErrors;
+			functionErrors[function] = Set.new;
 		};
+		messages = functionErrors[function];
+		if(messages.includes(message)) { ^this };
+		if(messages.size < 16) {
+			messages.add(message);
+			("Sequencer: % failed (further identical errors are not reported): %".format(label, message)).warn;
+		} {
+			bar = (thisThread.beats / timeSignature.beats).floor;
+			if(functionErrorsFullBar[function] != bar) {
+				functionErrorsFullBar[function] = bar;
+				("Sequencer: % failed (too many distinct errors, reporting at most once per bar): %".format(label, message)).warn;
+			};
+		};
+	}
+
+	// drop error records of functions that are no longer in repeatFunctions / singleFunctions
+	pruneFunctionErrors {
+		var live = IdentitySet.new;
+		repeatFunctions.do({|list| list.do({|rf| live.add(rf[\function]) }) });
+		singleFunctions.do({|f| live.add(f) });
+		functionErrors.keys.copy.do({|f|
+			if(live.includes(f).not) { functionErrors.removeAt(f); functionErrorsFullBar.removeAt(f) };
+		});
 	}
 
 	processSingleFunctions {
