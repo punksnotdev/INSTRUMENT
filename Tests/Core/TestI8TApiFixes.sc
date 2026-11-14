@@ -318,6 +318,22 @@ TestI8TApiFixes : UnitTest {
 		this.assert(this.trackAlive(\k), "previous pattern keeps playing");
 		this.assertEquals(this.ptrack(\k).newSequenceInfo.asArray.collect(_[\val]).size, 4, "previous pattern untouched");
 	}
+
+	// ------------------------------------------------------------ A15 clock
+
+	test_A15_clockRejectsZeroNegativeNonNumber {
+		main.k = "test";
+		main.k.seq("1 0 1 0");
+		main.k.clock = 2;
+		[0, -1, nil, "2", 1000].do {|v|
+			var e = this.threw { main.k.clock = v };
+			this.assert(e.isNil, "clock = % does not throw (%)".format(v.cs, e !? { e.errorString }));
+			this.assertEquals(main.k.clock, 2, "clock = % keeps clock 2".format(v.cs));
+		};
+		this.assert(this.threw { main.k.setClock(0) }.isNil, "setClock(0) does not throw");
+		main.k.clock = 4;
+		this.assertEquals(main.k.clock, 4, "valid clock accepted");
+	}
 }
 
 // an Array pattern whose I8TPattern conversion throws (injects an error inside seq)

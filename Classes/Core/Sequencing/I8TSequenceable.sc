@@ -317,17 +317,14 @@ Sequenceable : I8TNode
 
 
 	setClock{|speed_|
-		if( speed_.isKindOf(Number) ) {
-			if( speed_>0 && speed_ < 256 ) {
+		if( this.prValidClock(speed_) ) {
 
-				var newClock = speed_;
-				if( baseClock.notNil) {
-					newClock = speed_ * baseClock;
-				};
-				sequencer.setSpeed(name,newClock);
+			var newClock = speed_;
+			if( baseClock.notNil) {
+				newClock = speed_ * baseClock;
+			};
+			sequencer.setSpeed(name,newClock);
 
-
-			}
 		}
 
 	}
@@ -336,18 +333,24 @@ Sequenceable : I8TNode
 	clock_{|speed_|
 
 
-		if( speed_.isKindOf(Number) ) {
-			if( speed_>0 && speed_ < 256 ) {
+		if( this.prValidClock(speed_) ) {
 
-				baseClock=speed_;
-				clock=speed_;
-				sequencer.setSpeed(name,speed_);
+			baseClock=speed_;
+			clock=speed_;
+			sequencer.setSpeed(name,speed_);
 
-			}
 		}
 	}
 
 
+
+	// `speed_>0 && speed_ < 256` parsed as ((speed_>0) && speed_) < 256 and
+	// threw 'False <' for 0 / negatives
+	prValidClock {|speed_|
+		if( speed_.isKindOf(Number) and: { speed_ > 0 } and: { speed_ < 256 } ) { ^true };
+		("clock: expected a number > 0 and < 256, got " ++ speed_.cs).warn;
+		^false
+	}
 
 	patterns {|parameter|
 		^sequencer.sequencerTracks[name].parameterTracks[parameter].patterns;
