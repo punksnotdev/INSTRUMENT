@@ -144,4 +144,32 @@ TestI8TSynthPlayerFixes : UnitTest {
 		this.assert(last < ((first * 3) + 0.05), "per-note cost flat: first 500 % ms, last 500 % ms".format((first * 1000).round(0.1), (last * 1000).round(0.1)));
 	}
 
+	// ---------------------------------------------------------------- P3
+	test_p3_sequencedOctaveStringIsCoerced {
+		var p = this.rawPlayer(perc), err;
+		p.trigger(\octave, (val: "3"));
+		this.assertEquals(p.octave, 3.0, "octave from parser string");
+		p.trigger(\octave, (val: "r"));
+		this.assertEquals(p.octave, 3.0, "rest leaves octave alone");
+		p.trigger(\octave, (val: "x"));
+		this.assertEquals(p.octave, 3.0, "non-numeric octave ignored");
+		try { p.trigger(\note, this.noteEvent(0)) } {|e| err = e.errorString };
+		this.assert(err.isNil, "note after sequenced octave does not throw (%)".format(err));
+		this.assertFloatEquals(this.lastSNewArg(\freq), 36.midicps, "note plays at octave 3", 0.01);
+	}
+
+	test_p3_octaveTrackSurvivesSequencing {
+		var p = this.newPlayer(perc);
+		main.tempo = 120;
+		p.seq(\octave, "3 5");
+		p.note("0 2");
+		main.play;
+		this.waitBarThen(2);
+		I8TTestTrapAddr.resetLog;
+		this.waitBarThen(2);
+		main.stop;
+		this.assert(p.octave.isKindOf(Number), "octave is a number (%)".format(p.octave.class));
+		this.assert(this.defIDs(\i8tTestPerc).size > 0, "notes still play after octave steps (% in the sampled window)".format(this.defIDs(\i8tTestPerc).size));
+	}
+
 }

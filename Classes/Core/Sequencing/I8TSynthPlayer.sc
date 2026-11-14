@@ -505,7 +505,11 @@ I8TSynthPlayer : I8TSynthInstrument
 					}
 					// synth_parameters = IdentityDictionary.new;
 				},
-				\octave, { octave = value.val },
+				\octave, {
+					// the parser hands over Strings; rests and non-numbers leave the octave alone
+					var newOctave = this.coerceNumericValue(parameter, value.val);
+					if( newOctave.isKindOf(Number) ) { octave = newOctave };
+				},
 				\fx, {
 
 					this.fx( value.val );
