@@ -455,6 +455,8 @@ I8TChannel : Sequenceable
 					}, {
 						"Invalid FX Chain".warn;
 					})
+				}, {
+					("Unknown fx: " ++ fxChain_).warn;
 				});
 
 			});
