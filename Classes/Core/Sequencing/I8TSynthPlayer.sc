@@ -1,6 +1,9 @@
 I8TSynthPlayer : I8TSynthInstrument
 {
 
+	// fallback when octave is nil or not a number; matches the default set in I8TInstrument.init
+	classvar <defaultOctave = 4;
+
 	var <>mode;
 
 	var synth_parameters;
@@ -323,7 +326,7 @@ I8TSynthPlayer : I8TSynthInstrument
 	playPitchEvent {|event, kind|
 		var gateDuration = event[\gateDuration] ?? { event.duration };
 		var pitches = this.resolvePitches(event.val, kind);
-		var useOctave = if( octave.isKindOf(Number) ) { octave } { 4 };
+		var useOctave = if( octave.isKindOf(Number) ) { octave } { defaultOctave };
 		if( pitches.isNil ) { ^this };
 		pitches.do({|p, i|
 			var nE = event.copy;
@@ -647,7 +650,7 @@ I8TSynthPlayer : I8TSynthInstrument
 
 	octave_ {|value|
 		var v;
-		if( value.isNil ) { octave = 4; ^this };
+		if( value.isNil ) { octave = defaultOctave; ^this };
 		v = this.numberOrWarn(\octave, value);
 		if( v.notNil ) { octave = v };
 	}

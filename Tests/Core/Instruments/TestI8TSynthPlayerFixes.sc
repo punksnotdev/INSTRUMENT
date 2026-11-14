@@ -401,7 +401,8 @@ TestI8TSynthPlayerFixes : UnitTest {
 		p.octave = "5";
 		this.assertEquals(p.octave, 5.0, "numeric string octave accepted");
 		p.octave = nil;
-		this.assertEquals(p.octave, 4, "nil octave falls back to the default");
+		this.assertEquals(I8TSynthPlayer.defaultOctave, 4, "one default octave constant");
+		this.assertEquals(p.octave, I8TSynthPlayer.defaultOctave, "nil octave falls back to the default");
 		try { p.trigger(\note, this.noteEvent(0)) } {|e| err = e.errorString };
 		this.assert(err.isNil, "note after octave = nil does not throw (%)".format(err));
 		this.assertFloatEquals(this.lastSNewArg(\freq), 48.midicps, "note plays at default octave", 0.01);
