@@ -241,4 +241,29 @@ TestI8TApiFixes : UnitTest {
 		(this.bar * 2).wait;
 		this.assert(this.trackAlive(\k), "pattern keeps playing");
 	}
+
+	// ------------------------------------------------------------ A9 group array re-evaluation
+
+	test_A9_reevaluateUnchangedGroupArray {
+		var g;
+		main.drums = [\test, \test2];
+		g = main.drums;
+		main.drums.seq("1 0 1 0");
+		this.assert(this.threw { main.drums = [\test, \test2] }.isNil, "re-evaluating the same array does not throw");
+		this.assert(main.drums === g, "same group object");
+		this.assertEquals(main.drums.keys.size, 2, "still 2 members");
+		this.assert(main.drums.dictionary.values.every(_.isKindOf(I8TSynthPlayer)), "members are SynthPlayers");
+	}
+
+	test_A9_reevaluateChangedGroupArray {
+		var names;
+		main.drums = [\test, \test2];
+		main.drums.seq("1 0 1 0");
+		this.assert(this.threw { main.drums = [\test3, \test2, \test4] }.isNil, "re-evaluating a changed array does not throw");
+		this.assertEquals(main.drums.keys.size, 3, "3 members");
+		names = main.drums.dictionary.keys.asArray.sort.collect {|k| main.drums.dictionary[k].synthdef.name.asSymbol };
+		this.assertEquals(names, [\test3, \test2, \test4].collect {|n| I8THeadless.synthDef(main, n).name.asSymbol }, "members swapped to the new synths in order");
+		(this.bar * 2).wait;
+		this.assert(this.routineAlive(main.sequencer.barRoutine), "bar routine alive");
+	}
 }

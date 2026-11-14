@@ -1352,6 +1352,7 @@ I8TMain : Event
 			},
 			{
 				var synthdef = synthLoader.getSynthDefByName(childItem);
+				if( synthdef.isKindOf(SynthDesc) ) { synthdef = synthdef.def };
 				node = I8TSynthPlayer(synthdef, main_: this);
 			});
 
@@ -1388,6 +1389,7 @@ I8TMain : Event
 	updateGroup {|key_, group_|
 
 		var currentGroup = groups[key_];
+		var newKeys;
 
 		// disable any synths not included in new groups
 		group_.collect({|childItem,childItemKey|
@@ -1423,12 +1425,17 @@ I8TMain : Event
 				};
 
 
-				currentGroup.at(childItemKey).synthdef = synthdef;
+				if( synthdef.isKindOf(SynthDesc) ) { synthdef = synthdef.def };
+
+				// dictionary.at, not currentGroup.at: for an array group the keys
+				// are integers and InstrumentGroup.at(Integer) returns the group
+				// itself (pattern-key selection), so .synthdef = went to nil
+				currentGroup.dictionary.at(childItemKey).synthdef = synthdef;
 
 				// Only restart if not already playing - avoids
 				// bar-boundary quantization delay on hot-swap
-				if( currentGroup.at(childItemKey).playing != true ) {
-					currentGroup.at(childItemKey).play;
+				if( currentGroup.dictionary.at(childItemKey).playing != true ) {
+					currentGroup.dictionary.at(childItemKey).play;
 				};
 
 			},
@@ -1443,9 +1450,10 @@ I8TMain : Event
 		});
 
 
-		// stop discarded instruments
+		// stop discarded instruments (an Array has no .keys: use its indices)
+		newKeys = if( group_.isKindOf(Dictionary), { group_.keys }, { (0..group_.size - 1) });
 		currentGroup.collect({|childItem,childItemKey|
-			if(  group_.keys.includes(childItemKey) == false ) {
+			if(  newKeys.includes(childItemKey) == false ) {
 				currentGroup.stop(childItemKey);
 			};
 		});
