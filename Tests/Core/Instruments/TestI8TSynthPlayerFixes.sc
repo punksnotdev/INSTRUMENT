@@ -249,6 +249,19 @@ TestI8TSynthPlayerFixes : UnitTest {
 		this.assert(main.sequencer.sequencerTracks[p.name].parameterTracks[\trigger].notNil, "trigger pattern is sequenced");
 	}
 
+	// ---------------------------------------------------------------- P8
+	test_p8_synthKeepsItsSynthdef {
+		var s = I8TSynth.before(this.newKey("fx"), Group(fake), fxDef, []);
+		this.assert(s.synthdef === fxDef, "I8TSynth.synthdef is the given def (%)".format(s.synthdef));
+		s.free;
+	}
+
+	test_p8_fxSetWithoutFxSynthDoesNotThrow {
+		var p = this.rawPlayer(perc), err;
+		try { p.trigger(\fxSet, (val: 0.5)) } {|e| err = e.errorString };
+		this.assert(err.isNil, "fxSet step with no fxSynth does not throw (%)".format(err));
+	}
+
 }
 
 // Proxy with a fake NodeProxy that records set calls

@@ -528,10 +528,9 @@ I8TSynthPlayer : I8TSynthInstrument
 
 				},
 				\fxSet, {
-					["fxSet", value].postln;
 					value.keysValuesDo({|k,v|
 						fx_parameters[k]=v;
-						fxSynth.set(k,v);
+						if( fxSynth.notNil ) { fxSynth.set(k,v) };
 					});
 				},
 				\note, { this.playPitchEvent(value, \note) },

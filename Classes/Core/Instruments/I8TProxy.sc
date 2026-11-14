@@ -14,7 +14,6 @@ Proxy : I8TInstrument
 
 	init{|main_,proxy_|
 		if( proxy_.isKindOf(NodeProxy), {
-			proxy_.postln;
 			proxy = proxy_;
 			fxSlotCount = 0;
 			fxHandles = IdentityDictionary.new;

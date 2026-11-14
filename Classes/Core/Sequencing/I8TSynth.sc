@@ -65,7 +65,7 @@ I8TSynth : Sequenceable {
 			if( this.validateSynthDef(synthdef) ) {
 
 
-				synthdef = synthdef;
+				this.synthdef = synthdef;
 
 				switch( addAction,
 					\addBefore, {
