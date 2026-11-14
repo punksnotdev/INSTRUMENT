@@ -30,6 +30,9 @@ I8TChannel : Sequenceable
 
 	var sourceListeners;
 
+	var connectedTo;      // the channel whose inbus this channel's outSynth writes to (connect)
+	var connectedSources; // channels connected into this channel's inbus
+
 
 
 	*new {|mixerGroup_,outbus_,inbus_,eq_=true,compressor_=true,locut_=true,main_|
@@ -963,14 +966,46 @@ I8TChannel : Sequenceable
 
 		this.setOutbus(targetChannel.inbus);
 
+		// remembered on the target so its kill can point this channel away first
+		if( connectedTo.notNil && (connectedTo !== targetChannel) ) {
+			connectedTo.removeConnectedSource(this);
+		};
+		connectedTo = targetChannel;
+		targetChannel.addConnectedSource(this);
+
     }
 
     disconnect {
 		if( firstOutbus.isKindOf(Bus) ) {
 	        this.setOutbus(firstOutbus);
 		};
+		if( connectedTo.notNil ) {
+			connectedTo.removeConnectedSource(this);
+			connectedTo = nil;
+		};
 
     }
+
+	addConnectedSource {|source|
+		if( connectedSources.isNil ) { connectedSources = IdentitySet.new };
+		connectedSources.add(source);
+	}
+
+	removeConnectedSource {|source|
+		if( connectedSources.notNil ) { connectedSources.remove(source) };
+	}
+
+	// called by the target's kill before it frees its buses: write to the
+	// pre-connect outbus if it is still allocated, else bus 0 (what outSynth
+	// writes to when no outBus is set)
+	targetKilled {|target|
+		var back = firstOutbus;
+		if( connectedTo === target ) {
+			if( back.isKindOf(Bus).not or: { back.index.isNil } ) { back = 0 };
+			this.setOutbus(back);
+			connectedTo = nil;
+		};
+	}
 
 
 
@@ -1000,6 +1035,13 @@ I8TChannel : Sequenceable
 			channelGroup.free;
 			channelGroup = nil;
 		};
+
+		// point connected sources away before their target buses are freed and reused
+		if( connectedSources.notNil ) {
+			connectedSources.copy.do({|source| source.targetKilled(this) });
+			connectedSources = nil;
+		};
+		if( connectedTo.notNil ) { connectedTo.removeConnectedSource(this); connectedTo = nil };
 
 		if( bus.notNil ) { bus.free; bus = nil };
 		if( inputsBus.notNil ) { inputsBus.free; inputsBus = nil };

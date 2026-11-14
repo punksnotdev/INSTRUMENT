@@ -29,4 +29,26 @@ TestI8TMixerFixKill : I8TMixerTestCase {
 			"group fx synth freed");
 		this.assert(ch.fxChain.keys.reject(_ == \channel).isEmpty, "fx chain emptied");
 	}
+
+	// R1: kill must not free buses a connected source still writes to (the
+	// allocator hands them straight to the next channel).
+	test_killConnectedTarget_repointsSource {
+		var a = this.putNode(\r1a, \kick).channel, b = this.putNode(\r1b, \snare).channel;
+		var rev, dly, owned, outSets, effective, held;
+		main.mixer.fx.perform(\r1rev_, \reverb);
+		rev = main.mixer.fx.at(\r1rev);
+		a.connect(rev);
+		rev.send(b);
+		main.mixer.fx.perform(\r1rev_, nil);
+		main.mixer.fx.perform(\r1dly_, \delay1);
+		dly = main.mixer.fx.at(\r1dly);
+		owned = [dly.inputsBus, dly.inbus, dly.bus].collect(_.index);
+		outSets = I8TMixerTestTrapAddr.nSets.select {|m| m[1] == a.outSynth.nodeID and: { m.includes(\outBus) } };
+		effective = outSets.last !? {|m| m[m.indexOf(\outBus) + 1] };
+		this.assert(effective.notNil and: { owned.includes(effective).not },
+			"a.outSynth does not write to dly's buses (outBus % vs %)".format(effective, owned));
+		held = [a, b, dly].collect {|c| [c.outbus, c.inbus, c.bus, c.inputsBus, c.firstOutbus] }.flatten.select(_.isKindOf(Bus));
+		this.assert(held.every {|bus| bus.index.notNil }, "no live channel holds a freed Bus");
+		main.mixer.fx.perform(\r1dly_, nil);
+	}
 }
