@@ -21,6 +21,8 @@ var classes = [
 	TestI8TSequencer, TestI8TFolder, TestI8TSynthLoader, TestI8TMain,
 	TestI8TChannel, TestI8TMixer, TestSynthPlayer, TestInstrumentGroup,
 	TestInstrumentGroupManagement, TestAudio,
+	// live-coding API fixes (own fake-server main per test)
+	TestI8TApiFixes,
 ];
 var skipped = [TestINSTRUMENT];
 

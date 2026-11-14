@@ -1,0 +1,62 @@
+// Regression tests for the live-coding API fixes (I8TMain, Sequenceable,
+// InstrumentGroup, I8TPattern). Each test builds its own I8TMain on the
+// headless fake server (Tests/Utilities/I8THeadless.sc): nothing is booted,
+// no OSC leaves the process. Run via Tests/runAllHeadless.scd, which calls
+// I8THeadless.setup first.
+TestI8TApiFixes : UnitTest {
+
+	var main;
+
+	setUp {
+		main = I8THeadless.makeMain;
+		main.clock.tempo = 16; // 4 beats/bar -> 0.25 s per bar
+	}
+
+	tearDown {
+		I8THeadless.disposeMain(main);
+		main = nil;
+	}
+
+	// ------------------------------------------------------------ helpers
+
+	bar { ^0.25 }
+
+	ptrack {|name, param = \trigger|
+		var t = main.sequencer.sequencerTracks[name];
+		^t !? { t.parameterTracks[param] }
+	}
+
+	routineAlive {|r| ^r.notNil and: { r.state != 6 } }
+
+	trackAlive {|name, param = \trigger|
+		^this.routineAlive(this.ptrack(name, param) !? { |p| p.slotAt(\routine) })
+	}
+
+	// run func, return the error it threw or nil
+	threw {|func| ^try { func.value; nil } {|e| e } }
+
+	// ------------------------------------------------------------ A1 / A20 I8TPattern
+
+	test_A1_pattern_nanAndInfDurations_becomeOne {
+		["1:0/0", "1:a/b", "(1 2):0/0", "1:1/0", "1 1:0/0 1"].do {|str|
+			var p = I8TPattern(str);
+			this.assert(p.pattern.every {|e| e.duration.isNaN.not and: { e.duration.abs != inf } and: { e.duration >= 0 } },
+				"% has only finite durations (got %)".format(str.cs, p.pattern.collect(_.duration)));
+			this.assert(p.totalDuration.isNaN.not and: { p.totalDuration.abs != inf }, "% total duration finite".format(str.cs));
+		};
+		this.assertEquals(I8TPattern("1:2 1").pattern.collect(_.duration), [2.0, 1], "valid durations untouched");
+	}
+
+	test_A1_nanDurationTrack_keepsInterpreterAndOthersRunning {
+		var t0;
+		main.a = "test";
+		main.a.seq("1 0 1 0");
+		main.b = "test";
+		main.b.seq("1:0/0");
+		t0 = Main.elapsedTime;
+		(this.bar * 3).wait;
+		this.assert((Main.elapsedTime - t0) < 2, "interpreter not stuck");
+		this.assert(this.trackAlive(\a), "other track alive");
+		this.assert(this.trackAlive(\b), "NaN-duration track plays (as duration 1)");
+	}
+}
