@@ -3,7 +3,7 @@
 // target so it went to Server.default.
 TestI8TMixerFixLooperRec : I8TMixerTestCase {
 	test_recTwice_freesOldBufferAndSynth_targetsGroup {
-		var lp = Looper(0), buf1, bufnum1, writes, freed;
+		var lp = this.newLooper(0), buf1, bufnum1, writes, freed;
 		I8TMixerTestTrapAddr.resetLog;
 		lp.recordBuffer(0);
 		buf1 = lp.buffers[0];
@@ -21,7 +21,7 @@ TestI8TMixerFixLooperRec : I8TMixerTestCase {
 	// R2: re-recording a layer while it plays must not free (and so hand out
 	// again) the buffer the running loopRead still reads.
 	test_reRecWhilePlaying_keepsPlayingBuffer {
-		var lp = Looper(0), play, bufnum0;
+		var lp = this.newLooper(0), play, bufnum0;
 		lp.recordBuffer(0);
 		lp.durations[0] = 2;
 		lp.performStart(0);

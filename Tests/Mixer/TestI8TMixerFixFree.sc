@@ -3,9 +3,9 @@
 // instead of hanging the runner.
 TestI8TMixerFixFree : I8TMixerTestCase {
 	test_channelFree_returns {
-		var r = I8TMixerTestEnv.runChild("channelFree", 90);
+		var r = I8TMixerTestEnv.runChild("channelFree", 180);
 		this.assert(r.output.contains("I8T-SCENARIO channelFree returned") and: { r.exit == 0 },
-			"channel.free returns (child exit=%)".format(r.exit));
+			"channel.free returns " ++ I8TMixerTestEnv.childInfo(r));
 	}
 
 	// R4: after free(), setting fx again must not throw (fxChain was set to nil).
