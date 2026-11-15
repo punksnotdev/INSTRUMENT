@@ -246,9 +246,11 @@ timing refactor. These should be addressed separately.
   the channel strip into a single SynthDef with toggleable sections for lower latency
   and reduced node overhead.
 
-#### No server.latency set currently — RESOLVED
+#### No server.latency set currently — OPEN (not resolved)
 - **File**: `I8TMain.sc`
-- `server.latency = 0.05` now set in init. Added as part of the timing overhaul.
+- Commit `5ec7ff4` (2026-02-17) deliberately stopped overriding the server's
+  latency, so nothing in `Classes/` sets it and SuperCollider's default
+  applies. See `docs/audit-2026-11-14.md`.
 
 ### Reliability
 
