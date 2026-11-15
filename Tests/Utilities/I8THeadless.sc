@@ -46,7 +46,7 @@ I8TFakeServer : Server {
 }
 
 I8THeadless {
-	classvar server, <netAddr;
+	classvar server, <netAddr, ownDir;
 
 	// repo root of the checkout this class was compiled from
 	*root { ^this.filenameSymbol.asString.dirname.dirname.dirname }
@@ -67,8 +67,14 @@ I8THeadless {
 		this.assertSafe;
 
 		// .store writes .scsyndef files; keep them out of the user's synthdefs dir
-		dir = synthDefDir ?? { "I8T_SYNTHDEF_DIR".getenv } ?? { Platform.defaultTempDir +/+ ("i8t-headless-synthdefs-" ++ thisProcess.pid) };
-		// per process: concurrent runs sharing one dir raced on .scsyndef files
+		dir = synthDefDir ?? { "I8T_SYNTHDEF_DIR".getenv };
+		if( dir.isNil ) {
+			// per process: concurrent runs sharing one dir raced on .scsyndef
+			// files; removed again when sclang shuts down
+			dir = Platform.defaultTempDir +/+ ("i8t-headless-synthdefs-" ++ thisProcess.pid);
+			ownDir = dir;
+			ShutDown.add({ this.removeOwnDir });
+		};
 		if( dir.last != $/ ) { dir = dir ++ "/" };
 		File.mkdir(dir);
 		SynthDef.synthDefDir = dir;
@@ -79,6 +85,15 @@ I8THeadless {
 			folder.name = 'root';
 			1.wait; // refInAncestors / addVariants / makeRefs run in a 0.4 s Task
 		};
+	}
+
+	// delete the per-process synthdef dir this class created (never one given
+	// by argument or I8T_SYNTHDEF_DIR)
+	*removeOwnDir {
+		if( ownDir.notNil and: { ownDir.contains("i8t-headless-synthdefs-") } and: { File.exists(ownDir) } ) {
+			File.deleteAll(ownDir);
+		};
+		ownDir = nil;
 	}
 
 	// Refuse to continue if anything points at the real default server.

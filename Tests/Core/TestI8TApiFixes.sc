@@ -46,6 +46,9 @@ TestI8TApiFixes : UnitTest {
 		^main[key]
 	}
 
+	// by class name, so the tests compile (and fail on behaviour) without I8TFailedSeq
+	isAbsorber {|x| ^x.class.name == \I8TFailedSeq }
+
 	// run func, return the error it threw or nil
 	// Run func, return (and keep in `caught`) the error it threw, or nil.
 	// Call it as a statement and assert on `caught` afterwards: in sclang 3.13 an
@@ -311,7 +314,8 @@ TestI8TApiFixes : UnitTest {
 		this.assert(this.ptrack(\k, \amp).isNil, "no \\amp track created");
 		r = this.threw { main.k.prSeq(\note, \C) };
 		this.assert(r.isNil, "prSeq(\\note, \\C) does not throw (%)".format(r !? { r.errorString }));
-		this.assert(main.k.seq(\amp, Object.new).isKindOf(I8TFailedSeq), "returns an I8TFailedSeq");
+		r = main.k.seq(\amp, Object.new);
+		this.assert(this.isAbsorber(r), "returns an I8TFailedSeq");
 	}
 
 	// ------------------------------------------------------------ A12 transforms before seq
@@ -338,7 +342,7 @@ TestI8TApiFixes : UnitTest {
 		(this.bar * 1.5).wait;
 		e = this.threw { r = main.k.seq(this.badPattern) };
 		this.assert(e.isNil, "seq with a pattern that throws does not throw (%)".format(e !? { e.errorString }));
-		this.assert(r.isKindOf(I8TFailedSeq), "seq returns an I8TFailedSeq");
+		this.assert(this.isAbsorber(r), "seq returns an I8TFailedSeq");
 		(this.bar * 2).wait;
 		this.assert(this.trackAlive(\k), "previous pattern keeps playing");
 		this.assertEquals(this.ptrack(\k).newSequenceInfo.asArray.collect(_[\val]).size, 4, "previous pattern untouched");
@@ -386,7 +390,7 @@ TestI8TApiFixes : UnitTest {
 		main.k.seq("1 0 1 0");
 		e = this.threw { r = main.k.seq([["1 0"], ["1 1"]]) };
 		this.assert(e.isNil, "does not throw (%)".format(e !? { e.errorString }));
-		this.assert(r.isKindOf(I8TFailedSeq), "returns an I8TFailedSeq");
+		this.assert(this.isAbsorber(r), "returns an I8TFailedSeq");
 		(this.bar * 2).wait;
 		this.assert(this.trackAlive(\k), "previous pattern keeps playing");
 	}
@@ -427,7 +431,7 @@ TestI8TApiFixes : UnitTest {
 		main.k.seq("1 2 3 4");
 		before = this.vals(\k);
 		r = main.k.seq(this.badPattern);
-		this.assert(r.isKindOf(I8TFailedSeq), "a failed seq returns an I8TFailedSeq (got %)".format(r.class));
+		this.assert(this.isAbsorber(r), "a failed seq returns an I8TFailedSeq (got %)".format(r.class));
 		main.k.x(4);
 		this.assertEquals(reps.value, 4, "i.k.x(4) as the next statement applies");
 		main.k.reverse;
@@ -442,9 +446,11 @@ TestI8TApiFixes : UnitTest {
 		member = main.g.dictionary[\a];
 		main.g.seq("1 2 3 4");
 		memberBefore = this.vals(member.name);
-		r = main.g.seq(this.badPattern);
-		this.assert(r.isKindOf(I8TFailedSeq), "group seq(bad) returns an I8TFailedSeq (got %)".format(r.class));
 		bad = this.badPattern;
+		// before 66e2abb the group seq (collect) died here with 'put' not understood
+		e = try { r = main.g.seq(bad); nil } {|err| err };
+		this.assert(e.isNil, "group seq(bad) does not throw (%)".format(e !? { e.errorString }));
+		this.assert(this.isAbsorber(r), "group seq(bad) returns an I8TFailedSeq (got %)".format(r.class));
 		e = try { main.g.seq(bad).reverse.x(3); nil } {|err| err };
 		this.assert(e.isNil, "group chain does not throw (%)".format(e !? { e.errorString }));
 		this.assertEquals(this.vals(member.name), memberBefore, "member pattern untouched");
@@ -452,7 +458,7 @@ TestI8TApiFixes : UnitTest {
 		main.k.fm.seq("1 2 3");
 		fmBefore = this.ptrack(\k, \fm).sequence.last.parameters[\repeat];
 		r = main.k.fm.seq(this.badPattern);
-		this.assert(r.isKindOf(I8TFailedSeq), "proxy seq(bad) returns an I8TFailedSeq (got %)".format(r.class));
+		this.assert(this.isAbsorber(r), "proxy seq(bad) returns an I8TFailedSeq (got %)".format(r.class));
 		main.k.fm.seq(this.badPattern).x(3);
 		this.assertEquals(this.ptrack(\k, \fm).sequence.last.parameters[\repeat], fmBefore, "proxy chain x(3) swallowed");
 	}
@@ -648,11 +654,11 @@ TestI8TApiFixes : UnitTest {
 
 		e = try { w = main.k.seq(bad).x(5).reverse; nil } {|err| err };
 		this.assert(e.isNil, "(a) chain: no stray error (%)".format(e !? { e.errorString }));
-		this.assert(w.isKindOf(I8TFailedSeq), "(a) chain returns the absorber (%)".format(w.class));
+		this.assert(this.isAbsorber(w), "(a) chain returns the absorber (%)".format(w.class));
 
 		e = try { x = [main.k.seq(bad), 7]; nil } {|err| err };
 		this.assert(e.isNil, "(b) array literal: no stray error (%)".format(e !? { e.errorString }));
-		this.assert(x.notNil and: { x[0].isKindOf(I8TFailedSeq) } and: { x[1] == 7 }, "(b) [seq(bad), 7] is [absorber, 7] (%)".format(x));
+		this.assert(x.notNil and: { this.isAbsorber(x[0]) } and: { x[1] == 7 }, "(b) [seq(bad), 7] is [absorber, 7] (%)".format(x));
 
 		e = try { y = "% %".format(1, main.k.seq(bad).class); nil } {|err| err };
 		this.assert(e.isNil, "(b) format: no stray error (%)".format(e !? { e.errorString }));
@@ -660,9 +666,41 @@ TestI8TApiFixes : UnitTest {
 
 		e = try { z = [1, 2].collect {|n| main.k.seq(bad) }; nil } {|err| err };
 		this.assert(e.isNil, "(c) inside collect: no stray error (%)".format(e !? { e.errorString }));
-		this.assert(z.notNil and: { z.every(_.isKindOf(I8TFailedSeq)) }, "(c) collect gives absorbers (%)".format(z));
+		this.assert(z.notNil and: { z.every {|v| this.isAbsorber(v) } }, "(c) collect gives absorbers (%)".format(z));
 
 		this.assertEquals(this.vals(\k), before, "playing pattern untouched");
+	}
+
+	// ------------------------------------------------------------ W1 / W2 absorber paths
+
+	test_W1_nilAndMissingPatterns_swallowTheChain {
+		var reps = { this.ptrack(\k).sequence.last.parameters[\repeat] }, before;
+		main.k = "test";
+		main.k.seq("1 2 3 4").x(2);
+		before = this.vals(\k);
+		main.k.seq(\amp).x(9);
+		this.assertEquals(reps.value, 2, "seq(\\amp).x(9) leaves repeat at 2");
+		main.k.seq(nil).reverse;
+		this.assertEquals(this.vals(\k), before, "seq(nil).reverse leaves the pattern");
+		main.k.seq(Object.new).x(3);
+		this.assertEquals(reps.value, 2, "seq(Object.new).x(3) leaves repeat at 2");
+	}
+
+	test_W2_storedAbsorber_forwardsNonChainCalls {
+		var p, d;
+		main.k = "test";
+		main.k.seq("1 2 3 4");
+		p = main.k.seq(this.badPattern);
+		p.seq("5 6");
+		this.assertEquals(this.vals(\k).collect(_.asString), ["5", "6"], "p.seq(\"5 6\") reaches the instrument");
+		p.stop;
+		this.assertEquals(main.k.playing, false, "p.stop stops the instrument");
+		p.play;
+		this.assertEquals(main.k.playing, true, "p.play plays it");
+		d = p.duration;
+		this.assert(d.isNumber, "p.duration is the instrument's (%)".format(d));
+		p.x(7);
+		this.assert(this.ptrack(\k).sequence.last.parameters[\repeat] != 7, "p.x(7) is still swallowed");
 	}
 }
 
