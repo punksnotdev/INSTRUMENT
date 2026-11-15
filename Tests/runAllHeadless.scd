@@ -21,11 +21,13 @@ var classes = [
 	// need I8TUnitTest.main (fake-server I8TMain)
 	TestI8TSequencer, TestI8TFolder, TestI8TSynthLoader, TestI8TMain,
 	TestI8TChannel, TestI8TMixer, TestSynthPlayer, TestInstrumentGroup,
-	TestInstrumentGroupManagement, TestAudio,
+	TestInstrumentGroupManagement,
 	// live-coding API fixes (own fake-server main per test)
 	TestI8TApiFixes,
 ];
-var skipped = [TestINSTRUMENT];
+// TestINSTRUMENT boots a server on the default address; TestAudio is a
+// placeholder (assert(false)) for a routing check that needs a real server.
+var skipped = [TestINSTRUMENT, TestAudio];
 // Lane suites with their own environment (their own trapped fake server and
 // I8TMain via I8TMain(fake), which returns the singleton): they fail when they
 // share a process with the classes above, so each runs in a child sclang.
@@ -90,7 +92,7 @@ Routine({
 		r.failures.do {|f| ("FAIL  " ++ f).postln };
 		r.errors.do {|e| ("ERROR " ++ e).postln };
 	};
-	skipped.do {|c| ("SKIPPED " ++ c.name ++ " (boots a server on the default address)").postln };
+	skipped.do {|c| ("SKIPPED " ++ c.name ++ " (needs a real server)").postln };
 	unlisted.do {|c| ("NOT RUN " ++ c.name ++ " (add it to runAllHeadless.scd or to skipped)").postln };
 
 	I8THeadless.disposeMain(main);

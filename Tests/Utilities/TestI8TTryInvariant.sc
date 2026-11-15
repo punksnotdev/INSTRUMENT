@@ -18,6 +18,8 @@ TestI8TTryInvariant : UnitTest {
 				"the guard routine's own handler"],
 			["Extensions/Looper/I8TLooper.sc", "protect", 1,
 				"protect around super.new: rethrows, never catches"],
+			["Classes/Core/Sequencing/I8TSequencer.sc", "try", 3,
+				"every()/when() bodies and looper actions: each try is a statement under keysValuesDo/do in the beat/bar routine; measured 20k failing calls with 8 operands pending without a crash or corrupted values. A guard here would make a stop from inside every() unstoppable"],
 		]
 	}
 
