@@ -97,14 +97,23 @@ I8THeadless {
 		ownDir = nil;
 	}
 
-	// delete i8t-headless-synthdefs-<pid> dirs left by killed runs (the crash
-	// harness driver SIGTERMs a hung sclang, so its ShutDown never runs)
-	*removeStaleDirs {
-		(Platform.defaultTempDir +/+ "i8t-headless-synthdefs-*").pathMatch.do {|path|
-			var pid = path.withoutTrailingSlash.basename.split($-).last.asInteger;
-			if( (pid > 0) and: { pid != thisProcess.pid }
-				and: { ("kill -0 % 2>/dev/null".format(pid)).systemCmd != 0 } ) {
-				File.deleteAll(path.withoutTrailingSlash);
+	// Delete i8t-headless-synthdefs-<pid> dirs left by killed runs (the crash
+	// harness driver SIGTERMs a hung sclang, so its ShutDown never runs).
+	// Only exact names (digits after the prefix), only real directories
+	// (no files, no symlinks), only pids that are not alive (ps -p, which
+	// also sees other users' processes), never this process; deleted with
+	// rm -rf, which does not follow symlinks. base: the dir to sweep.
+	*removeStaleDirs {|base|
+		base = (base ? Platform.defaultTempDir).withoutTrailingSlash;
+		(base +/+ "i8t-headless-synthdefs-*").pathMatch.do {|match|
+			var path = match.withoutTrailingSlash, name = path.basename, pid;
+			if( "^i8t-headless-synthdefs-[0-9]+$".matchRegexp(name) ) {
+				pid = name.split($-).last.asInteger;
+				if( (pid > 0) and: { pid != thisProcess.pid }
+					and: { ("test -d % -a ! -L %".format(path.shellQuote, path.shellQuote)).systemCmd == 0 }
+					and: { ("ps -p % >/dev/null 2>&1".format(pid)).systemCmd != 0 } ) {
+					("rm -rf -- %".format(path.shellQuote)).systemCmd;
+				};
 			};
 		};
 	}
