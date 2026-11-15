@@ -223,11 +223,17 @@ InstrumentGroup : Sequenceable
 	speed_ {|n| this.speed(n) }
 
 	seq {|parameter_,value_|
-		this.collect({|item|
+		var failed = false;
+		// do, not collect: an error caught inside item.seq that unwound through a
+		// collect frame corrupts the caller's stack in sclang 3.13 when the call
+		// sits in argument position (as in Dictionary.collect's res.put(k, f.value))
+		dictionary.values.do({|item|
 			if( (item.isKindOf(I8TInstrument)) || (item.isKindOf(InstrumentGroup))) {
-				item.seq(parameter_,value_);
+				if( item.seq(parameter_,value_).isKindOf(I8TFailedSeq) ) { failed = true };
 			};
 		});
+		// a member's seq failed: swallow the rest of the chain (see I8TFailedSeq)
+		^if( failed, { I8TFailedSeq(this) }, { this })
 	}
 
 	rm {|parameter_,value_|
