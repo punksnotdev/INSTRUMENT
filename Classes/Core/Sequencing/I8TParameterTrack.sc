@@ -160,7 +160,15 @@ ParameterTrack
 	//   the play routine (and leave server.addr bundling while it waits): the bundle's
 	//   messages are sent without the sync instead, and it is reported.
 	triggerBundled {|event|
-		var server = main.server, realAddr = server.addr, bundleAddr, bundle, error, synced;
+		var server = main.server, realAddr, bundleAddr, bundle, error, synced;
+		// a stand-in server that only has makeBundle (e.g. the harmony tests' stub)
+		if( server.isKindOf(Server).not ) {
+			server.makeBundle(server.latency, {
+				error = I8TGuard.run({ track.instrument.trigger(name, event) })[1];
+			});
+			^error
+		};
+		realAddr = server.addr;
 		server.openBundle;
 		bundleAddr = server.addr;
 		error = I8TGuard.run({ track.instrument.trigger(name, event) })[1];
