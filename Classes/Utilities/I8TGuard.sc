@@ -34,8 +34,13 @@ I8TGuard {
 		if( error.isNil and: { yielded != \i8tGuardDone } ) {
 			routine.stop;
 			result = nil;
-			error = Error("I8TGuard body yielded (" ++ yielded.asString ++ "): no wait/yield allowed");
+			error = I8TGuardYielded("I8TGuard body yielded (" ++ yielded.asString ++ "): no wait/yield allowed");
 		};
 		^[result, error]
 	}
 }
+
+// The error I8TGuard.run returns when the body waited or yielded (wait,
+// yield, Condition.wait, s.sync) instead of throwing; every thrown error,
+// wrapped non-Exceptions included, keeps its own class.
+I8TGuardYielded : Error {}

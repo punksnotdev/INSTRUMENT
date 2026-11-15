@@ -55,6 +55,19 @@ TestI8TGuard : UnitTest {
 		this.assertEquals(log.asArray, [0.0, 10.0], "caller keeps its own schedule");
 	}
 
+	test_yieldedErrorClass_onlyForYields {
+		var clock = TempoClock(40), r;
+		this.assert(I8TGuard.run({ 3.yield; 1 })[1].isKindOf(I8TGuardYielded), "yield -> I8TGuardYielded");
+		this.assert(I8TGuard.run({ 0.01.wait; 1 })[1].isKindOf(I8TGuardYielded), "wait -> I8TGuardYielded");
+		Routine({ r = I8TGuard.run({ Condition.new.wait; 1 }) }).play(clock);
+		0.1.wait;
+		clock.stop;
+		this.assert(r.notNil and: { r[1].isKindOf(I8TGuardYielded) }, "Condition.wait -> I8TGuardYielded");
+		this.assert(I8TGuard.run({ nil.foo })[1].isKindOf(I8TGuardYielded).not, "a thrown error is not");
+		this.assert(I8TGuard.run({ Error("x").throw })[1].isKindOf(I8TGuardYielded).not, "a thrown Error is not");
+		this.assert(I8TGuard.run({ \sym.throw })[1].isKindOf(I8TGuardYielded).not, "a wrapped non-Exception is not");
+	}
+
 	test_Y1b_bodyThatYields_isReported {
 		var r = I8TGuard.run({ 3.yield; 1 });
 		this.assert(r[1].isKindOf(Exception), "yield reported as an error (%)".format(r[1]));
