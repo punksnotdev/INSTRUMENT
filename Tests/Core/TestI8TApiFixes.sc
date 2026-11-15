@@ -69,7 +69,8 @@ TestI8TApiFixes : UnitTest {
 		(this.bar * 4).wait;
 		this.assert(a.calls > 0, "other track fires (% events)".format(a.calls));
 		this.assert(b.calls > 0, "NaN-duration track fires as duration 1 (% events)".format(b.calls));
-		this.assert(b.calls < 50, "NaN-duration track does not spin (% events)".format(b.calls));
+		// "1:0/0" plays as one step of duration 1, like a's "1 1 1 1" steps
+		this.assert(b.calls <= (a.calls * 2 + 2), "NaN-duration track fires at the rate of a duration-1 step (b % vs a %)".format(b.calls, a.calls));
 	}
 
 	test_A20_pattern_nilElements_areRests {
@@ -217,6 +218,8 @@ TestI8TApiFixes : UnitTest {
 		main.k2 = "nopeSynth";
 		this.assert(main[\k2].isNil, "string name: i.k2 stays nil");
 		this.assert(main.nodes[\bass].isNil, "no node registered");
+		main.bass = \typoSynth;
+		this.assert(main.lastWarning.asString.contains("no synth or folder named 'typoSynth'"), "A19 warning names the synth (%)".format(main.lastWarning));
 	}
 
 	test_A8_folderName_stillMakesSynthPlayer {
@@ -246,21 +249,23 @@ TestI8TApiFixes : UnitTest {
 	// ------------------------------------------------------------ A9 group array re-evaluation
 
 	test_A9_reevaluateUnchangedGroupArray {
-		var g;
+		var g, e;
 		main.drums = [\test, \test2];
 		g = main.drums;
 		main.drums.seq("1 0 1 0");
-		this.assert(this.threw { main.drums = [\test, \test2] }.isNil, "re-evaluating the same array does not throw");
+		e = try { main.drums = [\test, \test2]; nil } {|err| err };
+		this.assert(e.isNil, "re-evaluating the same array does not throw (%)".format(e !? { e.errorString }));
 		this.assert(main.drums === g, "same group object");
 		this.assertEquals(main.drums.keys.size, 2, "still 2 members");
 		this.assert(main.drums.dictionary.values.every(_.isKindOf(I8TSynthPlayer)), "members are SynthPlayers");
 	}
 
 	test_A9_reevaluateChangedGroupArray {
-		var names;
+		var names, e;
 		main.drums = [\test, \test2];
 		main.drums.seq("1 0 1 0");
-		this.assert(this.threw { main.drums = [\test3, \test2, \test4] }.isNil, "re-evaluating a changed array does not throw");
+		e = try { main.drums = [\test3, \test2, \test4]; nil } {|err| err };
+		this.assert(e.isNil, "re-evaluating a changed array does not throw (%)".format(e !? { e.errorString }));
 		this.assertEquals(main.drums.keys.size, 3, "3 members");
 		names = main.drums.dictionary.keys.asArray.sort.collect {|k| main.drums.dictionary[k].synthdef.name.asSymbol };
 		this.assertEquals(names, [\test3, \test2, \test4].collect {|n| I8THeadless.synthDef(main, n).name.asSymbol }, "members swapped to the new synths in order");
@@ -398,6 +403,111 @@ TestI8TApiFixes : UnitTest {
 		this.assertEquals(reps.value, 2, "x(5) after a failed seq ignored");
 		main.k.seq(this.badPattern).speed(4);
 		this.assert(this.ptrack(\k).sequence.last.parameters[\speed] != 4, "speed after a failed seq ignored");
+	}
+
+	// ------------------------------------------------------------ R7 stored defs / loader window
+
+	storedDef {
+		// .store: SynthDescLib then holds a SynthDesc whose .def is an empty,
+		// nameless SynthDef (SynthDef.synthDefDir is redirected by I8THeadless)
+		SynthDef(\i8tTestStored, {|out = 0, gate = 1, amp = 0.1|
+			Out.ar(out, SinOsc.ar * amp * EnvGen.kr(Env.asr, gate, doneAction: 2) ! 2)
+		}).store;
+		^\i8tTestStored
+	}
+
+	test_R7_storedDef_put_warnsInsteadOfThrowing {
+		var name = this.storedDef, e;
+		e = try { main.s = name; nil } {|err| err };
+		this.assert(e.isNil, "i.s = <stored def> does not throw (%)".format(e !? { e.errorString }));
+		this.assert(main[\s].isNil, "nothing stored");
+		this.assert(main.lastWarning.asString.contains("was stored, not added"), "specific warning (%)".format(main.lastWarning));
+	}
+
+	test_R7_storedDef_inGroup_warnsInsteadOfThrowing {
+		var name = this.storedDef, e, before;
+		e = try { main.g1 = [name]; nil } {|err| err };
+		this.assert(e.isNil, "group create with a stored def does not throw (%)".format(e !? { e.errorString }));
+		this.assert(main.g1.isNil or: { main.g1.dictionary.values.every {|m| m.synthdef.notNil and: { m.synthdef.name.notNil } } },
+			"no member with a nameless synthdef");
+		main.g2 = [\test];
+		before = main.g2.dictionary[0].synthdef;
+		e = try { main.g2 = [name]; nil } {|err| err };
+		this.assert(e.isNil, "group update with a stored def does not throw (%)".format(e !? { e.errorString }));
+		this.assert(main.g2.dictionary[0].synthdef === before, "member keeps its synth");
+	}
+
+	// i = INSTRUMENT(); i.kick = 'kick' in one block: the loader's refs are
+	// built by a Task 0.1-0.4 s later. Reproduce by reloading the library and
+	// assigning every top-level name before that Task has run.
+	test_R7_libraryNamesWhileLoading_neverThrow {
+		var settled = I8TSynthLoader.synthsLoaded, names, fresh, m, thrown = List.new, players = 0, folder;
+		names = settled.keys.asArray.select {|k| main.synthLoader.validateFolderName(k) or: { main.synthLoader.validateSynthName(k) } };
+		protect {
+			I8TSynthLoader.synthsLoaded = nil;
+			folder = I8TSynthLoader().loadSynths(I8THeadless.root +/+ "Sounds/SynthDefs/*");
+			folder.name = 'root';
+			m = I8THeadless.makeMain; // no wait: refs not built yet
+			names.do {|n, idx|
+				var key = ("w" ++ idx).asSymbol;
+				var e = try { m.put(key, n); nil } {|err| err };
+				if( e.notNil ) { thrown.add("% (%)".format(n, e.errorString)) };
+				if( m[key].isKindOf(I8TSynthPlayer) ) { players = players + 1 };
+			};
+			("R7 loader window: % names, % SynthPlayers, % threw".format(names.size, players, thrown.size)).postln;
+			this.assert(thrown.isEmpty, "no library name throws while loading (% threw: %)".format(thrown.size, thrown.keep(3)));
+			this.assert(players > 0, "some names already resolve while loading (%)".format(players));
+			1.wait; // let the reload's Task finish before restoring
+		} {
+			I8THeadless.disposeMain(m);
+			I8TSynthLoader.synthsLoaded = settled;
+		};
+	}
+
+	// ------------------------------------------------------------ R8 removed members stay removed
+
+	test_R8_removedGroupMember_doesNotComeBackOnPlay {
+		var member;
+		main.drums = [\test, \test2, \test3];
+		main.drums.seq("1 0 1 0");
+		member = main.drums.dictionary[2];
+		main.drums = [\test, \test2];
+		this.assertEquals(member.playing, false, "removed member stopped");
+		main.drums.stop;
+		main.drums.play;
+		this.assertEquals(member.playing, false, "group play does not restart the removed member");
+		main.drums = [\test, \test2, \test4];
+		this.assert(main.drums.childrenStopped[2] != true, "stopped flag cleared on re-add");
+		this.assertEquals(main.drums.dictionary[2].playing, true, "re-added member plays");
+		this.assertEquals(main.drums.dictionary[2].synthdef.name.asSymbol, I8THeadless.synthDef(main, \test4).name.asSymbol, "re-added member uses the new synth");
+	}
+
+	// ------------------------------------------------------------ R9 group member that is a group
+
+	test_R9_groupAsMember_doesNotNilTheSynthdef {
+		var before, e;
+		main.hats = (a: 'test');
+		main.drums = [\test, \test2];
+		before = main.drums.dictionary[1].synthdef;
+		e = try { main.drums = [\test, main.hats]; nil } {|err| err };
+		this.assert(e.isNil, "does not throw (%)".format(e !? { e.errorString }));
+		this.assert(main.drums.dictionary[1].synthdef === before, "member keeps its synthdef (got %)".format(main.drums.dictionary[1].synthdef));
+		this.assert(main.lastWarning.asString.contains("left as it was"), "warns (%)".format(main.lastWarning));
+	}
+
+	// ------------------------------------------------------------ R10 folder without its own synth
+
+	test_R10_folderWithOnlySubfolders_saysSo {
+		var name = main.synthLoader.synths.keys.detect {|k|
+			var f = main.synthLoader.getFolderByName(k);
+			f.notNil and: { f.getMainSynthDef.isNil }
+		};
+		this.assert(name.notNil, "found a folder with no synth of its own");
+		if( name.notNil ) {
+			main.c = name;
+			this.assert(main[\c].isNil, "nothing stored");
+			this.assert(main.lastWarning.asString.contains("has no synth of its own"), "folder warning (%)".format(main.lastWarning));
+		};
 	}
 }
 

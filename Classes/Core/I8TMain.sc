@@ -60,6 +60,10 @@ I8TMain : Event
 
 	var conductor;
 
+	// last warning posted by put / group setup (tests read it)
+	var <lastWarning;
+	var putWarned;
+
 	*new {|server_,createNew=false|
 
 		if(( instance.isNil || createNew == true), {
@@ -814,6 +818,7 @@ I8TMain : Event
 		};
 
 		nextKey = key;
+		putWarned = false;
 
 		if( something.isNil, {
 
@@ -840,10 +845,8 @@ I8TMain : Event
 				// a folder name is handled by the folder branch below
 				if( synthLoader.validateSynthName(something) and: { synthLoader.validateFolderName(something).not } ) {
 
-					var synthdef = synthLoader.getSynthDefByName(something);
-					// a def added by the user is found as a SynthDesc in SynthDescLib
-					if( synthdef.isKindOf(SynthDesc) ) { synthdef = synthdef.def };
-					if(synthLoader.validateSynthDef(synthdef)) {
+					var synthdef = this.prResolveSynthDef(something);
+					if( synthdef.notNil and: { synthLoader.validateSynthDef(synthdef) } ) {
 						item = this.prSynthPlayerFor(synthdef, key);
 					}
 
@@ -862,14 +865,14 @@ I8TMain : Event
 
 				if( something.isKindOf(I8TFolder) ) {
 
-					item = this.prSynthPlayerFor(something.getMainSynthDef, key);
+					item = this.prFolderPlayerFor(something, key);
 
 				};
 
 
 				if( synthLoader.validateFolderName(something) ) {
 
-					item = this.prSynthPlayerFor(synthLoader.getFolderByName(something).getMainSynthDef, key);
+					item = this.prFolderPlayerFor(synthLoader.getFolderByName(something), key);
 
 				};
 
@@ -904,10 +907,13 @@ I8TMain : Event
 
 
 				if( item.isNil ) {
-					if( something.isString or: { something.isKindOf(Symbol) } ) {
-						("INSTRUMENT: no synth or folder named '" ++ something ++ "' (i." ++ key ++ " not set)").warn;
-					} {
-						("INSTRUMENT: can't make an instrument from " ++ something.cs.keep(80) ++ " (i." ++ key ++ " not set)").warn;
+					// a more specific warning may already have been posted
+					if( putWarned != true ) {
+						if( something.isString or: { something.isKindOf(Symbol) } ) {
+							this.prWarn("INSTRUMENT: no synth or folder named '" ++ something ++ "' (i." ++ key ++ " not set)");
+						} {
+							this.prWarn("INSTRUMENT: can't make an instrument from " ++ something.cs.keep(80) ++ " (i." ++ key ++ " not set)");
+						};
 					};
 					^nil
 				};
@@ -992,6 +998,56 @@ I8TMain : Event
 
 	}
 
+
+	prWarn {|message|
+		lastWarning = message;
+		putWarned = true;
+		message.warn;
+	}
+
+	// A synth name -> a SynthDef usable by I8TSynthPlayer, or nil (after a warning).
+	// getSynthDefByName may give a SynthDesc: its .def is only a real SynthDef
+	// after SynthDef.add; after .store, for defs read from disk and for library
+	// synths while the loader's refs are still being built it is an empty
+	// SynthDef with name nil.
+	prResolveSynthDef {|name|
+		var synthdef = synthLoader.getSynthDefByName(name), found;
+		if( synthdef.isKindOf(SynthDef) or: { synthdef.isKindOf(SynthDefVariant) } ) { ^synthdef };
+		if( synthdef.isKindOf(SynthDesc) ) {
+			if( synthdef.def.notNil and: { synthdef.def.name.notNil } ) { ^synthdef.def };
+			found = this.prFindLibraryDef(name);
+			if( found.notNil ) { ^found };
+			this.prWarn("INSTRUMENT: '%' was stored, not added: use SynthDef(...).add (if it is a library synth, the library may still be loading: re-evaluate)".format(name));
+			^nil
+		};
+		^nil
+	}
+
+	// a SynthDef named `name` anywhere in the loaded synth folders (they hold
+	// the SynthDefs from Sounds/SynthDefs even before the loader's refs exist)
+	prFindLibraryDef {|name, folder, visited|
+		var found;
+		folder = folder ?? { synthLoader.synths };
+		visited = visited ?? { IdentitySet.new };
+		if( folder.isKindOf(Dictionary).not or: { visited.includes(folder) } ) { ^nil };
+		visited.add(folder);
+		folder.do {|v|
+			if( found.isNil ) {
+				if( v.isKindOf(SynthDef) and: { v.name.notNil } and: { v.name.asSymbol == name.asSymbol } ) { found = v };
+				if( found.isNil and: { v.isKindOf(I8TFolder) } ) { found = this.prFindLibraryDef(name, v, visited) };
+			};
+		};
+		^found
+	}
+
+	prFolderPlayerFor {|folder, key|
+		var synthdef = folder.getMainSynthDef;
+		if( synthdef.isNil ) {
+			this.prWarn("INSTRUMENT: folder '%' has no synth of its own: use one of the synths inside it (i.% not set)".format(folder.name, key));
+			^nil
+		};
+		^this.prSynthPlayerFor(synthdef, key)
+	}
 
 	// i.x = <synthdef> on a key that already holds a SynthPlayer swaps its
 	// synthdef instead of building a new player (whose group setupNode would
@@ -1344,17 +1400,12 @@ I8TMain : Event
 
 		};
 
-		if( synthLoader.validateSynthName(childItem) ) {
+		// a folder name is handled by the folder branch below
+		if( synthLoader.validateSynthName(childItem) and: { synthLoader.validateFolderName(childItem).not } ) {
 
 
-			if( nodes[newKey].notNil, {
-				node = nodes[newKey];
-			},
-			{
-				var synthdef = synthLoader.getSynthDefByName(childItem);
-				if( synthdef.isKindOf(SynthDesc) ) { synthdef = synthdef.def };
-				node = I8TSynthPlayer(synthdef, main_: this);
-			});
+			var synthdef = this.prResolveSynthDef(childItem);
+			node = this.prGroupMemberFor(newKey, synthdef);
 
 
 		};
@@ -1362,17 +1413,18 @@ I8TMain : Event
 		if( synthLoader.validateFolderName(childItem) ) {
 
 
-			if( nodes[newKey].notNil, {
-
-				node = nodes[newKey];
-			},
-			{
-				var synthdef = synthLoader.getFolderByName(childItem).getMainSynthDef;
-
-				node = I8TSynthPlayer(synthdef, main_: this);
-			});
+			var synthdef = synthLoader.getFolderByName(childItem).getMainSynthDef;
+			if( synthdef.isNil ) {
+				this.prWarn("INSTRUMENT: folder '%' has no synth of its own".format(childItem));
+			};
+			node = this.prGroupMemberFor(newKey, synthdef);
 
 
+		};
+
+		if( node.isNil ) {
+			this.prWarn("INSTRUMENT: group member % (%) not created".format(childItemKey.cs, childItem.cs.keep(60)));
+			^nil
 		};
 
 		node.name = newKey;
@@ -1386,6 +1438,18 @@ I8TMain : Event
 
 	}
 
+	// the node for a group member: an existing node under newKey is reused
+	// (and switched to synthdef, so a member re-added with another synth
+	// doesn't keep the old one), else a new SynthPlayer; nil if neither
+	prGroupMemberFor {|newKey, synthdef|
+		var node = nodes[newKey];
+		if( node.notNil, {
+			if( synthdef.notNil and: { node.isKindOf(I8TSynthPlayer) } ) { node.synthdef = synthdef };
+			^node
+		});
+		^synthdef !? { I8TSynthPlayer(synthdef, main_: this) }
+	}
+
 	updateGroup {|key_, group_|
 
 		var currentGroup = groups[key_];
@@ -1397,9 +1461,10 @@ I8TMain : Event
 			if( currentGroup.keys.includes(childItemKey) == true,
 			{
 
-				var synthdef;
+				var synthdef, member;
 
-				if( childItem.isKindOf(I8TNode) ) {
+				// only a SynthPlayer node has a synthdef (a group member does not)
+				if( childItem.isKindOf(I8TSynthPlayer) ) {
 					synthdef = childItem.synthdef;
 				};
 				if( (
@@ -1416,27 +1481,33 @@ I8TMain : Event
 					synthdef = childItem.getMainSynthDef;
 				};
 
-				if( synthLoader.validateSynthName(childItem) ) {
-					synthdef = synthLoader.getSynthDefByName(childItem);
+				if( synthLoader.validateSynthName(childItem) and: { synthLoader.validateFolderName(childItem).not } ) {
+					synthdef = this.prResolveSynthDef(childItem);
 				};
 
 				if( synthLoader.validateFolderName(childItem) ) {
 					synthdef = synthLoader.getFolderByName(childItem).getMainSynthDef;
 				};
 
-
-				if( synthdef.isKindOf(SynthDesc) ) { synthdef = synthdef.def };
-
 				// dictionary.at, not currentGroup.at: for an array group the keys
 				// are integers and InstrumentGroup.at(Integer) returns the group
 				// itself (pattern-key selection), so .synthdef = went to nil
-				currentGroup.dictionary.at(childItemKey).synthdef = synthdef;
+				member = currentGroup.dictionary.at(childItemKey);
 
-				// Only restart if not already playing - avoids
-				// bar-boundary quantization delay on hot-swap
-				if( currentGroup.dictionary.at(childItemKey).playing != true ) {
-					currentGroup.dictionary.at(childItemKey).play;
-				};
+				// back in the group after a re-evaluation removed it
+				currentGroup.unmarkRemoved(childItemKey);
+
+				if( synthdef.isNil or: { member.isKindOf(I8TSynthPlayer).not }, {
+					this.prWarn("INSTRUMENT: group member % (%) left as it was: no synth to switch to".format(childItemKey.cs, childItem.cs.keep(60)));
+				}, {
+					member.synthdef = synthdef;
+
+					// Only restart if not already playing - avoids
+					// bar-boundary quantization delay on hot-swap
+					if( member.playing != true ) {
+						member.play;
+					};
+				});
 
 			},
 			{
@@ -1451,10 +1522,12 @@ I8TMain : Event
 
 
 		// stop discarded instruments (an Array has no .keys: use its indices)
+		// and mark them removed, so a later group play doesn't bring them back
 		newKeys = if( group_.isKindOf(Dictionary), { group_.keys }, { (0..group_.size - 1) });
 		currentGroup.collect({|childItem,childItemKey|
 			if(  newKeys.includes(childItemKey) == false ) {
 				currentGroup.stop(childItemKey);
+				currentGroup.markRemoved(childItemKey);
 			};
 		});
 

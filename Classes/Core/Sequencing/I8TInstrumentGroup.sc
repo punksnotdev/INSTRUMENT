@@ -8,6 +8,9 @@ InstrumentGroup : Sequenceable
 	var fx;
 
 	var <childrenStopped;
+	// members dropped by re-evaluating the group (i.g = [a, b] after [a, b, c]):
+	// they stay in the dictionary but play does not restart them
+	var <removedKeys;
 
 	var <dictionary;
 	var <groupSpeed;
@@ -23,14 +26,25 @@ InstrumentGroup : Sequenceable
 	init {
 		dictionary = ();
 		childrenStopped = IdentityDictionary.new;
+		removedKeys = Set.new;
 		groupSpeed = 1;
+	}
+
+	markRemoved {|key| removedKeys.add(key) }
+
+	// a removed member is back: forget that it was removed and stopped
+	unmarkRemoved {|key|
+		if( removedKeys.includes(key) ) {
+			removedKeys.remove(key);
+			childrenStopped.removeAt(key);
+		};
 	}
 
 
 	play {
 
 		this.collect({|item,key|			
-			if(( (childrenStopped[key] == true) || (childrenStopped[key].isNil == true)) ) {			
+			if(( removedKeys.includes(key).not and: { (childrenStopped[key] == true) || (childrenStopped[key].isNil == true) } )) {			
 				if( (item.isKindOf(I8TNode)) || (item.isKindOf(InstrumentGroup)) ) {						
 					item.play;
 				};
