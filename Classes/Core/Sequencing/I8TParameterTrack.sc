@@ -185,7 +185,7 @@ ParameterTrack
 			error = error ? Error("server.sync inside a trigger is not supported; the event was sent without waiting");
 		};
 		// thrown (not a wait/yield stopped by the guard): discard the event's bundle
-		if( error.notNil and: { error.tryPerform(\what).asString.beginsWith("I8TGuard body yielded").not } and: { synced.not } ) {
+		if( error.notNil and: { error.isKindOf(I8TGuardYielded).not } and: { synced.not } ) {
 			^error
 		};
 		realAddr.sendClumpedBundles(server.latency, *bundle);
