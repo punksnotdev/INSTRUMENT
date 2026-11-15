@@ -8,6 +8,9 @@ InstrumentGroup : Sequenceable
 	var fx;
 
 	var <childrenStopped;
+	// members dropped by re-evaluating the group (i.g = [a, b] after [a, b, c]):
+	// they stay in the dictionary but play does not restart them
+	var <removedKeys;
 
 	var <dictionary;
 	var <groupSpeed;
@@ -23,14 +26,25 @@ InstrumentGroup : Sequenceable
 	init {
 		dictionary = ();
 		childrenStopped = IdentityDictionary.new;
+		removedKeys = Set.new;
 		groupSpeed = 1;
+	}
+
+	markRemoved {|key| removedKeys.add(key) }
+
+	// a removed member is back: forget that it was removed and stopped
+	unmarkRemoved {|key|
+		if( removedKeys.includes(key) ) {
+			removedKeys.remove(key);
+			childrenStopped.removeAt(key);
+		};
 	}
 
 
 	play {
 
 		this.collect({|item,key|			
-			if(( (childrenStopped[key] == true) || (childrenStopped[key].isNil == true)) ) {			
+			if(( removedKeys.includes(key).not and: { (childrenStopped[key] == true) || (childrenStopped[key].isNil == true) } )) {			
 				if( (item.isKindOf(I8TNode)) || (item.isKindOf(InstrumentGroup)) ) {						
 					item.play;
 				};
@@ -174,8 +188,18 @@ InstrumentGroup : Sequenceable
 	}
 
 	speed {|n|
-		if(n.isKindOf(Number)) {
-			var ratio = n / groupSpeed;
+		// 0 divided by zero below and left members at NaN speed forever
+		if( n.isKindOf(Number) and: { n.isNaN.not } and: { n.abs != inf } and: { n <= 0 } ) {
+			("speed: expected a number > 0, got " ++ n.cs).warn;
+			^this
+		};
+		if(n.isKindOf(Number) and: { n.isNaN.not } and: { n.abs != inf }) {
+			var ratio;
+			if( n < (1/32) ) {
+				("speed set to min speed value:" ++ (1/32)).warn;
+				n = 1/32;
+			};
+			ratio = n / groupSpeed;
 			this.collect({|item|
 				if(item.isKindOf(InstrumentGroup)) {
 					item.speed(n);
@@ -199,11 +223,17 @@ InstrumentGroup : Sequenceable
 	speed_ {|n| this.speed(n) }
 
 	seq {|parameter_,value_|
-		this.collect({|item|
+		var failed = false;
+		// do, not collect: an error caught inside item.seq that unwound through a
+		// collect frame corrupts the caller's stack in sclang 3.13 when the call
+		// sits in argument position (as in Dictionary.collect's res.put(k, f.value))
+		dictionary.values.do({|item|
 			if( (item.isKindOf(I8TInstrument)) || (item.isKindOf(InstrumentGroup))) {
-				item.seq(parameter_,value_);
+				if( item.seq(parameter_,value_).isKindOf(I8TFailedSeq) ) { failed = true };
 			};
 		});
+		// a member's seq failed: swallow the rest of the chain (see I8TFailedSeq)
+		^if( failed, { I8TFailedSeq(this) }, { this })
 	}
 
 	rm {|parameter_,value_|
@@ -261,7 +291,7 @@ InstrumentGroup : Sequenceable
 				dictionary.at(key).setContent(something);
 
 				if( childrenStopped[key] == true ) {
-					dictionary.at[key].play;
+					dictionary.at(key).play;
 					childrenStopped[key] = false;
 				};
 

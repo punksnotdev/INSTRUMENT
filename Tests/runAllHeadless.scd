@@ -16,11 +16,14 @@
 (
 var classes = [
 	// pure-language
-	TestI8TScale, TestI8THarmony, TestI8TControllerSpec,
+	TestI8TScale, TestI8THarmony, TestI8TControllerSpec, TestI8TParser,
+	TestI8TGuard, TestI8THeadlessSweep, TestI8TTryInvariant,
 	// need I8TUnitTest.main (fake-server I8TMain)
 	TestI8TSequencer, TestI8TFolder, TestI8TSynthLoader, TestI8TMain,
 	TestI8TChannel, TestI8TMixer, TestSynthPlayer, TestInstrumentGroup,
 	TestInstrumentGroupManagement, TestAudio,
+	// live-coding API fixes (own fake-server main per test)
+	TestI8TApiFixes,
 ];
 var skipped = [TestINSTRUMENT];
 

@@ -18,6 +18,8 @@ Sequenceable : I8TNode
 	var multiPattern;
 
 
+	*maxRepeat { ^256 }
+
 	*new{|main_,name_|
 		
 		if(main_.notNil) {
@@ -56,7 +58,25 @@ Sequenceable : I8TNode
 		^this;
 	}
 
+	// a bad pattern posts a warning instead of throwing; what was playing is
+	// left as it was
+	// A failed seq (caught error, unsupported pattern, multi-pattern without a
+	// parameter) returns an I8TFailedSeq instead of this, so the rest of the
+	// same chain (.reverse.x(5)...) can't change the pattern still playing;
+	// the next statement on the instrument behaves normally.
+	// The body runs through I8TGuard (its own Routine), not try: in sclang 3.13
+	// a caught error corrupts the caller's stack when seq is called in operand
+	// position ([i.k.seq(..)], "%".format(i.k.seq(..)), inside a collect).
 	seq {|parameter_,pattern_,test_|
+		var outcome = I8TGuard.run({ this.prSeq(parameter_, pattern_, test_) });
+		if( outcome[1].notNil ) {
+			("seq: " ++ outcome[1].errorString).warn;
+			^I8TFailedSeq(this)
+		};
+		^if( outcome[0].isNil, { I8TFailedSeq(this) }, { this })
+	}
+
+	prSeq {|parameter_,pattern_,test_|
 
 		var parameter;
 		var pattern;
@@ -84,6 +104,14 @@ Sequenceable : I8TNode
 
 				
 				var subsubarrays = subarrays.select({|item| item.select({|subitem| subitem.isKindOf(Array) }).size == item.size });
+
+				// seq([[..], [..]]) without a parameter re-entered seq with the
+				// whole array as parameter_ forever (sclang hang)
+				if( parameter_.isKindOf(Symbol).not ) {
+					"seq: a multi-pattern needs a parameter, e.g. seq(\\note, [[...], [...]])".warn;
+					^nil
+				};
+
 
 				
 				this.multiPattern = true;
@@ -120,6 +148,10 @@ Sequenceable : I8TNode
 				parameter,
 				pattern
 			);
+			if( parameters.isNil ) {
+				("seq: unsupported pattern " ++ pattern.cs.keep(80) ++ " for \\" ++ parameter).warn;
+				^nil
+			};
 			currentParameter = parameters.parameter;
 
 			if( sequencer.notNil, {
@@ -141,9 +173,11 @@ Sequenceable : I8TNode
 
 			}, {
 				"seq: Sequencer is nil".warn;
+				^nil
 			});
 		}, {
 			"seq: parameter or pattern is nil".warn;
+			^nil
 		});
 
 		^this;
@@ -246,7 +280,7 @@ Sequenceable : I8TNode
 
 	pause {|position|
 
-		playing = true;
+		playing = false;
 
 		if( sequencer.notNil ) {
 			^sequencer.stopInstrument( this );
@@ -290,6 +324,9 @@ Sequenceable : I8TNode
 	}
 
 	go{|time|
+		if( time.notNil and: { time.isKindOf(Number).not } ) {
+			("go: time must be a number, got " ++ time.cs).warn;
+		};
 		if( time.isKindOf(Number)) {
 			sequencer.sequencerTracks[name].parameterTracks.collect{|track|
 				track.go(time)
@@ -299,17 +336,14 @@ Sequenceable : I8TNode
 
 
 	setClock{|speed_|
-		if( speed_.isKindOf(Number) ) {
-			if( speed_>0 && speed_ < 256 ) {
+		if( this.prValidClock(speed_) ) {
 
-				var newClock = speed_;
-				if( baseClock.notNil) {
-					newClock = speed_ * baseClock;
-				};
-				sequencer.setSpeed(name,newClock);
+			var newClock = speed_;
+			if( baseClock.notNil) {
+				newClock = speed_ * baseClock;
+			};
+			sequencer.setSpeed(name,newClock);
 
-
-			}
 		}
 
 	}
@@ -318,18 +352,24 @@ Sequenceable : I8TNode
 	clock_{|speed_|
 
 
-		if( speed_.isKindOf(Number) ) {
-			if( speed_>0 && speed_ < 256 ) {
+		if( this.prValidClock(speed_) ) {
 
-				baseClock=speed_;
-				clock=speed_;
-				sequencer.setSpeed(name,speed_);
+			baseClock=speed_;
+			clock=speed_;
+			sequencer.setSpeed(name,speed_);
 
-			}
 		}
 	}
 
 
+
+	// `speed_>0 && speed_ < 256` parsed as ((speed_>0) && speed_) < 256 and
+	// threw 'False <' for 0 / negatives
+	prValidClock {|speed_|
+		if( speed_.isKindOf(Number) and: { speed_ > 0 } and: { speed_ < 256 } ) { ^true };
+		("clock: expected a number > 0 and < 256, got " ++ speed_.cs).warn;
+		^false
+	}
 
 	patterns {|parameter|
 		^sequencer.sequencerTracks[name].parameterTracks[parameter].patterns;
@@ -379,6 +419,16 @@ Sequenceable : I8TNode
 
 
 	repeat {|n|
+		// x(inf) built an endless repetition loop (sclang hang). Accept finite
+		// numbers >= 0 (x0 is left as it was), clamp to maxRepeat.
+		if( n.notNil and: { n.isKindOf(Number).not or: { n.isNaN } or: { n.abs == inf } or: { n < 0 } } ) {
+			("x/repeat: expected a finite number >= 0, got " ++ n.cs).warn;
+			^this
+		};
+		if( n.isKindOf(Number) and: { n > this.class.maxRepeat } ) {
+			("x/repeat: clamped to " ++ this.class.maxRepeat).warn;
+			n = this.class.maxRepeat;
+		};
 		if(n.isKindOf(Number)) {
 			if(currentPatternEvent.isKindOf(PatternEvent)) {
 				currentPatternEvent.parameters[\repeat]=n.ceil.asInteger;
@@ -394,6 +444,7 @@ Sequenceable : I8TNode
 
 
 	waitBefore {|n|
+		if( this.prNoPattern(\waitBefore) ) { ^this };
 		if(n.isKindOf(Number)) {
 			var speed = max(n.asFloat,0.01);
 
@@ -408,55 +459,66 @@ Sequenceable : I8TNode
 
 
 	reverse {
+		if( this.prNoPattern(\reverse) ) { ^this };
 		currentPatternEvent.reverse;
 		this.updateSequence();
 	}
 
 	mirror {
+		if( this.prNoPattern(\mirror) ) { ^this };
 		currentPatternEvent.mirror();
 		this.updateSequence();
 	}
 	mirror1 {
+		if( this.prNoPattern(\mirror1) ) { ^this };
 		currentPatternEvent.mirror1();
 		this.updateSequence();
 	}
 	mirror2 {
+		if( this.prNoPattern(\mirror2) ) { ^this };
 		currentPatternEvent.mirror2();
 		this.updateSequence();
 	}
 
 	pyramid {
+		if( this.prNoPattern(\pyramid) ) { ^this };
 		currentPatternEvent.pyramid;
 		this.updateSequence();
 	}
 
 	random {
+		if( this.prNoPattern(\random) ) { ^this };
 		currentPatternEvent.random;
 		this.updateSequence();
 	}
 
 	maybe {|probability=0.5|
+		if( this.prNoPattern(\maybe) ) { ^this };
 		currentPatternEvent.maybe(probability);
 		this.updateSequence();
 	}
 
 
 	rotate {|n=0|
+		if( this.prNoPattern(\rotate) ) { ^this };
 		currentPatternEvent.rotate(n);
 		this.updateSequence();
 	}
 
 	shift {|n=0|
+		if( this.prNoPattern(\shift) ) { ^this };
 		currentPatternEvent.shift(n);
 		this.updateSequence();
 	}
 
 	lace {|length=0|
+		if( this.prNoPattern(\lace) ) { ^this };
 		currentPatternEvent.lace(length);
 		this.updateSequence();
 	}
 
 	permute {|n=0|
+		if( this.prNoPattern(\permute) ) { ^this };
 		currentPatternEvent.permute(n);
 		this.updateSequence();
 	}
@@ -465,6 +527,7 @@ Sequenceable : I8TNode
 
 	// transpose the current pattern by n: semitones for notes, scale steps for degrees (accidentals kept)
 	transport {|n=0|
+		if( this.prNoPattern(\transport) ) { ^this };
 		currentPatternEvent.transport(n, currentParameter);
 		this.updateSequence();
 	}
@@ -503,7 +566,13 @@ Sequenceable : I8TNode
 
 			}, {
 
-				^nil;
+				// a single note name / chord symbol / chord object: a one-step pattern
+				// (i.bass.note(\C), i.bass.chord(\Cm), i.bass.note(C(0, \m)))
+				if( pattern_.isKindOf(Symbol) || pattern_.isKindOf(I8TChord), {
+					pattern = [pattern_];
+				}, {
+					^nil;
+				});
 
 			});
 
@@ -540,7 +609,15 @@ Sequenceable : I8TNode
 	}
 
 	duration {
+		if( currentPattern.isNil ) { ^0 };
 		^currentPattern.collect({|e| e.duration }).sum()
+	}
+
+	// pattern transforms need a pattern from an earlier seq
+	prNoPattern {|what|
+		if( currentPatternEvent.isKindOf(PatternEvent) ) { ^false };
+		("%: no pattern yet (call seq first)".format(what)).warn;
+		^true
 	}
 
 }

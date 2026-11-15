@@ -46,7 +46,7 @@ I8TFakeServer : Server {
 }
 
 I8THeadless {
-	classvar server, <netAddr;
+	classvar server, <netAddr, ownDir;
 
 	// repo root of the checkout this class was compiled from
 	*root { ^this.filenameSymbol.asString.dirname.dirname.dirname }
@@ -67,7 +67,15 @@ I8THeadless {
 		this.assertSafe;
 
 		// .store writes .scsyndef files; keep them out of the user's synthdefs dir
-		dir = synthDefDir ?? { "I8T_SYNTHDEF_DIR".getenv } ?? { Platform.defaultTempDir +/+ "i8t-headless-synthdefs" };
+		dir = synthDefDir ?? { "I8T_SYNTHDEF_DIR".getenv };
+		if( dir.isNil ) {
+			this.removeStaleDirs;
+			// per process: concurrent runs sharing one dir raced on .scsyndef
+			// files; removed again when sclang shuts down
+			dir = Platform.defaultTempDir +/+ ("i8t-headless-synthdefs-" ++ thisProcess.pid);
+			ownDir = dir;
+			ShutDown.add({ this.removeOwnDir });
+		};
 		if( dir.last != $/ ) { dir = dir ++ "/" };
 		File.mkdir(dir);
 		SynthDef.synthDefDir = dir;
@@ -77,6 +85,36 @@ I8THeadless {
 			// the default (userExtensionDir) load names its root folder 'root'
 			folder.name = 'root';
 			1.wait; // refInAncestors / addVariants / makeRefs run in a 0.4 s Task
+		};
+	}
+
+	// delete the per-process synthdef dir this class created (never one given
+	// by argument or I8T_SYNTHDEF_DIR)
+	*removeOwnDir {
+		if( ownDir.notNil and: { ownDir.contains("i8t-headless-synthdefs-") } and: { File.exists(ownDir) } ) {
+			File.deleteAll(ownDir);
+		};
+		ownDir = nil;
+	}
+
+	// Delete i8t-headless-synthdefs-<pid> dirs left by killed runs (the crash
+	// harness driver SIGTERMs a hung sclang, so its ShutDown never runs).
+	// Only exact names (digits after the prefix), only real directories
+	// (no files, no symlinks), only pids that are not alive (ps -p, which
+	// also sees other users' processes), never this process; deleted with
+	// rm -rf, which does not follow symlinks. base: the dir to sweep.
+	*removeStaleDirs {|base|
+		base = (base ? Platform.defaultTempDir).withoutTrailingSlash;
+		(base +/+ "i8t-headless-synthdefs-*").pathMatch.do {|match|
+			var path = match.withoutTrailingSlash, name = path.basename, pid;
+			if( "^i8t-headless-synthdefs-[0-9]+$".matchRegexp(name) ) {
+				pid = name.split($-).last.asInteger;
+				if( (pid > 0) and: { pid != thisProcess.pid }
+					and: { ("test -d % -a ! -L %".format(path.shellQuote, path.shellQuote)).systemCmd == 0 }
+					and: { ("ps -p % >/dev/null 2>&1".format(pid)).systemCmd != 0 } ) {
+					("rm -rf -- %".format(path.shellQuote)).systemCmd;
+				};
+			};
 		};
 	}
 
@@ -92,6 +130,10 @@ I8THeadless {
 		};
 	}
 
+	// Every test and harness path must build its main here, never with
+	// I8TMain() / INSTRUMENT(): with no Server argument I8TMain.init falls back
+	// to Server.local, and Group.new would send /g_new to localhost:57110,
+	// the live-coding server.
 	// A fresh I8TMain on the fake server. createNew = true keeps it out of the
 	// I8TMain singleton so each harness case gets its own instance.
 	*makeMain {|createNew = true|
@@ -104,7 +146,9 @@ I8THeadless {
 	*disposeMain {|m|
 		if( m.isNil ) { ^nil };
 		try { m.stop } {};
-		try { m.clock.stop } {};
+		// clear, not stop: sclang aborted at exit (std::system_error, exit 134)
+		// or hung there after a run had stopped many TempoClocks
+		try { m.clock.clear } {};
 		// every main allocates mixer/fx buses; on the fake server, hand them all
 		// back so a long run of mains doesn't exhaust the bus allocator
 		if( m.server === server ) { server.newBusAllocators };
@@ -125,12 +169,18 @@ I8THeadless {
 
 // Test-only instrument whose N-th \trigger event throws inside the playing
 // ParameterTrack routine: shows what a single bad play-time event kills.
+// crashEvery: throw on every N-th \trigger instead (keeps throwing).
+// pending: throw with operands pending ([1, nil.foo]), the shape that
+// triggers sclang 3.13's try stack-corruption bug when the error is caught.
 I8TCrashPlayer : I8TSynthPlayer {
-	var <>crashOn = 3, <calls = 0;
+	var <>crashOn = 3, <>crashEvery, <>pending = false, <calls = 0;
 	trigger {|parameter, value_|
 		if( parameter == \trigger ) {
 			calls = calls + 1;
-			if( calls == crashOn ) { Error("I8TCrashPlayer: injected play-time error").throw };
+			if( (calls == crashOn) or: { crashEvery.notNil and: { calls % crashEvery == 0 } } ) {
+				if( pending ) { ^[1, nil.i8tInjectedPendingError] };
+				Error("I8TCrashPlayer: injected play-time error").throw
+			};
 		};
 		^super.trigger(parameter, value_)
 	}

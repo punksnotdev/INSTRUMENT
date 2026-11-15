@@ -76,6 +76,13 @@ I8TPattern
 			// pattern = values.asArray;
 			pattern = patternEvents.asArray;
 
+			// "1:0/0", "1:a/b" give NaN, "1:1/0" inf: a NaN duration spins the
+			// track routine forever, inf mutes it. Play such steps with duration 1.
+			if( pattern.any({|event| this.prBadDuration(event.duration) }) ) {
+				pattern.do({|event| if( this.prBadDuration(event.duration) ) { event.duration = 1 } });
+				("I8TPattern: invalid duration in " ++ pattern_.cs ++ " (played as 1)").warn;
+			};
+
 			totalDuration = pattern.collect({|event| event.duration }).sum;
 
 		}, {
@@ -83,6 +90,8 @@ I8TPattern
 			if( pattern_.isArray, {
 
 				pattern = pattern_.collect({|patternValue|
+					// a nil element is a rest (it would kill the track at play time)
+					if( patternValue.isNil ) { patternValue = \r };
 					if( patternValue.isKindOf(Event), {
 						patternValue;
 					}, {
@@ -132,6 +141,10 @@ I8TPattern
 
 
 
+
+	prBadDuration {|d|
+		^d.isNumber.not or: { d.isNaN } or: { d.abs == inf } or: { d < 0 }
+	}
 
     parseEventString {|input|
 
