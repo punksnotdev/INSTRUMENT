@@ -1,12 +1,13 @@
-// Headless runner for the sequencer regression tests (no server is booted; a never-booted
-// fake Server on port 57999 only receives makeBundle calls):
+// Headless runner for the sequencer regression tests (no server is booted). The never-booted
+// fake Server sends through I8TSeqTestTrapAddr, which counts and drops every packet, and is
+// Server.default for the duration of the run; nothing goes on the network:
 //   QT_QPA_PLATFORM=offscreen timeout 300 sclang -l <conf with Classes, Extensions, Tests> Tests/Core/Sequencing/runSequencerTests.scd
 // Exits with 0 when everything passes, 1 otherwise.
 //
 // Each file in cases/ evaluates to a Function {|h| [test, ...] } where h is the harness below and a test is
 //   (name: "...", beats: N, setup: {|m| ...}, check: {|m| list of failure strings })   -- timed, on its own clock
 //   (name: "...", hang: \caseName)  -- run in a child sclang with a timeout (see sequencerHangCase.scd);
-//      optional posts: [strings] must appear in its output, noPosts: [strings] must not
+//      optional posts: [strings] must appear in its output after "## case", noPosts: [strings] must not
 // Timed tests run concurrently, each on its own TempoClock; spy logs record logical beats, so the
 // results do not depend on the tempo. (Clocks are left running: stopping them before exit
 // made sclang abort with a core dump on this host.)
@@ -16,11 +17,13 @@ if(here[0] != $/) { here = File.getcwd +/+ here };
 here = here.dirname;
 
 Routine({
-	var srv = Server(\agentFake, NetAddr("127.0.0.1", 57999));
+	var trap = I8TSeqTestTrapAddr("127.0.0.1", 57999);
+	var srv = Server(\agentFake, trap), previousDefault = Server.default;
 	var h = (), tests = List.new, timed, hangs, results = List.new, runSeconds = 5, t0 = Main.elapsedTime;
 	var failed;
 
 	srv.latency = 0.05;
+	Server.default = srv;
 	h.srv = srv;
 	h.mk = {|ev, tempo = 4|
 		var m = (clock: TempoClock.new(tempo), server: srv);
@@ -97,6 +100,8 @@ Routine({
 				if(rc != 0) { fails.add("child exit code % : %".format(rc,
 					log.split($\n).select({|l| l.beginsWith("## ") }).join(" | "))) };
 			};
+			// only what the case itself posted (not sclang start-up output)
+			log = log.copyToEnd(log.find("## case") ? 0);
 			(t.posts ? []).do {|str| if(log.find(str).isNil) { fails.add("not posted: " ++ str) } };
 			(t.noPosts ? []).do {|str| if(log.find(str).notNil) { fails.add("posted: " ++ str) } };
 			results.add([t.name, fails]);
@@ -113,6 +118,8 @@ Routine({
 	};
 	failed = results.count({|r| r[1].notEmpty });
 	"passes: %  failures: %".format(results.size - failed, failed).postln;
+	"packets trapped (not sent): %".format(trap.total).postln;
+	Server.default = previousDefault;
 	(failed == 0).if({ 0 }, { 1 }).exit;
 }).play(AppClock);
 )

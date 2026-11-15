@@ -4,9 +4,11 @@
 // A regression spins sclang forever and is killed by the outer timeout (exit 124).
 // Exit 0 when the case completed and its check passed, 1 otherwise. No server is booted.
 (
-var srv = Server(\agentFake, NetAddr("127.0.0.1", 57999));
+// the fake server sends through a trap that drops every packet (nothing goes on the network)
+var srv = Server(\agentFake, I8TSeqTestTrapAddr("127.0.0.1", 57999));
 var case = thisProcess.argv.first.asSymbol, m, a, pt, apply, expectAfter, degenerate;
 srv.latency = 0.05;
+Server.default = srv;   // this child process exits at the end, so it is not restored
 m = (clock: TempoClock.new(8), server: srv);
 m[\sequencer] = Sequencer.new(m);
 a = I8TSeqTestSpy.new; a.name = \a; a.log = List.new; a.setupSequencer(m.sequencer);
@@ -46,6 +48,7 @@ Routine({
 	2.5.wait;   // 20 beats
 	got = a.vals(8, 16);
 	ok = (got.size == want.size) and: { got.every({|e, i| ((e[0] - want[i][0]).abs < 1e-6) and: { e[1] == want[i][1] } }) };
+	("## packets trapped " ++ srv.addr.total).postln;
 	("## completed; beats 8..16 = " ++ got.asCompileString ++ if(ok, { "" }, { " expected " ++ want.asCompileString })).postln;
 	ok.if({ 0 }, { 1 }).exit;
 }).play(SystemClock);
