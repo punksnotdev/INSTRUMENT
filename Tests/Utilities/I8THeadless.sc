@@ -108,7 +108,9 @@ I8THeadless {
 	*disposeMain {|m|
 		if( m.isNil ) { ^nil };
 		try { m.stop } {};
-		try { m.clock.stop } {};
+		// clear, not stop: sclang aborted at exit (std::system_error, exit 134)
+		// or hung there after a run had stopped many TempoClocks
+		try { m.clock.clear } {};
 		// every main allocates mixer/fx buses; on the fake server, hand them all
 		// back so a long run of mains doesn't exhaust the bus allocator
 		if( m.server === server ) { server.newBusAllocators };
