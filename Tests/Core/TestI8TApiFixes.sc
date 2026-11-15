@@ -628,6 +628,34 @@ TestI8TApiFixes : UnitTest {
 			this.assert(main.lastWarning.asString.contains("has no synth of its own"), "folder warning (%)".format(main.lastWarning));
 		};
 	}
+
+	// ------------------------------------------------------------ V2 seq in operand position
+
+	// the injected error unwinds through I8TPattern.init's collect
+	test_V2_failedSeq_inOperandPosition_leavesCallerIntact {
+		var bad = this.badPattern, before, e, x, y, z, w;
+		main.k = "test";
+		main.k.seq("1 2 3 4");
+		before = this.vals(\k);
+
+		e = try { w = main.k.seq(bad).x(5).reverse; nil } {|err| err };
+		this.assert(e.isNil, "(a) chain: no stray error (%)".format(e !? { e.errorString }));
+		this.assert(w.isKindOf(I8TFailedSeq), "(a) chain returns the absorber (%)".format(w.class));
+
+		e = try { x = [main.k.seq(bad), 7]; nil } {|err| err };
+		this.assert(e.isNil, "(b) array literal: no stray error (%)".format(e !? { e.errorString }));
+		this.assert(x.notNil and: { x[0].isKindOf(I8TFailedSeq) } and: { x[1] == 7 }, "(b) [seq(bad), 7] is [absorber, 7] (%)".format(x));
+
+		e = try { y = "% %".format(1, main.k.seq(bad).class); nil } {|err| err };
+		this.assert(e.isNil, "(b) format: no stray error (%)".format(e !? { e.errorString }));
+		this.assertEquals(y, "1 I8TFailedSeq", "(b) format result");
+
+		e = try { z = [1, 2].collect {|n| main.k.seq(bad) }; nil } {|err| err };
+		this.assert(e.isNil, "(c) inside collect: no stray error (%)".format(e !? { e.errorString }));
+		this.assert(z.notNil and: { z.every(_.isKindOf(I8TFailedSeq)) }, "(c) collect gives absorbers (%)".format(z));
+
+		this.assertEquals(this.vals(\k), before, "playing pattern untouched");
+	}
 }
 
 // a chord whose I8TPattern conversion throws (injects an error inside seq).

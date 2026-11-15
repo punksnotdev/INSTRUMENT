@@ -64,14 +64,16 @@ Sequenceable : I8TNode
 	// parameter) returns an I8TFailedSeq instead of this, so the rest of the
 	// same chain (.reverse.x(5)...) can't change the pattern still playing;
 	// the next statement on the instrument behaves normally.
+	// The body runs through I8TGuard (its own Routine), not try: in sclang 3.13
+	// a caught error corrupts the caller's stack when seq is called in operand
+	// position ([i.k.seq(..)], "%".format(i.k.seq(..)), inside a collect).
 	seq {|parameter_,pattern_,test_|
-		var result = try {
-			this.prSeq(parameter_, pattern_, test_);
-		} {|error|
-			("seq: " ++ error.errorString).warn;
-			nil
+		var outcome = I8TGuard.run({ this.prSeq(parameter_, pattern_, test_) });
+		if( outcome[1].notNil ) {
+			("seq: " ++ outcome[1].errorString).warn;
+			^I8TFailedSeq(this)
 		};
-		^if( result.isNil, { I8TFailedSeq(this) }, { this })
+		^if( outcome[0].isNil, { I8TFailedSeq(this) }, { this })
 	}
 
 	prSeq {|parameter_,pattern_,test_|
