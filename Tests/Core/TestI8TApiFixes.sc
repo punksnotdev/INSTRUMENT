@@ -721,6 +721,32 @@ TestI8TApiFixes : UnitTest {
 		this.assertEquals(this.vals(\k).collect(_.asString).keep(2), ["7", "8"], "p.seq(\"7 8\") applies");
 		this.assertEquals(reps.value, 3, "p.seq(\"7 8\").x(3) applies");
 	}
+
+	// Z1: the shorthands hand the chain back only when they created a pattern
+	test_Z1_shorthandsWithoutANewPattern_keepTheChainSwallowed {
+		var reps = { this.ptrack(\k).sequence.last.parameters[\repeat] }, bad = this.badPattern, p, member, gReps, before;
+		main.k = "test";
+		main.k.seq("1 2 3 4").x(2);
+		main.k.seq(bad).trigger("1 0").x(9);
+		this.assertEquals(reps.value, 2, "seq(bad).trigger(\"1 0\").x(9)");
+		main.k.seq(bad).trigger.x(9);
+		this.assertEquals(reps.value, 2, "seq(bad).trigger.x(9)");
+		main.k.seq(bad).note.x(9);
+		this.assertEquals(reps.value, 2, "seq(bad).note.x(9)");
+		main.g = (a: 'test');
+		member = main.g.dictionary[\a];
+		main.g.seq("1 2");
+		gReps = { main.sequencer.sequencerTracks[member.name].parameterTracks[\trigger].sequence.last.parameters[\repeat] };
+		before = gReps.value;
+		main.g.seq(bad).fx(\reverb).x(9);
+		this.assertEquals(gReps.value, before, "group seq(bad).fx(\\reverb).x(9)");
+		p = main.k.seq(bad);
+		p.seq("5 6").x(3);
+		this.assertEquals(reps.value, 3, "p.seq(\"5 6\").x(3) applies");
+		p = main.k.seq(bad);
+		p.note("0 4").x(2);
+		this.assertEquals(this.ptrack(\k, \note).sequence.last.parameters[\repeat], 2, "p.note(\"0 4\").x(2) applies");
+	}
 }
 
 // a chord whose I8TPattern conversion throws (injects an error inside seq).
