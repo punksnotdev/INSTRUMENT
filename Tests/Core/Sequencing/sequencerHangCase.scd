@@ -28,9 +28,14 @@ apply = (
 	// test the ParameterTrack guard itself, with or without the pattern-level rewrite
 	nan:   { degenerate.("1", [0/0]) },
 	inf:   { degenerate.("1", [inf]) },
-	neg:   { degenerate.("1 2 3", [-1, 1, 1]) }
+	neg:   { degenerate.("1 2 3", [-1, 1, 1]) },
+	// S7 warnings (checked by the runner on this script's output); the track keeps playing
+	rmTypo:      { a.rm(\ampp, 0); m.sequencer.sequencerTracks[\a].removePatterns(\notee, nil) },
+	clearFresh:  { a.rm(\fx) }
 );
 expectAfter = (
+	rmTypo: (8..15).collect({|b| [b, "1"] }),
+	clearFresh: (8..15).collect({|b| [b, "1"] }),
 	neg: [[8, "2"], [9, "3"], [10, "2"], [11, "3"], [12, "2"], [13, "3"], [14, "2"], [15, "3"]]
 );
 
