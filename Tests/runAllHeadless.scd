@@ -33,6 +33,7 @@ var childRunners = [
 	"Tests/Core/Instruments/runSynthTests.scd",
 	"Tests/Mixer/runMixerTests.scd",
 	"Tests/Core/Sequencing/runSequencerTests.scd",
+	"Tests/Extensions/runLooperE2E.scd",
 ];
 
 // an uncaught error kills the Routine below; don't sit there until `timeout`
@@ -71,6 +72,7 @@ Routine({
 		and: { c.findTestMethods.size > 0 }
 		and: { (classes ++ skipped).includes(c).not }
 		and: { c.name != \TestI8TSynthPlayerFixes }
+		and: { c.name != \TestI8TLooperEndToEnd }
 		and: { c.name.asString.beginsWith("TestI8TMixerFix").not }
 	};
 
