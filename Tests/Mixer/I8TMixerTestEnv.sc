@@ -19,7 +19,7 @@ I8TMixerTestEnv {
 		Server.default = fake;
 		Server.local = fake;
 		SynthDescLib.global.servers = IdentitySet[fake];
-		SynthDef.synthDefDir = Platform.defaultTempDir +/+ "i8t-mixer-tests/synthdefs/";
+		SynthDef.synthDefDir = this.tmpDir +/+ "synthdefs/";
 		File.mkdir(SynthDef.synthDefDir);
 		// load this checkout's synthdefs (not the installed extension's)
 		I8TSynthLoader.synthsLoaded = nil;
@@ -27,9 +27,42 @@ I8TMixerTestEnv {
 		I8TSynthLoader.synthsLoaded.name = 'root';
 		I8TMixerTestTrapAddr.resetLog;
 		main = I8TMain(fake);
-		I8TNode.graph = main;
 		^main
 	}
+
+	// Per-process scratch dir (synthdefs, child confs), removed when sclang exits.
+	// Per process because several runners (other lanes, combined trees) share
+	// this host's temp dir and would otherwise overwrite each other's child conf.
+	*tmpDir {
+		var dir = Platform.defaultTempDir +/+ "i8t-mixer-tests" +/+ thisProcess.pid.asString;
+		if(File.exists(dir).not) {
+			File.mkdir(dir);
+			ShutDown.add({ ("rm -rf " ++ dir.shellQuote).systemCmd });
+		};
+		^dir
+	}
+
+	// Body of a child scenario (Tests/Mixer/scenarios/*.scd): sets up the fake
+	// main, runs func (no waits inside), and always exits: 0 when func returns,
+	// 1 on an error, 2 from a watchdog, each with an I8T-SCENARIO line saying why.
+	*scenario {|name, func, seconds = 60|
+		SystemClock.sched(seconds, { "I8T-SCENARIO % watchdog".format(name).postln; 2.exit });
+		Routine({
+			var i = this.setup;
+			0.3.wait;
+			try {
+				func.value(i);
+				"I8T-SCENARIO % finished".format(name).postln;
+				0.exit;
+			} {|e|
+				"I8T-SCENARIO % error %".format(name, e.errorString).postln;
+				1.exit;
+			};
+		}).play(AppClock);
+	}
+
+	// short context for assert messages about a child run
+	*childInfo {|r| ^"[exit %, tail: %]".format(r.exit, r.output.keep(-600).replace("\n", " | ")) }
 
 	*repoRoot { ^this.filenameSymbol.asString.dirname.dirname.dirname }
 
@@ -40,11 +73,9 @@ I8TMixerTestEnv {
 	// `timeout`, so a hang or crash fails the test instead of the runner, and the
 	// child's post window can be inspected. Returns (exit: Integer, output: String).
 	*runChild {|name, seconds = 120|
-		var dir = Platform.defaultTempDir +/+ "i8t-mixer-tests";
-		var conf = dir +/+ "child-conf.yaml";
+		var conf = this.tmpDir +/+ "child-" ++ name ++ ".yaml";
 		var script = this.repoRoot +/+ "Tests/Mixer/scenarios" +/+ name ++ ".scd";
 		var out, exit, f;
-		File.mkdir(dir);
 		f = File(conf, "w");
 		f.write("includePaths:\n");
 		["Classes", "Extensions", "Tests"].do {|p| f.write("  - " ++ (this.repoRoot +/+ p) ++ "\n") };

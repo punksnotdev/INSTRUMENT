@@ -19,6 +19,16 @@ I8TMixerTestCase : UnitTest {
 		created = nil;
 	}
 
+	// Looper(bus) built against this test's main. Looper *new takes its main from
+	// I8TNode.graph (the first main created in the process), which in a shared
+	// process may belong to another suite: point it at ours just for the call.
+	newLooper {|bus|
+		var saved = I8TNode.graph, lp;
+		I8TNode.graph = main;
+		protect { lp = Looper(bus) } { I8TNode.graph = saved };
+		^lp
+	}
+
 	// main[key] = value, remembering the key so tearDown removes the node again
 	putNode {|key, value|
 		created = created.add(key);
