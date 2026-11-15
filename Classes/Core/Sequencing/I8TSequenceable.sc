@@ -173,9 +173,11 @@ Sequenceable : I8TNode
 
 			}, {
 				"seq: Sequencer is nil".warn;
+				^nil
 			});
 		}, {
 			"seq: parameter or pattern is nil".warn;
+			^nil
 		});
 
 		^this;
