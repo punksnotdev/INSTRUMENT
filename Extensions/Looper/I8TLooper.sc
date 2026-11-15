@@ -11,7 +11,6 @@ Looper : I8TSynthInstrument
 		var <playSynths;
 		var <durations;
 		var lastDuration;
-		var main;
 
 		var rate;
 
@@ -51,25 +50,29 @@ Looper : I8TSynthInstrument
 
 			this.amp=1;
 
-			main = main_;
-
 			super.init(main_,"looper_"++bus);
 		}
 
 
 
+		// the sequencer of the main this looper was added to (addNode sets it);
+		// main is I8TNode.graph, which still points at a killed main after Cmd-.
+		looperSequencer {
+			^sequencer ?? { main.sequencer }
+		}
+
 		rec {|layer|
-			main.sequencer.recLooper( this, layer );
+			this.looperSequencer.recLooper( this, layer );
 		}
 
 		start {|layer|
 			if( layer.notNil, {
-				main.sequencer.startLooper( this, layer );
+				this.looperSequencer.startLooper( this, layer );
 			}, {
 				buffers.do({|buffer,index|
 
 					// if( playSynths[index].isKindOf(Synth) == false ) {
-						main.sequencer.startLooper( this, index );
+						this.looperSequencer.startLooper( this, index );
 					// };
 
 
@@ -79,10 +82,10 @@ Looper : I8TSynthInstrument
 
 		stop {|layer|
 			if( layer.notNil, {
-				main.sequencer.stopLooper( this, layer );
+				this.looperSequencer.stopLooper( this, layer );
 			}, {
 				playSynths.collect({|playSynth,index|
-					main.sequencer.stopLooper( this, index );
+					this.looperSequencer.stopLooper( this, index );
 				});
 			});
 		}
