@@ -98,7 +98,7 @@ Routine({
 	// lane runners, one child sclang each (same class library config)
 	childRunners.do {|rel|
 		var root = I8THeadless.root, dir = Platform.defaultTempDir +/+ "i8t-runAllHeadless";
-		var conf = dir +/+ "child-conf.yaml", f, out, exit, summary;
+		var conf = dir +/+ ("child-conf-" ++ thisProcess.pid ++ ".yaml"), f, out, exit, summary;
 		File.mkdir(dir);
 		f = File(conf, "w");
 		f.write("includePaths:\n");
@@ -113,6 +113,7 @@ Routine({
 		"CHILD %  exit %  %".format(rel, exit, summary).postln;
 		out.split($\n).select {|l| l.beginsWith("FAIL") or: { l.beginsWith("ERROR ") } }.do {|l| ("  " ++ l).postln };
 		allOk = allOk and: { exit == 0 };
+		File.delete(conf);
 	};
 
 	(allOk and: { unlisted.isEmpty }).if({ 0 }, { 1 }).exit;
