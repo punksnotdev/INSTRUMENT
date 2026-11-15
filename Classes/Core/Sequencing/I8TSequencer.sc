@@ -132,8 +132,7 @@ Sequencer : I8TNode
 		loopers.keysValuesDo({|looper, stateArray|
 			stateArray.keysValuesDo({|stateIndex, state|
 				// one failing looper must not kill the bar routine; its pending action is dropped
-				// (I8TGuard, not try: see ParameterTrack:play)
-				var error = I8TGuard.run({
+				try {
 					switch( state,
 						\awaitingRec, {
 							looper.performRec(stateIndex);
@@ -148,8 +147,7 @@ Sequencer : I8TNode
 							loopers[looper][stateIndex] = \stopped;
 						}
 					);
-				})[1];
-				if( error.notNil ) {
+				} {|error|
 					loopers[looper][stateIndex] = \failed;
 					("Sequencer: looper % layer % (%) failed: %".format(looper, stateIndex, state, error.tryPerform(\errorString) ? error)).warn;
 				};
@@ -194,12 +192,9 @@ Sequencer : I8TNode
 
 	processSingleFunctions {
 		if( singleFunctions[beats].isKindOf(Function) ) {
-			// one failing function must not kill the beat routine (I8TGuard, not try:
-			// see ParameterTrack:play; a function that waits is cut short there)
-			var function = singleFunctions[beats];
-			var error = I8TGuard.run({ function.value() })[1];
-			if( error.notNil ) {
-				this.reportFunctionError(function, "function at beat %".format(beats), error);
+			// one failing function must not kill the beat routine
+			try { singleFunctions[beats].value() } {|error|
+				this.reportFunctionError(singleFunctions[beats], "function at beat %".format(beats), error);
 			};
 		};
 	}
@@ -212,10 +207,8 @@ Sequencer : I8TNode
 					offset = rf.offset;
 				};
 				if( (beats - offset) % k.asInteger == 0 ) {
-					// one failing function must not kill the beat routine (I8TGuard, not try:
-					// see ParameterTrack:play; a function that waits is cut short there)
-					var error = I8TGuard.run({ rf.function.value() })[1];
-					if( error.notNil ) {
+					// one failing function must not kill the beat routine
+					try { rf.function.value() } {|error|
 						this.reportFunctionError(rf[\function], // (rf.function would call it again)
 							"function every % beats".format(k), error);
 					};
