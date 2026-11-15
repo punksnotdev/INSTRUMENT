@@ -88,6 +88,7 @@ ParameterTrack
 			var cycleSequenceInfo, cycleDuration;
 			var shuffledPos;
 			var restart;
+			var triggerError;
 
 			loop {
 				// Snapshot sequence data for this cycle. Hot-swapped data
@@ -116,12 +117,16 @@ ParameterTrack
 						// without moving the reference point
 						if(waitBeats >= 0) {
 							if(this.waitOrRestart(waitBeats)) { restart = true; break.value };
-							// an error in the instrument must not kill the routine (it keeps time)
-							try {
+							// an error in the instrument must not kill the routine (it keeps time).
+							// I8TGuard, not try: sclang 3.13's try leaks stack slots for errors
+							// thrown with operands pending and crashes sclang after ~100 of them
+							// (upstream #232). The body must not wait or yield.
+							triggerError = I8TGuard.run({
 								main.server.makeBundle(main.server.latency, {
 									track.instrument.trigger(name, event);
 								});
-							} {|error| this.reportTriggerError(error) };
+							})[1];
+							if(triggerError.notNil) { this.reportTriggerError(triggerError) };
 							previousBeatPos = beatPosition;
 							previousShuffledPos = shuffledPos;
 						};

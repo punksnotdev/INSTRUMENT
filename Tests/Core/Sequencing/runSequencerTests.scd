@@ -7,7 +7,9 @@
 // Each file in cases/ evaluates to a Function {|h| [test, ...] } where h is the harness below and a test is
 //   (name: "...", beats: N, setup: {|m| ...}, check: {|m| list of failure strings })   -- timed, on its own clock
 //   (name: "...", hang: \caseName)  -- run in a child sclang with a timeout (see sequencerHangCase.scd);
-//      optional posts: [strings] must appear in its output after "## case", noPosts: [strings] must not
+//      optional posts: [strings] must appear in its output after "## case", noPosts: [strings] must not;
+//      optional script: another child script in this folder, timeout: seconds (default 40).
+//      Children run one at a time (parallel sclang processes fail spuriously on a loaded host).
 // Timed tests run concurrently, each on its own TempoClock; spy logs record logical beats, so the
 // results do not depend on the tempo. (Clocks are left running: stopping them before exit
 // made sclang abort with a core dump on this host.)
@@ -79,7 +81,7 @@ Routine({
 	if(hangs.notEmpty) {
 		var conf = PathName.tmp +/+ "i8t_seqtest_conf_%.yaml".format(Date.getDate.stamp);
 		var outDir = PathName.tmp +/+ "i8t_seqtest_%".format(Date.getDate.stamp);
-		var script = here +/+ "sequencerHangCase.scd", cmd, out;
+		var cmd, out;
 		File.use(conf, "w", {|fh|
 			fh.write("includePaths:\n");
 			LanguageConfig.includePaths.do {|p| fh.write("    - " ++ p ++ "\n") };
@@ -87,9 +89,10 @@ Routine({
 		});
 		File.mkdir(outDir);
 		cmd = hangs.collect({|t|
-			"( QT_QPA_PLATFORM=offscreen timeout 40 sclang -l % % % > %/%.out 2>&1; echo \"RC % $?\" ) &".format(
-				conf.shellQuote, script.shellQuote, t.hang, outDir, t.hang, t.hang)
-		}).join(" ") ++ " wait";
+			var script = here +/+ (t.script ? "sequencerHangCase.scd");
+			"QT_QPA_PLATFORM=offscreen timeout % sclang -l % % % > %/%.out 2>&1; echo \"RC % $?\";".format(
+				t.timeout ? 40, conf.shellQuote, script.shellQuote, t.hang, outDir, t.hang, t.hang)
+		}).join(" ");
 		out = cmd.unixCmdGetStdOut;
 		hangs.do {|t|
 			var fails = List.new, rc, log;
