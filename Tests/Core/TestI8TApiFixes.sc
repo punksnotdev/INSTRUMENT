@@ -725,14 +725,23 @@ TestI8TApiFixes : UnitTest {
 	// Z1: the shorthands hand the chain back only when they created a pattern
 	test_Z1_shorthandsWithoutANewPattern_keepTheChainSwallowed {
 		var reps = { this.ptrack(\k).sequence.last.parameters[\repeat] }, bad = this.badPattern, p, member, gReps, before;
+		// the pattern event playing before each chain must keep repeat 2. (With the
+		// synth lane's P7, trigger("1 0") creates a new pattern, and the chain then
+		// rightly continues on that new one: only the old event is checked.)
+		var playing = { main.k.seq("1 2 3 4").x(2); this.ptrack(\k).sequence.last };
+		var ev;
 		main.k = "test";
-		main.k.seq("1 2 3 4").x(2);
+		ev = playing.value;
 		main.k.seq(bad).trigger("1 0").x(9);
-		this.assertEquals(reps.value, 2, "seq(bad).trigger(\"1 0\").x(9)");
+		this.assertEquals(ev.parameters[\repeat], 2, "seq(bad).trigger(\"1 0\").x(9)");
+		ev = playing.value;
 		main.k.seq(bad).trigger.x(9);
-		this.assertEquals(reps.value, 2, "seq(bad).trigger.x(9)");
+		this.assertEquals(ev.parameters[\repeat], 2, "seq(bad).trigger.x(9)");
+		this.assertEquals(reps.value, 2, "seq(bad).trigger.x(9): no new pattern either");
+		ev = playing.value;
 		main.k.seq(bad).note.x(9);
-		this.assertEquals(reps.value, 2, "seq(bad).note.x(9)");
+		this.assertEquals(ev.parameters[\repeat], 2, "seq(bad).note.x(9)");
+		this.assertEquals(reps.value, 2, "seq(bad).note.x(9): trigger repeat unchanged");
 		main.g = (a: 'test');
 		member = main.g.dictionary[\a];
 		main.g.seq("1 2");
