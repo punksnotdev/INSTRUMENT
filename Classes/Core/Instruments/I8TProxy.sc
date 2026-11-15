@@ -483,7 +483,7 @@ Proxy : I8TInstrument
 	// wrapExtend'ed to the control's size; \freqs follows if present. Otherwise plays the root on \note/\freq
 	setChord {|chord|
 		var notes = chord.asArray.select({|n| n.isNumber and: { (n >= 0) && (n < 128) } });
-		var target, size;
+		var target, size, freqsSize;
 		if( notes.isEmpty ) { ^this };
 		target = case
 			{ this.hasControl(\notes) } { \notes }
@@ -492,26 +492,30 @@ Proxy : I8TInstrument
 			size = this.controlSize(target);
 			proxy.set(\t_trig,1,target,notes.wrapExtend(size));
 			if( this.hasControl(\freqs) ) {
-				proxy.set(\freqs,notes.midicps.wrapExtend(this.controlSize(\freqs)));
+				freqsSize = this.controlSize(\freqs);
+				proxy.set(\freqs,notes.midicps.wrapExtend(freqsSize));
 			};
 		}, {
 			proxy.set(\t_trig,1,\note,notes.first,\freq,notes.first.midicps);
 		});
 	}
 
+	// the proxy's ControlNames, or [] - explicit checks instead of try: sclang 3.13 corrupts the
+	// caller's operand stack when an error is caught by try, and controlSize is used inside expressions
+	proxyControls {
+		var controls;
+		if( proxy.isNil or: { proxy.respondsTo(\controlNames).not } ) { ^[] };
+		controls = proxy.controlNames;
+		if( controls.isKindOf(Collection).not ) { ^[] };
+		^controls.select({|c| c.isKindOf(ControlName) })
+	}
+
 	hasControl {|name|
-		var names;
-		try {
-			names = proxy.controlNames.collect(_.name);
-		};
-		^names.notNil and: { names.includes(name) }
+		^this.proxyControls.any({|c| c.name == name })
 	}
 
 	controlSize {|name|
-		var control;
-		try {
-			control = proxy.controlNames.detect({|c| c.name == name });
-		};
+		var control = this.proxyControls.detect({|c| c.name == name });
 		if( control.notNil ) {
 			if( control.defaultValue.isKindOf(Collection) ) {
 				^control.defaultValue.size;

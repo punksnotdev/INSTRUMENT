@@ -375,6 +375,59 @@ TestI8TSynthPlayerFixes : UnitTest {
 		this.assertEquals(sent, 0, "no sequenced /n_set while INSTRUMENT is stopped");
 	}
 
+	// ---------------------------------------------------------------- P11
+	// Proxy.hasControl / controlSize without try (a caught error corrupts the caller's operands in sclang 3.13)
+	proxyWith {|source|
+		var np = NodeProxy.audio(fake, 2), p = I8TTestProxySpy.spy;
+		if( source.notNil ) { np.source = source };
+		p.proxy_(np);
+		^p
+	}
+
+	test_p11_controlQueriesOnProxyWithoutSource {
+		var p = this.proxyWith(nil);
+		this.assertEquals("%-%".format(p.hasControl(\notes), p.controlSize(\freqs)), "false-1", "no source: no controls, size 1");
+	}
+
+	test_p11_controlQueriesOnSourceWithoutControls {
+		var p = this.proxyWith({ SinOsc.ar(440) ! 2 });
+		this.assertEquals("%-%".format(p.hasControl(\notes), p.controlSize(\freqs)), "false-1", "source without controls");
+	}
+
+	test_p11_controlQueriesOnNormalProxy {
+		var p = this.proxyWith({|notes = #[60, 64, 67], freqs = #[1, 2, 3], t_trig = 0| SinOsc.ar(freqs).sum * 0.1 ! 2 });
+		this.assertEquals("%-%-%".format(p.hasControl(\notes), p.controlSize(\notes), p.controlSize(\freqs)), "true-3-3", "array controls found with their sizes");
+	}
+
+	test_p11_controlQueriesOnObjectWithoutControlNames {
+		var p = I8TTestProxySpy.spy;   // fake proxy: does not respond to controlNames
+		this.assertEquals("%-%".format(p.hasControl(\notes), p.controlSize(\freqs)), "false-1", "no controlNames: nothing thrown, caller's operands intact");
+	}
+
+	// controlNames yields an entry whose .name throws: the old try caught it mid-collect, which
+	// corrupted the operands of the calling expression ("%".format(...) -> 'format' not understood)
+	test_p11_throwingControlEntryDoesNotCorruptCaller {
+		var p = I8TTestProxySpy.spy, result, err;
+		p.proxy_(I8TTestBadControlsProxy.new);
+		try { result = "%-%".format(p.hasControl(\notes), p.controlSize(\freqs)) } {|e| err = e.errorString };
+		this.assert(err.isNil, "no error in the calling expression (%)".format(err));
+		this.assertEquals(result, "false-1", "bad entries are ignored");
+		err = nil;
+		try { p.setChord([60, 64]) } {|e| err = e.errorString };
+		this.assert(err.isNil, "setChord does not throw (%)".format(err));
+		this.assertEquals(p.proxy.log.asArray, [[\t_trig, 1, \note, 60, \freq, 60.midicps]], "setChord falls back to the root");
+	}
+
+	test_p11_setChordSetsNotesAndFreqs {
+		var p = this.proxyWith({|notes = #[60, 64, 67], freqs = #[1, 2, 3], t_trig = 0| SinOsc.ar(freqs).sum * 0.1 ! 2 });
+		var fakeP = I8TTestProxySpy.spy;
+		p.setChord([60, 64, 67]);
+		this.assertEquals(p.proxy.get(\notes), [60, 64, 67], "\\notes set");
+		this.assertEquals(p.proxy.get(\freqs).round(0.01), [60, 64, 67].midicps.round(0.01), "\\freqs set");
+		fakeP.setChord([60, 64]);
+		this.assertEquals(fakeP.proxy.log.asArray, [[\t_trig, 1, \note, 60, \freq, 60.midicps]], "no array control: root on \\note/\\freq");
+	}
+
 	// ---------------------------------------------------------------- P10
 	test_p10_ampSetterRejectsNonNumbers {
 		var p = this.rawPlayer(perc), err;
@@ -427,6 +480,12 @@ I8TTestProxySpy : Proxy {
 		octave = 4;
 	}
 }
+
+// fake proxy whose controlNames contains an entry that throws on .name
+I8TTestBadControlsProxy : I8TTestFakeNodeProxy {
+	controlNames { ^[I8TTestBadControl.new] }
+}
+I8TTestBadControl { name { ^nil.foo } }
 
 I8TTestFakeNodeProxy {
 	var <log;
