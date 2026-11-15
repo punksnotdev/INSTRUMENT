@@ -1,4 +1,7 @@
 // S7: rm/clear/get/set of an unknown parameter (and set of a known one) must not throw.
+// rm/clear/removePatterns of an unknown parameter return silently; get/getPatterns and
+// setPatternParameters warn (the warnings themselves are not captured here; checked by
+// grepping the runner output).
 {|h| [
 	(
 		name: "S7 rm/get/set on unknown parameters warn instead of throwing",
@@ -8,6 +11,7 @@
 			[
 				["rm(\\nope)", { m.a.rm(\nope) }],
 				["rm(\\nope, 0)", { m.a.rm(\nope, 0) }],
+				["rm(\\fx) on a fresh instrument (what fx_ does)", { m.a.rm(\fx) }],
 				["get(\\nope, 0)", { m.a.get(\nope, 0) }],
 				["track.removePatterns(\\nope)", { trk.removePatterns(\nope, nil) }],
 				["track.getPatterns(\\nope)", { trk.getPatterns(\nope) }],

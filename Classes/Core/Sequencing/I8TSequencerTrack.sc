@@ -99,21 +99,25 @@ SequencerTrack
 		^parameterTrack
 	}
 
+	// Removing or clearing patterns of a parameter that has none is not an error
+	// (e.g. fx_ clears \fx on a fresh instrument): these return silently.
+	// Getters warn, since there the caller expected the parameter to exist.
+
 	removePattern {|parameter,key|
-		var parameterTrack = this.parameterTrackOrWarn(parameter, "rm");
+		var parameterTrack = parameterTracks[parameter];
 		if( parameterTrack.isNil ) { ^nil };
 		parameterTrack.removePattern(key);
 	}
 
 	removePatterns {|parameter,pattern|
-		var parameterTrack = this.parameterTrackOrWarn(parameter, "removePatterns");
+		var parameterTrack = parameterTracks[parameter];
 		if( parameterTrack.isNil ) { ^nil };
 		parameterTrack.removePatterns(pattern);
 
 	}
 
 	clearPatterns {|parameter|
-		var parameterTrack = this.parameterTrackOrWarn(parameter, "clear");
+		var parameterTrack = parameterTracks[parameter];
 		if( parameterTrack.isNil ) { ^nil };
 		parameterTrack.clear;
 	}
