@@ -64,6 +64,10 @@ I8TMain : Event
 	var <lastWarning;
 	var putWarned;
 
+	// the synth library folder last seen and when: I8TSynthLoader builds its
+	// aliases (kick, hihat, ...) in a Task ~0.4 s after loading
+	classvar seenLibrary, seenLibraryAt;
+
 	*new {|server_,createNew=false|
 
 		if(( instance.isNil || createNew == true), {
@@ -227,6 +231,7 @@ I8TMain : Event
 		synthLoader = I8TSynthLoader();
 
 		synths = synthLoader.loadSynths();
+		this.prLibrarySettled; // start the settling clock for a freshly loaded library
 		
 		currentFolder = synths;
 		if( createNew == true, {
@@ -379,7 +384,8 @@ I8TMain : Event
 					});
 				});
 
-				if( wasCleared == false ) {
+				// a member its group dropped on re-evaluation stays stopped
+				if( (wasCleared == false) and: { this.prRemovedGroupMember(node).not } ) {
 					node.play;
 				};
 			});
@@ -536,7 +542,7 @@ I8TMain : Event
 				sequencer.repeatFunctions = data.storage[name.asSymbol].functions.copy;
 
 				data.storage[name.asSymbol].nodes.collect({|n|
-					n.play;
+					if( this.prRemovedGroupMember(n).not ) { n.play };
 				});
 				data.storage[name.asSymbol].groups.collect({|g|
 					g.play;
@@ -558,7 +564,7 @@ I8TMain : Event
 			};
 
 			(clearedNodes ? []).collect({|n|
-				n.play;
+				if( this.prRemovedGroupMember(n).not ) { n.play };
 			});
 			(clearedGroups ? []).collect({|g|
 				g.play;
@@ -910,7 +916,8 @@ I8TMain : Event
 					// a more specific warning may already have been posted
 					if( putWarned != true ) {
 						if( something.isString or: { something.isKindOf(Symbol) } ) {
-							this.prWarn("INSTRUMENT: no synth or folder named '" ++ something ++ "' (i." ++ key ++ " not set)");
+							this.prWarn("INSTRUMENT: no synth or folder named '" ++ something ++ "' (i." ++ key ++ " not set)"
+								++ if( this.prLibrarySettled.not, { " - the synth library may still be loading: re-evaluate" }, { "" }));
 						} {
 							this.prWarn("INSTRUMENT: can't make an instrument from " ++ something.cs.keep(80) ++ " (i." ++ key ++ " not set)");
 						};
@@ -999,6 +1006,24 @@ I8TMain : Event
 	}
 
 
+	// true when a group dropped this node when it was re-evaluated
+	prRemovedGroupMember {|node|
+		^groups.notNil and: {
+			groups.values.any {|g|
+				g.isKindOf(InstrumentGroup) and: { g.removedKeys.notNil } and: {
+					g.removedKeys.any {|k| g.dictionary[k] === node }
+				}
+			}
+		}
+	}
+
+	// false during the first second after a (new) synth library is seen
+	prLibrarySettled {
+		var lib = synthLoader.synths;
+		if( lib !== seenLibrary ) { seenLibrary = lib; seenLibraryAt = Main.elapsedTime };
+		^(Main.elapsedTime - seenLibraryAt) > 1
+	}
+
 	prWarn {|message|
 		lastWarning = message;
 		putWarned = true;
@@ -1016,6 +1041,10 @@ I8TMain : Event
 		if( synthdef.isKindOf(SynthDesc) ) {
 			if( synthdef.def.notNil and: { synthdef.def.name.notNil } ) { ^synthdef.def };
 			found = this.prFindLibraryDef(name);
+			if( found == \ambiguous ) {
+				this.prWarn("INSTRUMENT: '%' is not ready yet: the synth library may still be loading, re-evaluate".format(name));
+				^nil
+			};
 			if( found.notNil ) { ^found };
 			this.prWarn("INSTRUMENT: '%' was stored, not added: use SynthDef(...).add (if it is a library synth, the library may still be loading: re-evaluate)".format(name));
 			^nil
@@ -1023,21 +1052,34 @@ I8TMain : Event
 		^nil
 	}
 
-	// a SynthDef named `name` anywhere in the loaded synth folders (they hold
-	// the SynthDefs from Sounds/SynthDefs even before the loader's refs exist)
-	prFindLibraryDef {|name, folder, visited|
-		var found;
-		folder = folder ?? { synthLoader.synths };
-		visited = visited ?? { IdentitySet.new };
-		if( folder.isKindOf(Dictionary).not or: { visited.includes(folder) } ) { ^nil };
-		visited.add(folder);
-		folder.do {|v|
-			if( found.isNil ) {
-				if( v.isKindOf(SynthDef) and: { v.name.notNil } and: { v.name.asSymbol == name.asSymbol } ) { found = v };
-				if( found.isNil and: { v.isKindOf(I8TFolder) } ) { found = this.prFindLibraryDef(name, v, visited) };
+	// The SynthDef named `name` in the loaded synth folders (they hold the
+	// SynthDefs from Sounds/SynthDefs even before the loader's aliases exist),
+	// nil if there is none, or \ambiguous when the settled library could
+	// resolve the name to something else: more than one def of that name,
+	// a folder of that name, or another def whose name contains it (the
+	// loader makes family folders such as cymbal -> cymbalElectro).
+	prFindLibraryDef {|name|
+		var defs = IdentitySet.new, folders = Set.new, visited = IdentitySet.new, visit;
+		var lower = name.asString.toLower, exact, related;
+		visit = {|folder|
+			if( folder.isKindOf(Dictionary) and: { visited.includes(folder).not } ) {
+				visited.add(folder);
+				folder.keysValuesDo {|k, v|
+					if( v.isKindOf(SynthDef) and: { v.name.notNil } ) { defs.add(v) };
+					if( v.isKindOf(I8TFolder) ) {
+						folders.add(k.asString.toLower);
+						v.name !? {|n| folders.add(n.asString.toLower) };
+						visit.(v);
+					};
+				};
 			};
 		};
-		^found
+		visit.(synthLoader.synths);
+		exact = defs.select {|d| d.name.asString == name.asString };
+		related = defs.select {|d| d.name.asString.toLower.contains(lower) };
+		if( exact.isEmpty ) { ^nil };
+		if( (exact.size > 1) or: { related.size > 1 } or: { folders.includes(lower) } ) { ^\ambiguous };
+		^exact.asArray.first
 	}
 
 	prFolderPlayerFor {|folder, key|
@@ -1081,6 +1123,11 @@ I8TMain : Event
 				}, {
 
 					item = this.createGroup( key_, group_ );
+
+					if( group_.size > 0 and: { item.keys.size == 0 } ) {
+						this.prWarn("INSTRUMENT: none of the members of i.% could be created (group not set)".format(key_));
+						^nil
+					};
 
 					groups[key_] = item;
 
@@ -1383,6 +1430,13 @@ I8TMain : Event
 
 		newKey = (group.name++'_'++childItemKey).asString.toLower.asSymbol;
 
+
+		// a group can't be a member here: taking it as the node would rename it
+		// and register it under the member key
+		if( childItem.isKindOf(InstrumentGroup) ) {
+			this.prWarn("INSTRUMENT: group member % is a group; nested groups are not supported here (skipped)".format(childItemKey.cs));
+			^nil
+		};
 
 		if( childItem.isKindOf(I8TNode) ) {
 			
