@@ -702,6 +702,25 @@ TestI8TApiFixes : UnitTest {
 		p.x(7);
 		this.assert(this.ptrack(\k).sequence.last.parameters[\repeat] != 7, "p.x(7) is still swallowed");
 	}
+
+	// X1: a forwarded call that returns the instrument keeps the absorber in the chain
+	test_X1_forwardedCallsDoNotHandTheChainBack {
+		var reps = { this.ptrack(\k).sequence.last.parameters[\repeat] }, bad = this.badPattern, p;
+		main.k = "test";
+		main.k.seq("1 2 3 4").x(2);
+		main.k.seq(bad).at(0).x(9);
+		this.assertEquals(reps.value, 2, "seq(bad).at(0).x(9)");
+		main.k.seq(bad)[0].x(9);
+		this.assertEquals(reps.value, 2, "seq(bad)[0].x(9)");
+		main.k.seq(bad).amp_(0.5).x(9);
+		this.assertEquals(reps.value, 2, "seq(bad).amp_(0.5).x(9)");
+		main.k.seq(bad).fx_(\reverb).x(9);
+		this.assertEquals(reps.value, 2, "seq(bad).fx_(\\reverb).x(9)");
+		p = main.k.seq(bad);
+		p.seq("7 8").x(3);
+		this.assertEquals(this.vals(\k).collect(_.asString).keep(2), ["7", "8"], "p.seq(\"7 8\") applies");
+		this.assertEquals(reps.value, 3, "p.seq(\"7 8\").x(3) applies");
+	}
 }
 
 // a chord whose I8TPattern conversion throws (injects an error inside seq).
