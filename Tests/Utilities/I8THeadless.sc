@@ -67,7 +67,8 @@ I8THeadless {
 		this.assertSafe;
 
 		// .store writes .scsyndef files; keep them out of the user's synthdefs dir
-		dir = synthDefDir ?? { "I8T_SYNTHDEF_DIR".getenv } ?? { Platform.defaultTempDir +/+ "i8t-headless-synthdefs" };
+		dir = synthDefDir ?? { "I8T_SYNTHDEF_DIR".getenv } ?? { Platform.defaultTempDir +/+ ("i8t-headless-synthdefs-" ++ thisProcess.pid) };
+		// per process: concurrent runs sharing one dir raced on .scsyndef files
 		if( dir.last != $/ ) { dir = dir ++ "/" };
 		File.mkdir(dir);
 		SynthDef.synthDefDir = dir;

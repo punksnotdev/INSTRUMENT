@@ -5,7 +5,7 @@
 // I8THeadless.setup first.
 TestI8TApiFixes : UnitTest {
 
-	var main;
+	var main, caught;
 
 	setUp {
 		main = I8THeadless.makeMain;
@@ -47,7 +47,11 @@ TestI8TApiFixes : UnitTest {
 	}
 
 	// run func, return the error it threw or nil
-	threw {|func| ^try { func.value; nil } {|e| e } }
+	// Run func, return (and keep in `caught`) the error it threw, or nil.
+	// Call it as a statement and assert on `caught` afterwards: in sclang 3.13 an
+	// error caught by a try after unwinding through a collect frame corrupts the
+	// caller's stack when the try-containing call sits in argument position.
+	threw {|func| caught = nil; try { func.value } {|err| caught = err }; ^caught }
 
 	// ------------------------------------------------------------ A1 / A20 I8TPattern
 
@@ -92,11 +96,14 @@ TestI8TApiFixes : UnitTest {
 		main.a = "test";
 		main.a.seq("1 0 1 0");
 		(this.bar * 1.5).wait;
-		this.assert(this.threw { main.go("x") }.isNil, "i.go(\"x\") does not throw");
-		this.assert(this.threw { main.a.go("x") }.isNil, "i.a.go(\"x\") does not throw");
+		this.threw { main.go("x") };
+		this.assert(caught.isNil, "i.go(\"x\") does not throw");
+		this.threw { main.a.go("x") };
+		this.assert(caught.isNil, "i.a.go(\"x\") does not throw");
 		(this.bar * 3).wait;
 		this.assert(this.trackAlive(\a), "track alive after i.go(\"x\")");
-		this.assert(this.threw { main.go(4) }.isNil, "numeric go still works");
+		this.threw { main.go(4) };
+		this.assert(caught.isNil, "numeric go still works");
 	}
 
 	// ------------------------------------------------------------ A2 / A3 clear / restore
@@ -105,7 +112,8 @@ TestI8TApiFixes : UnitTest {
 		var count = 0, before;
 		main.every(1, { count = count + 1 });
 		(this.bar * 1.5).wait;
-		this.assert(this.threw { main.restore }.isNil, "i.restore without clear does not throw");
+		this.threw { main.restore };
+		this.assert(caught.isNil, "i.restore without clear does not throw");
 		before = count;
 		(this.bar * 2).wait;
 		this.assert(this.routineAlive(main.sequencer.beatRoutine), "beat routine alive");
@@ -113,10 +121,13 @@ TestI8TApiFixes : UnitTest {
 	}
 
 	test_A2_restoreUnknownOrNeverStoredName_doesNotThrow {
-		this.assert(this.threw { main.restore(\nope) }.isNil, "restore(\\nope) with no storage");
-		this.assert(this.threw { main.restore("a") }.isNil, "restore(\"a\") with no storage");
+		this.threw { main.restore(\nope) };
+		this.assert(caught.isNil, "restore(\\nope) with no storage");
+		this.threw { main.restore("a") };
+		this.assert(caught.isNil, "restore(\"a\") with no storage");
 		main.clear(\b);
-		this.assert(this.threw { main.restore(\nope) }.isNil, "restore of unknown name with storage");
+		this.threw { main.restore(\nope) };
+		this.assert(caught.isNil, "restore of unknown name with storage");
 		(this.bar * 1).wait;
 		this.assert(this.routineAlive(main.sequencer.beatRoutine), "beat routine alive");
 	}
@@ -147,7 +158,8 @@ TestI8TApiFixes : UnitTest {
 	test_A16_tempoRejectsNilStringZeroNegative {
 		main.tempo = 1920;
 		[nil, "abc", 0, -120, inf, 0/0].do {|v|
-			this.assert(this.threw { main.tempo = v }.isNil, "tempo = % does not throw".format(v.cs));
+			this.threw { main.tempo = v };
+			this.assert(caught.isNil, "tempo = % does not throw".format(v.cs));
 			this.assertFloatEquals(main.tempo, 1920, "tempo = % keeps the current tempo".format(v.cs));
 		};
 		main.tempo = "960";
@@ -181,7 +193,8 @@ TestI8TApiFixes : UnitTest {
 		member = main.g.dictionary[\a];
 		member.seq("1 0 1 0");
 		main.g.stop(\a);
-		this.assert(this.threw { main.g.put(\a, member) }.isNil, "put on a stopped member does not throw");
+		this.threw { main.g.put(\a, member) };
+		this.assert(caught.isNil, "put on a stopped member does not throw");
 		this.assertEquals(member.playing, true, "stopped member plays again");
 	}
 
@@ -277,10 +290,13 @@ TestI8TApiFixes : UnitTest {
 
 	test_A11_symbolAndChordPatterns_play {
 		main.k = "test";
-		this.assert(this.threw { main.k.note(\C) }.isNil, "note(\\C) does not throw");
+		this.threw { main.k.note(\C) };
+		this.assert(caught.isNil, "note(\\C) does not throw");
 		this.assertEquals(this.ptrack(\k, \note).newSequenceInfo.asArray.collect(_[\val]), [\C], "note(\\C) is a one-step pattern");
-		this.assert(this.threw { main.k.chord(\Cm) }.isNil, "chord(\\Cm) does not throw");
-		this.assert(this.threw { main.k.note(C(0, \m)) }.isNil, "note(C(0, \\m)) does not throw");
+		this.threw { main.k.chord(\Cm) };
+		this.assert(caught.isNil, "chord(\\Cm) does not throw");
+		this.threw { main.k.note(C(0, \m)) };
+		this.assert(caught.isNil, "note(C(0, \\m)) does not throw");
 		(this.bar * 3).wait;
 		this.assert(this.trackAlive(\k, \note), "note track plays");
 		this.assert(this.trackAlive(\k, \chord), "chord track plays");
@@ -295,7 +311,7 @@ TestI8TApiFixes : UnitTest {
 		this.assert(this.ptrack(\k, \amp).isNil, "no \\amp track created");
 		r = this.threw { main.k.prSeq(\note, \C) };
 		this.assert(r.isNil, "prSeq(\\note, \\C) does not throw (%)".format(r !? { r.errorString }));
-		this.assert(main.k.seq(\amp, Object.new) === main.k, "returns the instrument");
+		this.assert(main.k.seq(\amp, Object.new).isKindOf(I8TFailedSeq), "returns an I8TFailedSeq");
 	}
 
 	// ------------------------------------------------------------ A12 transforms before seq
@@ -309,7 +325,8 @@ TestI8TApiFixes : UnitTest {
 		this.assert(main.k.reverse === main.k, "returns the instrument");
 		this.assertEquals(main.k.duration, 0, "duration with no pattern is 0");
 		main.k.seq("1 0 0");
-		this.assert(this.threw { main.k.reverse }.isNil, "reverse after seq still works");
+		this.threw { main.k.reverse };
+		this.assert(caught.isNil, "reverse after seq still works");
 	}
 
 	// ------------------------------------------------------------ A13 seq never throws
@@ -321,7 +338,7 @@ TestI8TApiFixes : UnitTest {
 		(this.bar * 1.5).wait;
 		e = this.threw { r = main.k.seq(this.badPattern) };
 		this.assert(e.isNil, "seq with a pattern that throws does not throw (%)".format(e !? { e.errorString }));
-		this.assert(r === main.k, "seq returns the instrument");
+		this.assert(r.isKindOf(I8TFailedSeq), "seq returns an I8TFailedSeq");
 		(this.bar * 2).wait;
 		this.assert(this.trackAlive(\k), "previous pattern keeps playing");
 		this.assertEquals(this.ptrack(\k).newSequenceInfo.asArray.collect(_[\val]).size, 4, "previous pattern untouched");
@@ -338,7 +355,8 @@ TestI8TApiFixes : UnitTest {
 			this.assert(e.isNil, "clock = % does not throw (%)".format(v.cs, e !? { e.errorString }));
 			this.assertEquals(main.k.clock, 2, "clock = % keeps clock 2".format(v.cs));
 		};
-		this.assert(this.threw { main.k.setClock(0) }.isNil, "setClock(0) does not throw");
+		this.threw { main.k.setClock(0) };
+		this.assert(caught.isNil, "setClock(0) does not throw");
 		main.k.clock = 4;
 		this.assertEquals(main.k.clock, 4, "valid clock accepted");
 	}
@@ -350,7 +368,8 @@ TestI8TApiFixes : UnitTest {
 		main.k = "test";
 		main.k.seq("1 0 1 0").x(2);
 		[inf, -1, "2", 0/0].do {|v|
-			this.assert(this.threw { main.k.x(v) }.isNil, "x(%) does not throw".format(v.cs));
+			this.threw { main.k.x(v) };
+			this.assert(caught.isNil, "x(%) does not throw".format(v.cs));
 			this.assertEquals(reps.value, 2, "x(%) keeps repeat 2".format(v.cs));
 		};
 		main.k.x(1e6);
@@ -367,18 +386,14 @@ TestI8TApiFixes : UnitTest {
 		main.k.seq("1 0 1 0");
 		e = this.threw { r = main.k.seq([["1 0"], ["1 1"]]) };
 		this.assert(e.isNil, "does not throw (%)".format(e !? { e.errorString }));
-		this.assert(r === main.k, "returns the instrument");
+		this.assert(r.isKindOf(I8TFailedSeq), "returns an I8TFailedSeq");
 		(this.bar * 2).wait;
 		this.assert(this.trackAlive(\k), "previous pattern keeps playing");
 	}
 
 	// ------------------------------------------------------------ R2 chained calls after a failed seq
 
-	badPattern {
-		var bad = TestI8TThrowingPattern.newClear(1);
-		bad[0] = 1;
-		^bad
-	}
+	badPattern { ^[TestI8TThrowingChord.raw] }
 
 	vals {|name| ^this.ptrack(name).newSequenceInfo.asArray.collect(_[\val]) }
 
@@ -389,10 +404,10 @@ TestI8TApiFixes : UnitTest {
 		before = this.vals(\k);
 		main.k.seq(this.badPattern).reverse;
 		this.assertEquals(this.vals(\k), before, "playing pattern not reversed");
-		main.k.seq(\amp, (a: 1)).reverse;
-		this.assertEquals(this.vals(\k), before, "unsupported pattern: not reversed either");
+		main.k.seq(\amp, (a: 1)).reverse.x(5).speed(2);
+		this.assertEquals(this.vals(\k), before, "unsupported pattern: whole chain swallowed");
 		main.k.seq("1 2 3 4").reverse;
-		this.assertEquals(this.vals(\k), before.reverse, "a successful seq re-enables transforms");
+		this.assertEquals(this.vals(\k), before.reverse, "a successful seq chains normally");
 	}
 
 	test_R2_failedSeq_chainedX_leavesRepeatAlone {
@@ -400,9 +415,113 @@ TestI8TApiFixes : UnitTest {
 		main.k = "test";
 		main.k.seq("1 2 3 4").x(2);
 		main.k.seq(this.badPattern).x(5);
-		this.assertEquals(reps.value, 2, "x(5) after a failed seq ignored");
+		this.assertEquals(reps.value, 2, "x(5) chained after a failed seq ignored");
 		main.k.seq(this.badPattern).speed(4);
-		this.assert(this.ptrack(\k).sequence.last.parameters[\speed] != 4, "speed after a failed seq ignored");
+		this.assert(this.ptrack(\k).sequence.last.parameters[\speed] != 4, "speed chained after a failed seq ignored");
+	}
+
+	// Q5: only the chain is swallowed; the next statements apply
+	test_Q5_failedSeq_nextStatementsApply {
+		var r, reps = { this.ptrack(\k).sequence.last.parameters[\repeat] }, before;
+		main.k = "test";
+		main.k.seq("1 2 3 4");
+		before = this.vals(\k);
+		r = main.k.seq(this.badPattern);
+		this.assert(r.isKindOf(I8TFailedSeq), "a failed seq returns an I8TFailedSeq (got %)".format(r.class));
+		main.k.x(4);
+		this.assertEquals(reps.value, 4, "i.k.x(4) as the next statement applies");
+		main.k.reverse;
+		this.assertEquals(this.vals(\k).keep(4), before.reverse, "i.k.reverse applies");
+		main.k.speed = 2;
+		this.assertEquals(this.ptrack(\k).sequence.last.parameters[\speed], 2.0, "i.k.speed = 2 applies");
+	}
+
+	test_Q5_groupAndProxyChains_areSwallowed {
+		var member, r, fmBefore, memberBefore, bad, e;
+		main.g = (a: 'test');
+		member = main.g.dictionary[\a];
+		main.g.seq("1 2 3 4");
+		memberBefore = this.vals(member.name);
+		r = main.g.seq(this.badPattern);
+		this.assert(r.isKindOf(I8TFailedSeq), "group seq(bad) returns an I8TFailedSeq (got %)".format(r.class));
+		bad = this.badPattern;
+		e = try { main.g.seq(bad).reverse.x(3); nil } {|err| err };
+		this.assert(e.isNil, "group chain does not throw (%)".format(e !? { e.errorString }));
+		this.assertEquals(this.vals(member.name), memberBefore, "member pattern untouched");
+		main.k = "test";
+		main.k.fm.seq("1 2 3");
+		fmBefore = this.ptrack(\k, \fm).sequence.last.parameters[\repeat];
+		r = main.k.fm.seq(this.badPattern);
+		this.assert(r.isKindOf(I8TFailedSeq), "proxy seq(bad) returns an I8TFailedSeq (got %)".format(r.class));
+		main.k.fm.seq(this.badPattern).x(3);
+		this.assertEquals(this.ptrack(\k, \fm).sequence.last.parameters[\repeat], fmBefore, "proxy chain x(3) swallowed");
+	}
+
+	// ------------------------------------------------------------ Q1 / Q2 / Q3 / Q4 / nit
+
+	test_Q1_removedMember_staysStoppedOnMainPlayAndRestore {
+		var member;
+		main.play;
+		main.drums = [\test, \test2, \test3];
+		main.drums.seq("1 0 1 0");
+		member = main.drums.dictionary[2];
+		main.drums = [\test, \test2];
+		main.stop;
+		main.play;
+		this.assertEquals(member.playing, false, "i.stop; i.play does not restart a removed member");
+		main.clear;
+		main.restore;
+		this.assertEquals(member.playing, false, "i.clear; i.restore does not restart it either");
+		this.assertEquals(main.drums.dictionary[0].playing, true, "kept members play");
+	}
+
+	test_Q2_groupAsNewMember_isSkipped_keepsItsName {
+		var e;
+		main.hats = (a: 'test');
+		main.small = [\test];
+		e = try { main.small = [\test, main.hats]; nil } {|err| err };
+		this.assert(e.isNil, "does not throw (%)".format(e !? { e.errorString }));
+		this.assertEquals(main.hats.name, \hats, "i.hats keeps its name");
+		this.assert(main.nodes[\small_1].isNil, "no nodes entry for the skipped member");
+		this.assert(main.lastWarning.asString.contains("is a group"), "warns (%)".format(main.lastWarning));
+	}
+
+	// Q3 / Q4 / nit while the library reloads (see test_R7_libraryNamesWhileLoading_neverThrow)
+	test_Q3Q4_loaderWindow_hintAndNoWrongResolution {
+		var settled = I8TSynthLoader.synthsLoaded, names = [\test, \strings, \cymbal, \violin];
+		var settledDefs, m, folder;
+		settledDefs = names.collect {|n| main.put(("s_" ++ n).asSymbol, n); main[("s_" ++ n).asSymbol] !? { |p| p.synthdef } };
+		protect {
+			I8TSynthLoader.synthsLoaded = nil;
+			folder = I8TSynthLoader().loadSynths(I8THeadless.root +/+ "Sounds/SynthDefs/*");
+			folder.name = 'root';
+			m = I8THeadless.makeMain;
+			names.do {|n, idx|
+				var key = ("w_" ++ n).asSymbol, p;
+				m.put(key, n);
+				p = m[key];
+				this.assert(p.isNil or: { p.synthdef.name == settledDefs[idx].tryPerform(\name) },
+					"% resolves to the settled def or not at all (window % vs settled %)".format(n, p !? { p.synthdef.name }, settledDefs[idx].tryPerform(\name)));
+			};
+			m.put(\w_typo, \kick);
+			this.assert(m[\w_typo].notNil or: { m.lastWarning.asString.contains("may still be loading") },
+				"unresolved library name hints that the library may still be loading (%)".format(m.lastWarning));
+			m.put(\w_none, \i8tNoSuchSynth);
+			this.assert(m.lastWarning.asString.contains("may still be loading"), "generic warning carries the hint while loading");
+			1.wait;
+		} {
+			I8THeadless.disposeMain(m);
+			I8TSynthLoader.synthsLoaded = settled;
+		};
+	}
+
+	test_nit_groupOfOnlyUnresolvableNames_isNotRegistered {
+		var name = this.storedDef;
+		main.bad = [name];
+		this.assert(main.groups[\bad].isNil, "no group registered");
+		this.assert(main.lastWarning.asString.contains("could be created"), "warns (%)".format(main.lastWarning));
+		main.empty = ();
+		this.assert(main.groups[\empty].notNil, "an explicitly empty group is still allowed");
 	}
 
 	// ------------------------------------------------------------ R7 stored defs / loader window
@@ -511,7 +630,10 @@ TestI8TApiFixes : UnitTest {
 	}
 }
 
-// an Array pattern whose I8TPattern conversion throws (injects an error inside seq)
-TestI8TThrowingPattern[slot] : Array {
-	isString { Error("TestI8TThrowingPattern: injected").throw }
+// a chord whose I8TPattern conversion throws (injects an error inside seq).
+// Not an Array subclass overriding isString: that throws from inside
+// primitives that print/format the array and corrupted the caller's frame.
+TestI8TThrowingChord : I8TChord {
+	*raw {|maxSize = 0| _BasicNew ^this.primitiveFailed }
+	isLazy { Error("TestI8TThrowingChord: injected").throw }
 }

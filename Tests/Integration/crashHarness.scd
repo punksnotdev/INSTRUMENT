@@ -101,7 +101,7 @@ installHandlers = {|m, sink|
 };
 
 runCase = {|c|
-	var m, res, w, w0, poll, setupErr;
+	var m, res, w, w0, poll, setupErr, outcome;
 	res = (id: c.id, lk: c.lk, area: c.area, desc: c.desc, async: List.new, notes: List.new, err: "", bt: "");
 	"@@ CASE % %".format(c.id, c.desc).postln;
 
@@ -123,11 +123,15 @@ runCase = {|c|
 		(bar * 1.2).wait;                                  // tracks are now playing
 		w0 = w.calls;
 		// c[\func], not c.func: an Event *calls* a stored Function on c.func
-		res.result = try { c[\func].value(m); \PASS } {|e|
+		// the try's value goes to a plain variable first: in sclang 3.13 a caught
+		// error that unwound through a collect frame corrupts pending operands
+		// (here: res, the receiver of result_)
+		outcome = try { c[\func].value(m); \PASS } {|e|
 			res.err = e.errorString ++ recv.(e);
 			res.bt = frames.(e.protectedBacktrace);
 			\THROW
 		};
+		res.result = outcome;
 		installHandlers.(m, res.async);
 		(bar * c.bars + 0.05).wait;
 		poll.stop;
