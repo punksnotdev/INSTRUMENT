@@ -69,6 +69,7 @@ I8THeadless {
 		// .store writes .scsyndef files; keep them out of the user's synthdefs dir
 		dir = synthDefDir ?? { "I8T_SYNTHDEF_DIR".getenv };
 		if( dir.isNil ) {
+			this.removeStaleDirs;
 			// per process: concurrent runs sharing one dir raced on .scsyndef
 			// files; removed again when sclang shuts down
 			dir = Platform.defaultTempDir +/+ ("i8t-headless-synthdefs-" ++ thisProcess.pid);
@@ -94,6 +95,18 @@ I8THeadless {
 			File.deleteAll(ownDir);
 		};
 		ownDir = nil;
+	}
+
+	// delete i8t-headless-synthdefs-<pid> dirs left by killed runs (the crash
+	// harness driver SIGTERMs a hung sclang, so its ShutDown never runs)
+	*removeStaleDirs {
+		(Platform.defaultTempDir +/+ "i8t-headless-synthdefs-*").pathMatch.do {|path|
+			var pid = path.withoutTrailingSlash.basename.split($-).last.asInteger;
+			if( (pid > 0) and: { pid != thisProcess.pid }
+				and: { ("kill -0 % 2>/dev/null".format(pid)).systemCmd != 0 } ) {
+				File.deleteAll(path.withoutTrailingSlash);
+			};
+		};
 	}
 
 	// Refuse to continue if anything points at the real default server.
