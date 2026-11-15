@@ -5,7 +5,8 @@
 //
 // Each file in cases/ evaluates to a Function {|h| [test, ...] } where h is the harness below and a test is
 //   (name: "...", beats: N, setup: {|m| ...}, check: {|m| list of failure strings })   -- timed, on its own clock
-//   (name: "...", hang: \caseName)  -- run in a child sclang with a timeout (see sequencerHangCase.scd)
+//   (name: "...", hang: \caseName)  -- run in a child sclang with a timeout (see sequencerHangCase.scd);
+//      optional posts: [strings] must appear in its output, noPosts: [strings] must not
 // Timed tests run concurrently, each on its own TempoClock; spy logs record logical beats, so the
 // results do not depend on the tempo. (Clocks are left running: stopping them before exit
 // made sclang abort with a core dump on this host.)
@@ -96,6 +97,8 @@ Routine({
 				if(rc != 0) { fails.add("child exit code % : %".format(rc,
 					log.split($\n).select({|l| l.beginsWith("## ") }).join(" | "))) };
 			};
+			(t.posts ? []).do {|str| if(log.find(str).isNil) { fails.add("not posted: " ++ str) } };
+			(t.noPosts ? []).do {|str| if(log.find(str).notNil) { fails.add("posted: " ++ str) } };
 			results.add([t.name, fails]);
 		};
 		("rm -rf % %".format(outDir.shellQuote, conf.shellQuote)).unixCmdGetStdOut;

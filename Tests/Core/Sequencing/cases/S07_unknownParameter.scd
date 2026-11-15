@@ -1,7 +1,7 @@
 // S7: rm/clear/get/set of an unknown parameter (and set of a known one) must not throw.
-// rm/clear/removePatterns of an unknown parameter return silently; get/getPatterns and
-// setPatternParameters warn (the warnings themselves are not captured here; checked by
-// grepping the runner output).
+// clear of an unknown parameter is silent (fx_ clears \fx on a fresh instrument); rm of a
+// given key, removePatterns, get/getPatterns and setPatternParameters warn. The warnings are
+// checked on a child sclang's output (sequencerHangCase.scd rmTypo / clearFresh).
 {|h| [
 	(
 		name: "S7 rm/get/set on unknown parameters warn instead of throwing",
@@ -21,5 +21,9 @@
 			].do {|c| try { c[1].value } {|e| f.add(c[0] ++ " threw " ++ e.errorString) } };
 			f
 		}
-	)
+	),
+	(name: "S7 rm(\\ampp, 0) and removePatterns(\\notee) warn", hang: \rmTypo,
+		posts: ["rm ignored, no parameter 'ampp'", "removePatterns ignored, no parameter 'notee'"]),
+	(name: "S7 rm(\\fx) (what fx_ does) on a fresh instrument posts no sequencer warning", hang: \clearFresh,
+		noPosts: ["SequencerTrack", "WARNING"])
 ] }
