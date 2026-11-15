@@ -38,6 +38,15 @@ Routine({
 		x.setupSequencer(m.sequencer);
 		x
 	};
+	// give a test its own never-booted server with its own trap (to inspect only its packets);
+	// call before creating instruments
+	h.ownServer = {|ev, m|
+		h.serverCount = (h.serverCount ? 0) + 1;
+		m.trap = I8TSeqTestTrapAddr("127.0.0.1", 57999);   // (m.server.addr may be swapped while bundling)
+		m.server = Server(("agentFake" ++ h.serverCount).asSymbol, m.trap);
+		m.server.latency = 0.05;
+		m.server
+	};
 	h.pt = {|ev, m, name, param = \trigger| m.sequencer.sequencerTracks[name].parameterTracks[param] };
 	h.expect = {|ev, fails, cond, msg| if(cond != true) { fails.add(msg) }; cond };
 	// approximately-equal lists of [beat, value]

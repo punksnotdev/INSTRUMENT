@@ -11,13 +11,13 @@
 		name: "S17 guarded makeBundle: one bundle per event at the event's logical time, nested bind inside",
 		beats: 12,
 		setup: {|m|
+			h.ownServer(m); m.server.addr.record = true;   // own trap: the shared one records every test
 			m.a = h.inst(m, \a); m.a.server = m.server;
-			m.server.addr.record = true;
 			m.clock.schedAbs(0.5, { m.a.seq(\trigger, "1 2 3 4"); nil });
 		},
 		check: {|m|
 			var f = List.new, cap, mine, want;
-			cap = m.server.addr.captured ? [];
+			cap = m.trap.captured ? [];
 			// the trap is shared by all tests; keep the bundles that carry this spy's messages,
 			// for beats 4..12 (all four events of two cycles)
 			mine = cap.select({|c| c[2].any({|msg| msg[0] == "/spy" }) }).select({|c|

@@ -4,12 +4,14 @@
 // Instrument that logs [beat, parameter, value] for every trigger; throws when the value matches throwOn.
 // throwMode \pending throws on every event with 8 operands pending (the sclang 3.13 try stack bug's
 // trigger). With `server` set it sends /spy and, through a nested server.bind, /spyNested per event.
+// `hook`, if set, is called as hook.(spy, value) after logging (to wait, stop, go ... from inside).
 I8TSeqTestSpy : I8TInstrument {
-	var <>log, <>throwOn, <>throwAll = false, <>throwMode, <>server;
+	var <>log, <>throwOn, <>throwAll = false, <>throwMode, <>server, <>hook;
 	trigger {|param, event|
 		var v = if(event.isKindOf(Dictionary), { event[\val] }, { event });
 		if(log.isNil) { log = List.new };
 		log.add([thisThread.beats, param, v]);
+		hook.value(this, v);
 		if(server.notNil) {
 			server.sendMsg("/spy", v.asString);
 			server.bind { server.sendMsg("/spyNested", v.asString) };

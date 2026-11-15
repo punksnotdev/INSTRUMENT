@@ -117,15 +117,7 @@ ParameterTrack
 						// without moving the reference point
 						if(waitBeats >= 0) {
 							if(this.waitOrRestart(waitBeats)) { restart = true; break.value };
-							// an error in the instrument must not kill the routine (it keeps time).
-							// I8TGuard, not try: sclang 3.13's try leaks stack slots for errors
-							// thrown with operands pending and crashes sclang after ~100 of them
-							// (upstream #232). The body must not wait or yield.
-							triggerError = I8TGuard.run({
-								main.server.makeBundle(main.server.latency, {
-									track.instrument.trigger(name, event);
-								});
-							})[1];
+							triggerError = this.triggerBundled(event);
 							if(triggerError.notNil) { this.reportTriggerError(triggerError) };
 							previousBeatPos = beatPosition;
 							previousShuffledPos = shuffledPos;
@@ -152,6 +144,35 @@ ParameterTrack
 	}
 
 	// Warn once per distinct error message (the routine would otherwise warn on every event).
+	// Run the instrument's trigger for one event and send what it sent as one bundle at
+	// server.latency: what server.makeBundle(latency, { trigger }) sends, made safe for the
+	// play routine. Returns the error, or nil.
+	// - The trigger runs under I8TGuard, not try: sclang 3.13's try leaks stack slots for
+	//   errors thrown with operands pending and crashes sclang after ~100 of them
+	//   (upstream #232). A trigger that waits or yields is stopped and reported.
+	// - server.addr is always restored afterwards, so a trigger stopped inside its own
+	//   server.bind cannot leave the server bundling and swallow every later send.
+	// - A server.sync inside the trigger would make closing the bundle wait for /synced in
+	//   the play routine (and leave server.addr bundling while it waits): the bundle's
+	//   messages are sent without the sync instead, and it is reported.
+	triggerBundled {|event|
+		var server = main.server, realAddr = server.addr, bundleAddr, bundle, error, synced;
+		server.openBundle;
+		bundleAddr = server.addr;
+		error = I8TGuard.run({ track.instrument.trigger(name, event) })[1];
+		// normally the trigger's bundle is still the open one: close it without sending
+		// (restores server.addr); otherwise put the real address back by hand
+		if( server.addr === bundleAddr, { server.closeBundle(false) }, { server.addr = realAddr });
+		bundle = bundleAddr.bundle ? [];
+		synced = bundle.any({|item| item[0] === \syncFlag });
+		if(synced) {
+			bundle = bundle.collect({|item| if(item[0] === \syncFlag, { item[1] ? [] }, { [item] }) }).flatten(1);
+			error = error ? Error("server.sync inside a trigger is not supported; the event was sent without waiting");
+		};
+		realAddr.sendClumpedBundles(server.latency, *bundle);
+		^error
+	}
+
 	// At most 16 distinct messages are stored (bounded over a long set); once full,
 	// new messages are not stored and are warned at most once per bar.
 	reportTriggerError {|error|

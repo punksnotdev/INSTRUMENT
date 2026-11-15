@@ -1,17 +1,19 @@
 // Child script for runSequencerTests.scd (S17): thousands of errors thrown with operands pending,
 // which sclang 3.13's try leaks stack slots on (upstream issue #232) until it segfaults.
-//   QT_QPA_PLATFORM=offscreen timeout 90 sclang -l <conf> sequencerCrashCase.scd trigger|every
+//   QT_QPA_PLATFORM=offscreen timeout 90 sclang -l <conf> sequencerCrashCase.scd trigger|every [endBeat [tempo]]
+// (defaults: end at beat 3004, tempo 2000)
 // Exit 0 when the run completed and every count is exact, 1 otherwise; a crash shows as 139.
 // No server is booted; the fake server's packets go to an in-process trap.
 (
 var srv = Server(\agentFake, I8TSeqTestTrapAddr("127.0.0.1", 57999));
-var case = thisProcess.argv.first.asSymbol, m, w, k, endBeat = 3004, ok = true, report;
+var case = thisProcess.argv.first.asSymbol, m, w, k, ok = true, report;
+var endBeat = (thisProcess.argv[1] ? 3004).asInteger, tempo = (thisProcess.argv[2] ? 2000).asFloat;
 srv.latency = 0.05;
 Server.default = srv;
-m = (clock: TempoClock.new(2000), server: srv);
+m = (clock: TempoClock.new(tempo), server: srv);
 m[\sequencer] = Sequencer.new(m);
 report = {|label, cond, detail| ("## % % %".format(if(cond, "ok  ", "FAIL"), label, detail)).postln; ok = ok and: cond };
-("## case " ++ case).postln;
+("## case % endBeat % tempo %".format(case, endBeat, tempo)).postln;
 
 if(case == \trigger) {
 	// w throws on every event (8 operands pending); k plays alongside and must keep exact counts
