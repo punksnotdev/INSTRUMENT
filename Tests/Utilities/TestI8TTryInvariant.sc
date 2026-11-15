@@ -16,10 +16,8 @@ TestI8TTryInvariant : UnitTest {
 		^[
 			["Classes/Utilities/I8TGuard.sc", "exceptionHandler=", 1,
 				"the guard routine's own handler"],
-			// TEMPORARY: the synth lane removes these (904c26b, "drop try from
-			// Proxy.hasControl and controlSize"); delete this entry once merged
-			["Classes/Core/Instruments/I8TProxy.sc", "try", 2,
-				"hasControl / controlSize on branches without 904c26b"],
+			["Extensions/Looper/I8TLooper.sc", "protect", 1,
+				"protect around super.new: rethrows, never catches"],
 		]
 	}
 
