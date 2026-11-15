@@ -106,6 +106,23 @@
 		}
 	),
 	(
+		name: "S18 a trigger that sends then throws sends nothing for that event; next events unaffected",
+		beats: 16,
+		setup: {|m|
+			h.ownServer(m); m.server.addr.record = true;
+			m.a = h.inst(m, \a); m.a.server = m.server; m.a.throwOn = "3";
+			m.clock.schedAbs(0.5, { m.a.seq(\trigger, "1 2 3 4"); nil });
+		},
+		check: {|m|
+			var f = List.new, vals;
+			vals = (m.trap.captured ? []).select({|c| c[2].any({|msg| msg[0] == "/spy" }) })
+				.collect({|c| [m.clock.secs2beats(c[0]).round(1e-6), c[2][0][1]] }).select({|e| (e[0] >= 4) and: { e[0] < 12 } });
+			h.expect(f, vals == [[4.0,"1"],[5.0,"2"],[7.0,"4"],[8.0,"1"],[9.0,"2"],[11.0,"4"]], "bundles 4..12 = " ++ vals);
+			h.expect(f, h.pt(m, \a).triggerErrors.size == 1, "trigger errors " ++ h.pt(m, \a).triggerErrors.asCompileString);
+			f
+		}
+	),
+	(
 		name: "S18 sequencer.go(0) inside a trigger at beat 6: one routine per track afterwards, restart from step 0",
 		beats: 16,
 		setup: {|m|

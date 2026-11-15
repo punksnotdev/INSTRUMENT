@@ -153,7 +153,10 @@ ParameterTrack
 	// play routine. Returns the error, or nil.
 	// - The trigger runs under I8TGuard, not try: sclang 3.13's try leaks stack slots for
 	//   errors thrown with operands pending and crashes sclang after ~100 of them
-	//   (upstream #232). A trigger that waits or yields is stopped and reported.
+	//   (upstream #232). A trigger that throws sends nothing for that event (as
+	//   makeBundle discards its bundle on error: no s_new without its gate-off).
+	//   A trigger that waits or yields is stopped and reported; what it sent
+	//   before the wait is sent.
 	// - server.addr is always restored afterwards, so a trigger stopped inside its own
 	//   server.bind cannot leave the server bundling and swallow every later send.
 	// - A server.sync inside the trigger would make closing the bundle wait for /synced in
@@ -180,6 +183,10 @@ ParameterTrack
 		if(synced) {
 			bundle = bundle.collect({|item| if(item[0] === \syncFlag, { item[1] ? [] }, { [item] }) }).flatten(1);
 			error = error ? Error("server.sync inside a trigger is not supported; the event was sent without waiting");
+		};
+		// thrown (not a wait/yield stopped by the guard): discard the event's bundle
+		if( error.notNil and: { error.tryPerform(\what).asString.beginsWith("I8TGuard body yielded").not } and: { synced.not } ) {
+			^error
 		};
 		realAddr.sendClumpedBundles(server.latency, *bundle);
 		^error
