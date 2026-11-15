@@ -119,6 +119,10 @@ ParameterTrack
 							if(this.waitOrRestart(waitBeats)) { restart = true; break.value };
 							triggerError = this.triggerBundled(event);
 							if(triggerError.notNil) { this.reportTriggerError(triggerError) };
+							// the trigger ran on the guard's routine: if it replaced (go, play)
+							// or stopped this track's routine, this one is no longer the
+							// track's play routine and ends here
+							if(routine !== thisThread) { nil.alwaysYield };
 							previousBeatPos = beatPosition;
 							previousShuffledPos = shuffledPos;
 						};

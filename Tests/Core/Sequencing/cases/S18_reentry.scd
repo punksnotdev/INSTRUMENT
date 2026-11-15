@@ -104,5 +104,37 @@
 			h.expect(f, m.server.addr.isKindOf(I8TSeqTestTrapAddr), "server.addr left as " ++ m.server.addr.class);
 			f
 		}
+	),
+	(
+		name: "S18 sequencer.go(0) inside a trigger at beat 6: one routine per track afterwards, restart from step 0",
+		beats: 16,
+		setup: {|m|
+			m.a = h.inst(m, \a); m.b = h.inst(m, \b);
+			// (only on the "3" at beat 6: the restarted routine's "1" also falls on beat 6)
+			m.a.hook = {|spy, v| if((v == "3") and: { thisThread.beats == 6 }) { m.sequencer.go(0) } };
+			m.clock.schedAbs(0.5, { m.a.seq(\trigger, "1 2 3 4"); m.b.seq(\trigger, "5 6 7 8"); nil });
+		},
+		check: {|m|
+			var f = List.new;
+			h.expect(f, h.sameEvents(m.a.vals(6, 13), [[6,3],[6,1],[7,2],[8,3],[9,4],[10,1],[11,2],[12,3]]), "a 6..13 = " ++ m.a.vals(6, 13));
+			h.expect(f, h.sameEvents(m.b.vals(7, 13), [[7,6],[8,7],[9,8],[10,5],[11,6],[12,7]]), "b 7..13 = " ++ m.b.vals(7, 13));
+			f
+		}
+	),
+	(
+		name: "S18 a.stop inside its own trigger at beat 6: a stops, b unaffected",
+		beats: 16,
+		setup: {|m|
+			m.a = h.inst(m, \a); m.b = h.inst(m, \b);
+			m.a.hook = {|spy, v| if(thisThread.beats == 6) { m.a.stop } };
+			m.clock.schedAbs(0.5, { m.a.seq(\trigger, "1 2 3 4"); m.b.seq(\trigger, "5 6 7 8"); nil });
+		},
+		check: {|m|
+			var f = List.new;
+			h.expect(f, h.sameEvents(m.a.vals(4, 16), [[4,1],[5,2],[6,3]]), "a 4..16 = " ++ m.a.vals(4, 16));
+			h.expect(f, m.b.vals(4, 16).collect(_[0]) == (4..15).collect(_.asFloat), "b beats " ++ m.b.vals(4, 16).collect(_[0]));
+			h.expect(f, h.pt(m, \a).playing == false, "a playing = " ++ h.pt(m, \a).playing);
+			f
+		}
 	)
 ] }
