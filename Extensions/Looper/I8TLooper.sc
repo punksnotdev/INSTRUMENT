@@ -17,11 +17,20 @@ Looper : I8TSynthInstrument
 
 		// var }<nextLayer;
 
+		classvar constructing = false;
+
 		*new{|bus_|
-			^super.new.init(this.graph,bus_);
+			var looper;
+			// the superclass constructors (I8TNode ... I8TSynthInstrument *new)
+			// each call init; skip those so the looper is built once, below
+			constructing = true;
+			protect { looper = super.new } { constructing = false };
+			^looper.init(this.graph,bus_);
 		}
 
 		init{|main_,bus_|
+
+			if( constructing or: { main_.isNil } ) { ^this };
 
 			if( bus_.isInteger, {
 				bus = bus_;
@@ -102,7 +111,6 @@ Looper : I8TSynthInstrument
 				// recDuration = recDuration / TempoClock.default.tempo;
 				durations[nextLayer]= recDuration / TempoClock.default.tempo;
 				recSynths[nextLayer] = nil;
-				["Duration:", recDuration].postln;
 			};
 
 		}
@@ -113,6 +121,17 @@ Looper : I8TSynthInstrument
 			if( main.server.sampleRate.notNil && maxDuration.isKindOf(Number) ) {
 				if( maxDuration > 0 ) {
 				// if( buffers[ nextLayer ].isKindOf(Buffer) == false ) {
+					// re-recording a layer replaces its buffer and rec synth
+					if( recSynths[ nextLayer ].isKindOf(Synth) ) {
+						recSynths[ nextLayer ].free;
+						recSynths[ nextLayer ] = nil;
+					};
+					if( buffers[ nextLayer ].isKindOf(Buffer) ) {
+						var old = buffers[ nextLayer ], play = playSynths[ nextLayer ];
+						// a loopRead may still be playing it (its bufnum would be
+						// reused at once): free it when that synth has ended
+						if( play.isKindOf(Synth), { play.onFree({ old.free }) }, { old.free });
+					};
 					buffers[ nextLayer ] = Buffer.alloc(
 						main.server,
 						main.server.sampleRate * maxDuration,
@@ -121,7 +140,7 @@ Looper : I8TSynthInstrument
 							recSynths[ nextLayer ] = Synth(\loopWrite, [
 								\inBus, bus,
 								\buffer, buffer
-							]);
+							], group ? main.server);
 							lastDuration = TempoClock.default.beats;
 						}
 					);
@@ -133,7 +152,6 @@ Looper : I8TSynthInstrument
 		}
 
 		performRec {|nextLayer|
-			["performRec",nextLayer].postln;
 			if( nextLayer.notNil, {
 
 				this.recordBuffer(nextLayer)
@@ -144,8 +162,6 @@ Looper : I8TSynthInstrument
 
 
 		performStart {|nextLayer|
-
-			["performStart",nextLayer].postln;
 
 			if( nextLayer.notNil, {
 
@@ -199,6 +215,8 @@ Looper : I8TSynthInstrument
 
 
 					playSynths[nextLayer] = synth;
+					// forget it once it has ended, so a later re-rec frees the buffer at once
+					synth.onFree({ if( playSynths[nextLayer] === synth ) { playSynths.removeAt(nextLayer) } });
 
 				}, {
 					"I8TLooper: layer id not found".postln;
@@ -209,7 +227,6 @@ Looper : I8TSynthInstrument
 		}
 
 		performStop {|nextLayer|
-			["performStop",nextLayer].postln;
 
 			if( nextLayer.notNil, {
 

@@ -172,9 +172,12 @@ I8TMixer : Sequenceable
 					}, {
 
 						// no group
-						if( channels[node.name].isKindOf( I8TChannel ) == false ) {
+						// a killed channel (channelGroup nil) counts as absent
+						if( ( channels[node.name].isKindOf( I8TChannel ) == false ) or: {
+							channels[node.name].getchannelGroup.isNil
+						}, {
 
-							channel = I8TChannel(mixNodeGroup, bus);
+							channel = I8TChannel(mixNodeGroup, bus, main_:main);
 
 							channel.setupSequencer( sequencer );
 
@@ -182,7 +185,9 @@ I8TMixer : Sequenceable
 
 							channel = channels[node.name];
 
-						};
+						}, {
+							channel = channels[node.name];
+						});
 
 					});
 
@@ -286,6 +291,16 @@ I8TMixer : Sequenceable
 		// };
 	}
 
+	// every channel this mixer holds that has not been killed
+	liveChannels {
+		var all = IdentitySet.new;
+		channels.do({|ch| all.add(ch) });
+		channelGroups.do({|group| group.do({|ch| all.add(ch) }) });
+		master.do({|ch| all.add(ch) });
+		fx.allChannels.do({|ch| all.add(ch) });
+		^all.select({|ch| ch.isKindOf(I8TChannel) and: { ch.getchannelGroup.notNil } })
+	}
+
 	removeChannel {|key|
 		^channelGroups.removeAt(key)
 	}
@@ -309,7 +324,7 @@ I8TMixer : Sequenceable
 
 		if( fxChannel.isNil ) {
 
-			fxChannel = I8TChannel(fxNodeGroup, bus);
+			fxChannel = I8TChannel(fxNodeGroup, bus, main_:main);
 			fxChannel.name=key;
 
 			this.setupChannelSequencer( fxChannel );

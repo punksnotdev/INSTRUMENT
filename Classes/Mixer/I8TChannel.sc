@@ -20,14 +20,17 @@ I8TChannel : Sequenceable
 	var <bus;
 	var <>inbus;
 	var <>outbus;
+	var ownedInbus; // the inbus this channel allocated itself (freed by kill)
 
-	var <>firstOutbus;
 
 	var <inputsBus;
 
 	var channelGroup;
 
 	var sourceListeners;
+
+	var connectedTo;        // the channel this one was connected to (connect), nil otherwise
+	var <currentOutIndex;   // the bus index outSynth actually writes to (nil outBus = 0)
 
 
 
@@ -61,6 +64,7 @@ I8TChannel : Sequenceable
 				inbus=inbus_;
 			}, {
 				inbus = Bus.audio(main.server,2);
+				ownedInbus = inbus;
 			});
 
 			bus = Bus.audio(main.server,2);
@@ -96,6 +100,7 @@ I8TChannel : Sequenceable
 				channelGroup,
 				\addToTail
 			);
+			currentOutIndex = this.outIndexOf(outbus);
 
 
 			^this;
@@ -158,7 +163,6 @@ I8TChannel : Sequenceable
 	}
 
 	group_ {|group_|
-		"channel group CHANGE".postln;
 		super.group=group_;
 	}
 
@@ -171,6 +175,7 @@ I8TChannel : Sequenceable
 		outbus = outbus_;
 
 		outSynth.set(\outBus,outbus);
+		currentOutIndex = this.outIndexOf(outbus);
 
 	}
 
@@ -197,6 +202,12 @@ I8TChannel : Sequenceable
 
 		if( ( parameter.notNil && value.notNil ) ) {
 			if( (value.isKindOf(Number)||value.isKindOf(String)), {
+
+				// inf / NaN would reach the server as-is: keep the previous value
+				if( value.asFloat.isNaN or: { value.asFloat.abs == inf } ) {
+					("Channel: ignoring non-finite value % for %".format(value, parameter)).warn;
+					^this
+				};
 
 				switch( parameter.asSymbol,
 					\amp, {
@@ -447,6 +458,8 @@ I8TChannel : Sequenceable
 					}, {
 						"Invalid FX Chain".warn;
 					})
+				}, {
+					("Unknown fx: " ++ fxChain_).warn;
 				});
 
 			});
@@ -769,11 +782,10 @@ I8TChannel : Sequenceable
 
 		if( module.isNil, {
 			channelGroup.free;
-			fxChain.collect({|fx,key|
-				fx.free;
-			});
-			fxChain.clear;
-			fxChain = nil;
+			// freeFxChain skips fxChain[\channel], which is this channel itself
+			this.freeFxChain;
+			// keep the (emptied) chain object and its \channel entry so fx can be set again
+			fxChain.keys.copy.do({|key| if( key != \channel ) { fxChain.removeAt(key) } });
 			inSynth.free;
 			inputsSynth.free;
 			outSynth.free;
@@ -859,6 +871,10 @@ I8TChannel : Sequenceable
 			sl = this.createSourceListener( source );
 
 			if( sl.isKindOf(Synth) ) {
+				// re-sending the same source replaces its listener
+				if( sourceListeners[key].isKindOf(Synth) ) {
+					sourceListeners[key].free;
+				};
 				sourceListeners[key] = sl;
 			};
 
@@ -947,36 +963,84 @@ I8TChannel : Sequenceable
             ^nil
         };
 
-		firstOutbus=outbus;
-
 		this.setOutbus(targetChannel.inbus);
+		connectedTo = targetChannel;
 
     }
 
+    // back to bus 0, what every outSynth writes to when no outBus is set
     disconnect {
-		if( firstOutbus.isKindOf(Bus) ) {
-	        this.setOutbus(firstOutbus);
-		};
-
+		this.routeToDefault;
     }
+
+	routeToDefault {
+		// 0 matches outSynth's nil outBus today; must become the mixer bus once outbus is assigned at init
+		this.setOutbus(0);
+		outbus = nil;
+		connectedTo = nil;
+	}
+
+	// index an outbus value (Bus, Integer or nil) makes outSynth write to
+	outIndexOf {|outbus_|
+		if( outbus_.isKindOf(Bus) ) { ^(outbus_.index ? 0) };
+		if( outbus_.isNumber ) { ^outbus_.asInteger };
+		^0
+	}
 
 
 
 	kill {
 
-		this.setFxChain(nil);
+		if( fxChain.notNil ) {
+			this.setFxChain(nil);
+			this.clearGroupFx;
+		};
 
-		sourceListeners.collect(_.free);
+		if( sourceListeners.notNil ) {
+			sourceListeners.collect(_.free);
+			sourceListeners.clear;
+		};
 
-		inSynth.free;
-		inputsSynth.free;
-		outSynth.free;
+		// nil after the first kill, so a second kill frees nothing twice
+		if( channelGroup.notNil ) {
 
-		eq.free;
-		locut.free;
-		compressor.free;
+			inSynth.free;
+			inputsSynth.free;
+			outSynth.free;
 
+			eq.free;
+			locut.free;
+			compressor.free;
 
+			channelGroup.free;
+			channelGroup = nil;
+		};
+
+		// any live channel still writing into a bus freed below would write into
+		// whichever channel the allocator hands it to next: send it to bus 0 first
+		this.releaseWritersOf([bus, inputsBus, ownedInbus]);
+		connectedTo = nil;
+
+		if( bus.notNil ) { bus.free; bus = nil };
+		if( inputsBus.notNil ) { inputsBus.free; inputsBus = nil };
+		// only free an inbus this channel allocated (master channels share the mixer bus)
+		if( ownedInbus.notNil ) { ownedInbus.free; ownedInbus = nil };
+
+	}
+
+	releaseWritersOf {|buses|
+		var ranges = buses.select({|b| b.isKindOf(Bus) and: { b.index.notNil } })
+			.collect({|b| [b.index, b.index + b.numChannels - 1] });
+		var mixer = main !? { main.mixer };
+		if( ranges.notEmpty && mixer.notNil ) {
+			mixer.liveChannels.do({|ch|
+				// outSynth writes stereo: [i, i + 1] overlapping a freed range counts
+				var i = ch.currentOutIndex;
+				if( (ch !== this) and: { i.notNil } and: { ranges.any({|r| (i <= r[1]) and: { (i + 1) >= r[0] } }) } ) {
+					ch.routeToDefault;
+				};
+			});
+		};
 	}
 
 }

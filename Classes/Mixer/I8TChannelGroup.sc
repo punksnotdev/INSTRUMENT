@@ -11,7 +11,6 @@ I8TChannelGroup : Sequenceable
 	}
 
 	init {|main_,mixer_|
-		["new channel group", main_,mixer_].postln;
 		channels = ();
 		if( mixer_.isKindOf(I8TMixer) ) {
 			mixer = mixer_;
@@ -57,6 +56,10 @@ I8TChannelGroup : Sequenceable
 
 	at {|key,channel|
 		^channels.at(key);
+	}
+
+	allChannels {
+		^channels.values
 	}
 
 	rm {|key|

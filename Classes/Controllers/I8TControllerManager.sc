@@ -93,18 +93,8 @@ ControllerManager {
 
 						if( range.notNil, {
 
-							outRange = (range[1] - range[0]).abs;
-
-							minOutVal = range[0].min(range[1]);
-
-							if( range[0] > range[1] , {
-
-								outValue = minOutVal + (1 - (outRange * value) );
-
-							}, {
-
-								outValue = minOutVal + outRange * value;
-							});
+							// value is cc / 127 (0..1); inverted ranges map high to low
+							outValue = value.linlin(0, 1, range[0], range[1]);
 
 						}, {
 
@@ -158,12 +148,9 @@ ControllerManager {
 
 		}, {
 
-			controlTargetMap[controller.name].collect({| item, index |
-				// check if target + parameter mapping exists
-				if( ( item.target == target && item.parameter == parameter ), {
-					controlTargetMap[controller.name].removeAt( index );
-				});
-
+			// drop any existing target + parameter mapping
+			controlTargetMap[controller.name].removeAllSuchThat({| item |
+				item.target == target && item.parameter == parameter
 			});
 
 		});
@@ -181,30 +168,9 @@ ControllerManager {
 
 		if( controlTargetMap[controller.name].isKindOf(List) == true, {
 
-			controlTargetMap[controller.name].collect({| item, index |
-
-				// check if target + parameter mapping exists
-				if( ( item.target == target && item.parameter == parameter ), {
-
-					controlTargetMap[controller.name].removeAt( index );
-
-					// [
-					// 	"ControllerManager:",
-					// 	"removed mapping:",
-					// 	"source:",controller.name,
-					// 	"target:",item.target,
-					// 	"index:", index
-					// ].postln;
-
-				});
-
-				if( target.isNil, {
-
-					controlTargetMap[controller.name].removeAt( index );
-
-				});
-
-
+			// target nil removes every mapping of this controller
+			controlTargetMap[controller.name].removeAllSuchThat({| item |
+				target.isNil or: { item.target == target && item.parameter == parameter }
 			});
 
 
