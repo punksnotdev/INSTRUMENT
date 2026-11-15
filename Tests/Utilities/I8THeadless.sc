@@ -132,12 +132,18 @@ I8THeadless {
 
 // Test-only instrument whose N-th \trigger event throws inside the playing
 // ParameterTrack routine: shows what a single bad play-time event kills.
+// crashEvery: throw on every N-th \trigger instead (keeps throwing).
+// pending: throw with operands pending ([1, nil.foo]), the shape that
+// triggers sclang 3.13's try stack-corruption bug when the error is caught.
 I8TCrashPlayer : I8TSynthPlayer {
-	var <>crashOn = 3, <calls = 0;
+	var <>crashOn = 3, <>crashEvery, <>pending = false, <calls = 0;
 	trigger {|parameter, value_|
 		if( parameter == \trigger ) {
 			calls = calls + 1;
-			if( calls == crashOn ) { Error("I8TCrashPlayer: injected play-time error").throw };
+			if( (calls == crashOn) or: { crashEvery.notNil and: { calls % crashEvery == 0 } } ) {
+				if( pending ) { ^[1, nil.i8tInjectedPendingError] };
+				Error("I8TCrashPlayer: injected play-time error").throw
+			};
 		};
 		^super.trigger(parameter, value_)
 	}
