@@ -21,6 +21,40 @@ TestI8TGuard : UnitTest {
 		this.assert(r[0].isNil, "no result");
 	}
 
+	// Z3: a Condition wait in the body must not reschedule the calling routine
+	test_Z3_conditionWaitInBody_doesNotRescheduleCaller {
+		var clock = TempoClock(40), cond = Condition.new, log = List.new, r;
+		Routine({
+			log.add(thisThread.beats);
+			r = I8TGuard.run({ cond.wait; 1 });
+			10.wait;
+			log.add(thisThread.beats);
+			10.wait;
+			log.add(thisThread.beats);
+		}).play(clock);
+		clock.sched(1.5, { cond.test = true; cond.signal; nil });
+		(25 / 40 + 0.2).wait;
+		clock.stop;
+		this.assert(r.notNil and: { r[1].notNil } and: { r[1].errorString.contains("yielded") }, "body wait reported");
+		this.assertEquals(log.asArray, [0.0, 10.0, 20.0], "caller keeps its own schedule");
+	}
+
+	// Z3 with s.sync on the fake server (no /synced reply ever comes)
+	test_Z3_syncInBody_doesNotRescheduleCaller {
+		var clock = TempoClock(40), log = List.new, r;
+		I8THeadless.server; // fake server, never booted, no OSC leaves the process
+		Routine({
+			log.add(thisThread.beats);
+			r = I8TGuard.run({ I8THeadless.server.sync; 1 });
+			10.wait;
+			log.add(thisThread.beats);
+		}).play(clock);
+		(15 / 40 + 0.2).wait;
+		clock.stop;
+		this.assert(r.notNil and: { r[1].notNil } and: { r[1].errorString.contains("yielded") }, "s.sync in the body reported as yielded (%)".format(r !? { r[1] }));
+		this.assertEquals(log.asArray, [0.0, 10.0], "caller keeps its own schedule");
+	}
+
 	test_Y1b_bodyThatYields_isReported {
 		var r = I8TGuard.run({ 3.yield; 1 });
 		this.assert(r[1].isKindOf(Exception), "yield reported as an error (%)".format(r[1]));

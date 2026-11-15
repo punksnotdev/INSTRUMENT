@@ -14,7 +14,9 @@
 //   #result, error = I8TGuard.run({ ... });   error is nil on success
 //
 // Contract for func: no ^ (non-local return) out of it and no wait/yield
-// in it. A body that yields is stopped and reported as an Error.
+// in it. block/break is a non-local return too: it must not break out
+// through a collect or out of an argument. A body that yields is stopped
+// and reported as an Error.
 // error is always an Exception: a thrown non-Exception (\sym.throw) is
 // wrapped in an Error("thrown: ...").
 I8TGuard {
@@ -22,6 +24,9 @@ I8TGuard {
 		var result, error, routine, yielded;
 		routine = Routine({ result = func.value; \i8tGuardDone.yield });
 		routine.exceptionHandler = {|e| error = e; \i8tGuardFailed.yield };
+		// a Condition.wait (s.sync ...) in the body would otherwise store the
+		// caller as the thread to resume, and reschedule it when signalled
+		routine.threadPlayer = routine;
 		yielded = routine.next;
 		if( error.notNil and: { error.isKindOf(Exception).not } ) {
 			error = Error("thrown: " ++ error.asString);
