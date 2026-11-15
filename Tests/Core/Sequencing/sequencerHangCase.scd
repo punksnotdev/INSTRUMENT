@@ -5,20 +5,30 @@
 // Exit 0 when the case completed and its check passed, 1 otherwise. No server is booted.
 (
 var srv = Server(\agentFake, NetAddr("127.0.0.1", 57999));
-var case = thisProcess.argv.first.asSymbol, m, a, pt, apply, expectAfter;
+var case = thisProcess.argv.first.asSymbol, m, a, pt, apply, expectAfter, degenerate;
 srv.latency = 0.05;
 m = (clock: TempoClock.new(8), server: srv);
 m[\sequencer] = Sequencer.new(m);
 a = I8TSeqTestSpy.new; a.name = \a; a.log = List.new; a.setupSequencer(m.sequencer);
+
+// add pattern string `str` at key 0 of a.trigger, with its event durations overwritten by `durs`
+degenerate = {|str, durs|
+	var p = I8TPattern(str);
+	durs.do {|d, i| p.pattern[i].duration = d };
+	m.sequencer.addPattern(\a, \trigger, 0, p);
+};
 
 // what each case does to the playing track, and what it should play in beats 8..16 afterwards
 // (nil = silence: the cycle is refused)
 apply = (
 	tiny:  { a.seq(\trigger, "1:0.000000001") },
 	speed: { a.seq(\trigger, "1 1 1 1"); a.speed(1e7) },
-	nan:   { a.seq(\trigger, "1:0/0") },
-	inf:   { a.seq(\trigger, "1:1/0") },
-	neg:   { a.seq(\trigger, "1:-1 2 3") }
+	// nan/inf/neg bypass I8TPattern's own duration sanitizing (which rewrites them to 1):
+	// the degenerate durations are written into the built pattern's events, so these cases
+	// test the ParameterTrack guard itself, with or without the pattern-level rewrite
+	nan:   { degenerate.("1", [0/0]) },
+	inf:   { degenerate.("1", [inf]) },
+	neg:   { degenerate.("1 2 3", [-1, 1, 1]) }
 );
 expectAfter = (
 	neg: [[8, "2"], [9, "3"], [10, "2"], [11, "3"], [12, "2"], [13, "3"], [14, "2"], [15, "3"]]
