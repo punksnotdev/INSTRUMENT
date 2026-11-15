@@ -26,9 +26,17 @@ var classes = [
 	TestI8TApiFixes,
 ];
 var skipped = [TestINSTRUMENT];
+// Lane suites with their own environment (their own trapped fake server and
+// I8TMain via I8TMain(fake), which returns the singleton): they fail when they
+// share a process with the classes above, so each runs in a child sclang.
+var childRunners = [
+	"Tests/Core/Instruments/runSynthTests.scd",
+	"Tests/Mixer/runMixerTests.scd",
+	"Tests/Core/Sequencing/runSequencerTests.scd",
+];
 
 // an uncaught error kills the Routine below; don't sit there until `timeout`
-AppClock.sched(250, { "runAllHeadless: watchdog fired (routine died or hung)".postln; 2.exit });
+AppClock.sched(1500, { "runAllHeadless: watchdog fired (routine died or hung)".postln; 2.exit });
 
 Routine({
 	var rows = List.new, allOk = true, t0 = Main.elapsedTime, main, unlisted;
@@ -62,6 +70,8 @@ Routine({
 		c.filenameSymbol.asString.contains("/Tests/")
 		and: { c.findTestMethods.size > 0 }
 		and: { (classes ++ skipped).includes(c).not }
+		and: { c.name != \TestI8TSynthPlayerFixes }
+		and: { c.name.asString.beginsWith("TestI8TMixerFix").not }
 	};
 
 	"\n==== runAllHeadless (% s, fake server, % OSC packets swallowed) ====".format(
@@ -82,6 +92,27 @@ Routine({
 	unlisted.do {|c| ("NOT RUN " ++ c.name ++ " (add it to runAllHeadless.scd or to skipped)").postln };
 
 	I8THeadless.disposeMain(main);
+
+	// lane runners, one child sclang each (same class library config)
+	childRunners.do {|rel|
+		var root = I8THeadless.root, dir = Platform.defaultTempDir +/+ "i8t-runAllHeadless";
+		var conf = dir +/+ "child-conf.yaml", f, out, exit, summary;
+		File.mkdir(dir);
+		f = File(conf, "w");
+		f.write("includePaths:\n");
+		["Classes", "Extensions", "Tests"].do {|p| f.write("  - " ++ (root +/+ p) ++ "\n") };
+		f.write("excludePaths: []\npostInlineWarnings: false\n");
+		f.close;
+		out = ("QT_QPA_PLATFORM=offscreen timeout 600 sclang -l % % 2>&1; echo I8T-EXIT=$?"
+			.format(conf.shellQuote, (root +/+ rel).shellQuote)).unixCmdGetStdOut;
+		exit = out.findRegexp("I8T-EXIT=([0-9]+)");
+		exit = if( exit.size >= 2 ) { exit[1][1].asInteger } { -1 };
+		summary = out.split($\n).select {|l| l.beginsWith("passes:") }.last ? "(no summary line)";
+		"CHILD %  exit %  %".format(rel, exit, summary).postln;
+		out.split($\n).select {|l| l.beginsWith("FAIL") or: { l.beginsWith("ERROR ") } }.do {|l| ("  " ++ l).postln };
+		allOk = allOk and: { exit == 0 };
+	};
+
 	(allOk and: { unlisted.isEmpty }).if({ 0 }, { 1 }).exit;
 }).play(AppClock);
 )
