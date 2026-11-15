@@ -64,10 +64,6 @@ I8TMain : Event
 	var <lastWarning;
 	var putWarned;
 
-	// the synth library folder last seen and when: I8TSynthLoader builds its
-	// aliases (kick, hihat, ...) in a Task ~0.4 s after loading
-	classvar seenLibrary, seenLibraryAt;
-
 	*new {|server_,createNew=false|
 
 		if(( instance.isNil || createNew == true), {
@@ -231,7 +227,6 @@ I8TMain : Event
 		synthLoader = I8TSynthLoader();
 
 		synths = synthLoader.loadSynths();
-		this.prLibrarySettled; // start the settling clock for a freshly loaded library
 		
 		currentFolder = synths;
 		if( createNew == true, {
@@ -917,7 +912,7 @@ I8TMain : Event
 					if( putWarned != true ) {
 						if( something.isString or: { something.isKindOf(Symbol) } ) {
 							this.prWarn("INSTRUMENT: no synth or folder named '" ++ something ++ "' (i." ++ key ++ " not set)"
-								++ if( this.prLibrarySettled.not, { " - the synth library may still be loading: re-evaluate" }, { "" }));
+								++ if( this.prKnownInLibrary(something), { " - the synth library may still be loading: re-evaluate" }, { "" }));
 						} {
 							this.prWarn("INSTRUMENT: can't make an instrument from " ++ something.cs.keep(80) ++ " (i." ++ key ++ " not set)");
 						};
@@ -1017,13 +1012,6 @@ I8TMain : Event
 		}
 	}
 
-	// false during the first second after a (new) synth library is seen
-	prLibrarySettled {
-		var lib = synthLoader.synths;
-		if( lib !== seenLibrary ) { seenLibrary = lib; seenLibraryAt = Main.elapsedTime };
-		^(Main.elapsedTime - seenLibraryAt) > 1
-	}
-
 	prWarn {|message|
 		lastWarning = message;
 		putWarned = true;
@@ -1059,12 +1047,31 @@ I8TMain : Event
 	// a folder of that name, or another def whose name contains it (the
 	// loader makes family folders such as cymbal -> cymbalElectro).
 	prFindLibraryDef {|name|
-		var defs = IdentitySet.new, folders = Set.new, visited = IdentitySet.new, visit;
-		var lower = name.asString.toLower, exact, related;
+		var info = this.prLibraryMatches(name);
+		if( info.exact.isEmpty ) { ^nil };
+		if( (info.exact.size > 1) or: { info.related.size > 1 } or: { info.folder } ) { ^\ambiguous };
+		^info.exact.asArray.first
+	}
+
+	// true when `name` appears in the loaded synth folder tree (as a def name
+	// or as a key) although it isn't resolvable at the top level yet: the
+	// loader builds those aliases (kick, hihat, ...) in a Task shortly after
+	// loading. A plain typo is found nowhere.
+	prKnownInLibrary {|name|
+		var info = this.prLibraryMatches(name);
+		^info.exact.notEmpty or: { info.key }
+	}
+
+	// (exact: defs named `name`, related: defs whose name contains it,
+	//  folder: whether a folder of that name exists), case-insensitive except exact
+	prLibraryMatches {|name|
+		var defs = IdentitySet.new, folders = Set.new, keys = Set.new, visited = IdentitySet.new, visit;
+		var lower = name.asString.toLower;
 		visit = {|folder|
 			if( folder.isKindOf(Dictionary) and: { visited.includes(folder).not } ) {
 				visited.add(folder);
 				folder.keysValuesDo {|k, v|
+					keys.add(k.asString.toLower);
 					if( v.isKindOf(SynthDef) and: { v.name.notNil } ) { defs.add(v) };
 					if( v.isKindOf(I8TFolder) ) {
 						folders.add(k.asString.toLower);
@@ -1075,11 +1082,12 @@ I8TMain : Event
 			};
 		};
 		visit.(synthLoader.synths);
-		exact = defs.select {|d| d.name.asString == name.asString };
-		related = defs.select {|d| d.name.asString.toLower.contains(lower) };
-		if( exact.isEmpty ) { ^nil };
-		if( (exact.size > 1) or: { related.size > 1 } or: { folders.includes(lower) } ) { ^\ambiguous };
-		^exact.asArray.first
+		^(
+			exact: defs.select {|d| d.name.asString == name.asString },
+			related: defs.select {|d| d.name.asString.toLower.contains(lower) },
+			folder: folders.includes(lower),
+			key: keys.includes(lower)
+		)
 	}
 
 	prFolderPlayerFor {|folder, key|

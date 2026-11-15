@@ -507,12 +507,20 @@ TestI8TApiFixes : UnitTest {
 			this.assert(m[\w_typo].notNil or: { m.lastWarning.asString.contains("may still be loading") },
 				"unresolved library name hints that the library may still be loading (%)".format(m.lastWarning));
 			m.put(\w_none, \i8tNoSuchSynth);
-			this.assert(m.lastWarning.asString.contains("may still be loading"), "generic warning carries the hint while loading");
+			this.assert(m.lastWarning.asString.contains("no synth or folder named 'i8tNoSuchSynth'"), "a name found nowhere gets the plain warning (%)".format(m.lastWarning));
+			this.assert(m.lastWarning.asString.contains("may still be loading").not, "... without the loading hint");
 			1.wait;
 		} {
 			I8THeadless.disposeMain(m);
 			I8TSynthLoader.synthsLoaded = settled;
 		};
+	}
+
+	// V4: the hint depends on the folder tree, not on time
+	test_V4_settledTypo_getsNoLoadingHint {
+		main.k = \i8tTypoSynthName;
+		this.assert(main.lastWarning.asString.contains("no synth or folder named 'i8tTypoSynthName'"), "plain warning (%)".format(main.lastWarning));
+		this.assert(main.lastWarning.asString.contains("may still be loading").not, "no loading hint for a typo once loaded");
 	}
 
 	test_nit_groupOfOnlyUnresolvableNames_isNotRegistered {
