@@ -2,12 +2,21 @@
 // They never touch a real server.
 
 // Instrument that logs [beat, parameter, value] for every trigger; throws when the value matches throwOn.
+// throwMode \pending throws on every event with 8 operands pending (the sclang 3.13 try stack bug's
+// trigger). With `server` set it sends /spy and, through a nested server.bind, /spyNested per event.
+// `hook`, if set, is called as hook.(spy, value) after logging (to wait, stop, go ... from inside).
 I8TSeqTestSpy : I8TInstrument {
-	var <>log, <>throwOn, <>throwAll = false;
+	var <>log, <>throwOn, <>throwAll = false, <>throwMode, <>server, <>hook;
 	trigger {|param, event|
 		var v = if(event.isKindOf(Dictionary), { event[\val] }, { event });
 		if(log.isNil) { log = List.new };
 		log.add([thisThread.beats, param, v]);
+		hook.value(this, v);
+		if(server.notNil) {
+			server.sendMsg("/spy", v.asString);
+			server.bind { server.sendMsg("/spyNested", v.asString) };
+		};
+		if(throwMode == \pending) { ^Array.with(1, 2, 3, 4, 5, 6, 7, nil.i8tSeqTestPending) };
 		if(throwAll or: { throwOn.notNil and: { v.asString == throwOn.asString } }) { Error("spy throw on " ++ v).throw };
 	}
 	// [beat, value] pairs with lo <= beat < hi
@@ -26,16 +35,24 @@ I8TSeqTestLooperSpy {
 
 // In-process stand-in for the fake server's address: every send is counted and dropped,
 // so the sequencer tests put no packet on the network (not even on the fake port 57999).
+// With record = true, sendBundle / sendClumpedBundles also keep [thisThread.seconds, time, messages] (the logical time the
+// bundle's OSC time tag would be computed from) in `captured`.
 I8TSeqTestTrapAddr : NetAddr {
-	var <total = 0;
+	var <total = 0, <>record = false, <captured;
 
 	*new {|hostname = "127.0.0.1", port = 57999| ^super.new(hostname, port) }
 
 	trap { total = total + 1 }
 	sendRaw {|rawArray| this.trap }
 	sendMsg {|... args| this.trap }
-	sendBundle {|time ... args| this.trap }
-	sendClumpedBundles {|time ... args| this.trap }
+	sendBundle {|time ... args|
+		this.trap;
+		if(record) { captured = captured.add([thisThread.seconds, time, args]) };
+	}
+	sendClumpedBundles {|time ... args|   // what Server:makeBundle sends through
+		this.trap;
+		if(record) { captured = captured.add([thisThread.seconds, time, args]) };
+	}
 	sendStatusMsg { this.trap }
 	connect {}
 	disconnect {}
