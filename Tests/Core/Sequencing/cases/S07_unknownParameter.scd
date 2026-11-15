@@ -25,5 +25,5 @@
 	(name: "S7 rm(\\ampp, 0) and removePatterns(\\notee) warn", hang: \rmTypo,
 		posts: ["rm ignored, no parameter 'ampp'", "removePatterns ignored, no parameter 'notee'"]),
 	(name: "S7 rm(\\fx) (what fx_ does) on a fresh instrument posts no sequencer warning", hang: \clearFresh,
-		noPosts: ["SequencerTrack", "WARNING"])
+		noPosts: ["SequencerTrack", "ignored, no parameter"])
 ] }

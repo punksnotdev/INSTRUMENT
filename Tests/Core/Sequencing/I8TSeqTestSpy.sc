@@ -23,3 +23,22 @@ I8TSeqTestLooperSpy {
 	performStart {|l| log = log.add([\start, thisThread.beats, l]) }
 	performStop {|l| log = log.add([\stop, thisThread.beats, l]) }
 }
+
+// In-process stand-in for the fake server's address: every send is counted and dropped,
+// so the sequencer tests put no packet on the network (not even on the fake port 57999).
+I8TSeqTestTrapAddr : NetAddr {
+	var <total = 0;
+
+	*new {|hostname = "127.0.0.1", port = 57999| ^super.new(hostname, port) }
+
+	trap { total = total + 1 }
+	sendRaw {|rawArray| this.trap }
+	sendMsg {|... args| this.trap }
+	sendBundle {|time ... args| this.trap }
+	sendClumpedBundles {|time ... args| this.trap }
+	sendStatusMsg { this.trap }
+	connect {}
+	disconnect {}
+	tryConnectTCP {}
+	isConnected { ^false }
+}
