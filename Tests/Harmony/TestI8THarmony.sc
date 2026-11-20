@@ -411,12 +411,57 @@ TestI8THarmony : UnitTest {
 		this.assert(this.noteEvents(b).every {|e| e[\val].isKindOf(I8THarmonyLiveNote) }, "live notes sent to the second member");
 	}
 
-	// R14: oversized requests are refused up front (before building the candidates)
+	// R14: oversized requests are refused up front (before building the candidates). The refusal
+	// warns and returns nil, in phrase and in live mode; it never throws into the live session.
 	test_R14_oversizedRequestIsRefusedFast {
-		var t0 = Main.elapsedTime, err;
-		err = I8TGuard.run({ I8THarmony.counterpoint(fux, 4, strictness: 0, ranges: [[-24, 12], [-12, 24], [0, 36], [12, 48]], seed: 1) })[1];
-		this.assert(err.notNil and: { err.errorString.contains("too large") }, "refused with a clear message (%)".format(err !? { err.errorString }));
-		this.assert((Main.elapsedTime - t0) < 2, "refused before searching (% s)".format((Main.elapsedTime - t0).round(0.01)));
+		var wide = [[-24, 12], [-12, 24], [0, 36], [12, 48]];
+		[\phrase, \live].do {|mode|
+			var t0 = Main.elapsedTime, res, err;
+			#res, err = I8TGuard.run({ I8THarmony.counterpoint(fux, 4, strictness: 0, ranges: wide, seed: 1, mode: mode) });
+			this.assert(err.isNil, "%: no error thrown (%)".format(mode, err !? { err.errorString }));
+			this.assert(res.isNil, "%: refused, nothing returned (%)".format(mode, res.class));
+			this.assert((Main.elapsedTime - t0) < 2, "%: refused before searching (% s)".format(mode, (Main.elapsedTime - t0).round(0.01)));
+		};
+	}
+
+	// R14: a refused request sent to an instrument leaves its notes alone, and does not throw
+	test_R14_refusalOnInstrumentKeepsNotes {
+		var alto, before, res, err;
+		this.makeMain;
+		alto = this.makeInstrument(\r14alto);
+		alto.counterpoint(fux, seed: 1);
+		before = this.noteEvents(alto).collect {|e| e[\val] };
+		[\phrase, \live].do {|mode|
+			#res, err = I8TGuard.run({ alto.counterpoint(fux, 4, strictness: 0, ranges: [[-24, 12], [-12, 24], [0, 36], [12, 48]], seed: 1, mode: mode) });
+			this.assert(err.isNil and: { res.isNil }, "%: refused quietly (% %)".format(mode, res.class, err !? { err.errorString }));
+			this.assertEquals(this.noteEvents(alto).collect {|e| e[\val] }, before, "%: the instrument keeps its notes".format(mode));
+		};
+	}
+
+	// R14 (R34): the search is bounded by a count of rule evaluations (maxWork), not by the clock,
+	// so the same seed gives the same result on any host and under any load. Past the bound the
+	// beam narrows deterministically.
+	test_R14_workBoundIsDeterministic {
+		var oldW = I8THarmony.maxWork, oldT = I8THarmony.timeBudget, runs;
+		I8THarmony.timeBudget = 1e6; // only the work bound can act
+		I8THarmony.maxWork = 1000;
+		runs = 3.collect { var r = I8THarmony.counterpoint(fux, 3, seed: 5); [r.voices, r.cost, r.ctx[\searchNarrowed], r.ctx[\searchWork]] };
+		I8THarmony.maxWork = oldW; I8THarmony.timeBudget = oldT;
+		this.assertEquals(runs[0][2], \work, "the work bound narrowed the search");
+		this.assertEquals(runs.asSet.size, 1, "3 runs, one result (%)".format(runs.collect(_.drop(1))));
+		this.assertEquals(runs[0][0].size, 3, "a complete result");
+	}
+
+	// R14 (R34): the default bound finishes the large strictness-0 4-voice request without the
+	// wall-clock net, so its result does not depend on load
+	test_R14_largeRequestStaysInsideTheWorkBound {
+		var oldT = I8THarmony.timeBudget, r;
+		I8THarmony.timeBudget = 1e6;
+		r = I8THarmony.counterpoint(fux, 4, strictness: 0, seed: 1);
+		I8THarmony.timeBudget = oldT;
+		this.assert(r.notNil and: { r.voices.size == 4 }, "a result");
+		this.assert(r.ctx[\searchNarrowed] != \time, "not cut by the clock (%)".format(r.ctx[\searchNarrowed]));
+		this.assert(r.ctx[\searchWork] <= (I8THarmony.maxWork + (I8THarmony.beamWidth * r.ctx[\searchCap])), "work within the bound (%)".format(r.ctx[\searchWork]));
 	}
 
 	// R14: past the time budget the beam narrows and the best result so far is returned
@@ -425,7 +470,7 @@ TestI8THarmony : UnitTest {
 		I8THarmony.timeBudget = 0;
 		r = I8THarmony.counterpoint(fux, 3, seed: 1);
 		I8THarmony.timeBudget = old;
-		this.assert(r.ctx[\searchNarrowed] == true, "the search narrowed at the budget");
+		this.assert(r.ctx[\searchNarrowed] == \time, "the search narrowed at the budget (%)".format(r.ctx[\searchNarrowed]));
 		this.assertEquals(r.voices.size, 3, "a complete result is still returned");
 		this.assertEquals(r.voices[0].size, 11, "every step has notes");
 	}
