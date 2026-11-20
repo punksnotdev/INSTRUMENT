@@ -392,16 +392,33 @@ I8TMain : Event
 	}
 
 	play {
+		var wasPlaying, idle, resumed = false, panicked = false;
 
 		if( ready == true, {
 
+			// Cmd-. leaves `playing` alone: true here means the last transport
+			// call was i.play, i.e. Cmd-. (if any) interrupted a playing session
+			wasPlaying = playing == true;
 			playing = true;
 
-			// R10: after Cmd-., restart what the panic stopped (on the next bar,
-			// from step 0) instead of playing every node again
+			// R10 + review B1: after Cmd-., resume restarts what the panic stopped
+			// (on the next bar, from step 0). That alone is i.play only when the
+			// panic interrupted a playing session and held something: then a node
+			// stopped by hand before Cmd-. stays stopped. Otherwise (Cmd-. after
+			// or before i.stop / i.pause, or a panic that held nothing) i.play
+			// falls through and plays every node as after a plain i.stop, skipping
+			// the tracks resume (or the user, while panicked) already started, so
+			// none is started twice. "Resume started something" is read off the
+			// parameter tracks that were idle before it.
 			if( sequencer.isPanicked == true ) {
+				panicked = true;
+				idle = List.new;
+				sequencer.sequencerTracks.do({|t|
+					t.parameterTracks.do({|p| if( p.playing != true ) { idle.add(p) } })
+				});
 				sequencer.resume;
-				^this
+				resumed = idle.any({|p| p.playing == true });
+				if( wasPlaying and: { resumed } ) { ^this };
 			};
 
 			nodes.collect({|node|
@@ -421,7 +438,8 @@ I8TMain : Event
 				});
 
 				// a member its group dropped on re-evaluation stays stopped
-				if( (wasCleared == false) and: { this.prRemovedGroupMember(node).not } ) {
+				if( (wasCleared == false) and: { this.prRemovedGroupMember(node).not }
+					and: { panicked.not or: { this.prTrackPlaying(node).not } } ) {
 					node.play;
 				};
 			});
@@ -431,6 +449,12 @@ I8TMain : Event
 		}, {
 			awaitingReadyBeforePlay = true;
 		});
+	}
+
+	// the node's own sequencer track is playing (groups have none: false)
+	prTrackPlaying {|node|
+		var track = sequencer.sequencerTracks[node.tryPerform(\name)];
+		^track.notNil and: { track.playing == true }
 	}
 
 	pause {

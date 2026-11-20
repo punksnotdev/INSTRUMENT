@@ -286,6 +286,52 @@ TestI8TW1Api : UnitTest {
 		this.assert(this.pt(\k).playing == true, "the track plays again after i.play");
 	}
 
+	// B1 (review): Cmd-. after i.stop / i.pause held nothing, and i.play then played nothing.
+	// doOnCmdPeriod is what CmdPeriod.run does for the main; a real CmdPeriod.run would also
+	// clear AppClock, which runs this test's routine.
+	witnessAfter {|before|
+		var w, c0;
+		w = I8TCrashPlayer(I8THeadless.synthDef(main, \test), main_: main).crashOn_(inf);
+		main.put(\w, w); main.w.seq("1 1 1 1");
+		main.k = "test"; main.k.seq("1 0 1 0");
+		(this.bar * 2).wait;
+		before.value;
+		(this.bar * 0.5).wait;
+		c0 = w.calls;
+		main.play;
+		(this.bar * 2.2).wait;
+		^w.calls - c0
+	}
+
+	test_b1_playAfterCmdPeriodPlaysWhatShouldPlay {
+		var n = IdentityDictionary.new, k;
+		[
+			\stopPlay -> { main.stop },
+			\cmdPlay -> { main.doOnCmdPeriod },
+			\cmdStopPlay -> { main.doOnCmdPeriod; main.stop },
+			\stopCmdPlay -> { main.stop; main.doOnCmdPeriod },
+			\pauseCmdPlay -> { main.pause; main.doOnCmdPeriod },
+			// a pattern added while panicked is held for resume: w must still play
+			\stopCmdNewPlay -> { main.stop; main.doOnCmdPeriod; main.k2 = "test"; main.k2.seq("1") },
+			// a node played by hand while panicked
+			\stopCmdHandPlay -> { main.stop; main.doOnCmdPeriod; main.k.play }
+		].do {|a|
+			I8THeadless.disposeMain(main); main = I8THeadless.makeMain; main.clock.tempo = 16;
+			n[a.key] = this.witnessAfter(a.value);
+			this.assert(main.sequencer.isPanicked.not, "%: i.play leaves the panic".format(a.key));
+		};
+		n.keysValuesDo {|key, count| ("B1 % witness events in 2.2 bars after i.play: %".format(key, count)).postln };
+		n.keysValuesDo {|key, count|
+			this.assert(count >= 6 and: { count <= 9 }, "%: i.play plays one track's worth, 4 events/bar over 2.2 bars (got %, stop;play got %)".format(key, count, n[\stopPlay]));
+		};
+		// resume semantics kept: a node stopped by hand before Cmd-. stays stopped
+		I8THeadless.disposeMain(main); main = I8THeadless.makeMain; main.clock.tempo = 16;
+		n[\kStopCmdPlay] = this.witnessAfter({ main.k.stop; main.doOnCmdPeriod });
+		this.assert(this.pt(\k).playing != true, "k.stop; Cmd-.; play: k stays stopped");
+		this.assert(n[\kStopCmdPlay] >= 6 and: { n[\kStopCmdPlay] <= 9 }, "k.stop; Cmd-.; play: w resumes (got %)".format(n[\kStopCmdPlay]));
+		("B1 k.stop; Cmd-.; play: witness %".format(n[\kStopCmdPlay])).postln;
+	}
+
 	test_r9_goWiring {
 		main.k = "test";
 		main.k.seq("1 0 1 0");
