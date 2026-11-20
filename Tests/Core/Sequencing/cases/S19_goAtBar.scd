@@ -1,6 +1,7 @@
 // S19 (R9): go(time) jumps at the next bar line; go(time, true) jumps now; atNextBar(func) runs func
 // at the next bar line (the following one when called within 1e-6 of a bar line), errors in func are warned;
-// go(time, true) from inside an atNextBar function (I8TMain clear/restore, L1) lands on the bar line.
+// go(time, true) from inside an atNextBar function (I8TMain clear/restore, L1) lands on the bar line;
+// setTimeSignature while a go is queued re-aims it at the next bar line of the new signature (N1).
 // Patterns start at bar 4 (seq at 0.5): "1 2 3 4" plays "3" on beats 2 mod 4, an 8-step one plays
 // step (beat - 4) mod 8.
 {|h| [
@@ -168,6 +169,38 @@
 		check: {|m|
 			var f = List.new;
 			h.expect(f, h.sameEvents(m.a.vals(10.5, 18), [[11,4],[12,1],[13,2],[14,3],[15,4],[16,3],[17,4]]), "a 10.5..18 = " ++ m.a.vals(10.5, 18).asCompileString);
+			f
+		}
+	),
+	(
+		name: "S19m go(6) queued at 9.5, setTimeSignature(5) at 10.5: tracks keep playing to the new bar line (15) and jump there, no silent gap (N1)",
+		beats: 22,
+		setup: {|m|
+			m.a = h.inst(m, \a);
+			m.clock.schedAbs(0.5, { m.a.seq(\trigger, "1 2 3 4"); nil });
+			m.clock.schedAbs(9.5, { m.sequencer.go(6); nil });
+			m.clock.schedAbs(10.5, { m.sequencer.setTimeSignature(5); nil });
+		},
+		check: {|m|
+			var f = List.new, v = m.a.vals(10.5, 17);
+			h.expect(f, (11..16).every({|b| v.count({|e| (e[0] - b).abs < 1e-6 }) == 1 }), "not one event per beat 11..16: " ++ v.asCompileString);
+			h.expect(f, h.sameEvents(v.select({|e| e[0] < 15.5 }), [[11,4],[12,1],[13,2],[14,3],[15,3]]), "a 10.5..15.5 = " ++ v.asCompileString);
+			f
+		}
+	),
+	(
+		name: "S19n go(5) queued at 9.5 (for 12), setTimeSignature(5) at 9.7: lands on the new bar line 10 (step 1 there, the pattern alone plays step 2), not 12 or 15 (N1)",
+		beats: 20,
+		setup: {|m|
+			m.a = h.inst(m, \a);
+			m.clock.schedAbs(0.5, { m.a.seq(\trigger, "1 2 3 4"); nil });
+			m.clock.schedAbs(9.5, { m.sequencer.go(5); nil });
+			m.clock.schedAbs(9.7, { m.sequencer.setTimeSignature(5); nil });
+		},
+		check: {|m|
+			var f = List.new, v = m.a.vals(8.5, 15);
+			h.expect(f, (9..14).every({|b| v.count({|e| (e[0] - b).abs < 1e-6 }) == 1 }), "not one event per beat 9..14: " ++ v.asCompileString);
+			h.expect(f, h.sameEvents(v.select({|e| e[0] < 11.5 }), [[9,2],[10,2],[11,3]]), "a 8.5..11.5 = " ++ v.asCompileString);
 			f
 		}
 	),

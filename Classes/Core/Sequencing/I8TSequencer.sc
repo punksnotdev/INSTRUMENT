@@ -42,6 +42,7 @@ Sequencer : I8TNode
 	// true while an atNextBar function runs (just before the bar line)
 	var <inBarLead = false;
 	var leadBar;               // the bar line the running atNextBar function is for
+	var pendingBars;           // atNextBar entries not yet run (setTimeSignature re-aims them, N1)
 
 	// R10: panic (Cmd-.) state
 	var <isPanicked = false;
@@ -277,8 +278,27 @@ Sequencer : I8TNode
 	//   runs, inBarLead is true and ParameterTrack:go restarts a track on the bar line instead of now
 	//   (ParameterTrack:play already quantizes to it).
 	// - A panic between the call and the bar line cancels func.
+	// - setTimeSignature before the bar line re-aims func at the next bar line of the new
+	//   signature (N1), where ParameterTrack:play (which quantizes to it) restarts the tracks.
 	atNextBar {|func|
-		this.prScheduleAtBar( if( inBarLead, { leadBar }, { this.prBarAfter(main.clock.beats) }), func, barGeneration );
+		var entry = (func: func, generation: barGeneration, token: 0);
+		pendingBars = pendingBars ?? { List.new };
+		pendingBars.add(entry);
+		this.prScheduleAtBar(entry, if( inBarLead, { leadBar }, { this.prBarAfter(main.clock.beats) }));
+	}
+
+	// N1: called by setTimeSignature. Pending atNextBar functions move to the next bar line of the
+	// new signature (inside an atNextBar function: its bar line, if still one), earlier or later.
+	prReaimPending {
+		var bar = timeSignature.beats, target;
+		if( pendingBars.isNil or: { pendingBars.isEmpty } ) { ^this };
+		target = if( inBarLead and: { ((leadBar / bar).round * bar - leadBar).abs < 1e-6 },
+			{ leadBar }, { this.prBarAfter(main.clock.beats) });
+		pendingBars.copy.do({|entry|
+			case
+			{ entry[\generation] != barGeneration } { pendingBars.remove(entry) }
+			{ entry[\bar] != target } { this.prScheduleAtBar(entry, target) };
+		});
 	}
 
 	// the first bar line more than 1e-6 beats after `time`
@@ -287,8 +307,14 @@ Sequencer : I8TNode
 		^(((time + 1e-6) / bar).floor + 1) * bar
 	}
 
-	prScheduleAtBar {|barLine, func, generation|
-		main.clock.schedAbs(barLine - this.class.barLeadBeats, { this.prRunAtBar(barLine, func, generation); nil });
+	// (re)schedule entry at barLine; an earlier schedule of it no longer runs (token)
+	prScheduleAtBar {|entry, barLine|
+		var token = entry[\token] + 1;
+		entry[\token] = token; entry[\bar] = barLine;
+		main.clock.schedAbs(barLine - this.class.barLeadBeats, {
+			if( entry[\token] == token ) { pendingBars.remove(entry); this.prRunAtBar(barLine, entry[\func], entry[\generation]) };
+			nil
+		});
 	}
 
 	prRunAtBar {|barLine, func, generation|
