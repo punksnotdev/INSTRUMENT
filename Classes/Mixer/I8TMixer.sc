@@ -38,7 +38,9 @@ I8TMixer : Sequenceable
 
 		outbus = main.server.outputBus;
 
-		bus = Bus.audio(main.server,1);
+		// stereo: every channel's outSynth writes 2 channels (audioBus), and the master
+		// channels read 2 from here; a 1-channel bus let the right side spill into the next bus
+		bus = Bus.audio(main.server,2);
 		// fxBus = Bus.audio(main.server,1);
 
 		fx = I8TChannelGroup(this, main);
