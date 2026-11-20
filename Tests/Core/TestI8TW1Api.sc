@@ -82,4 +82,35 @@ TestI8TW1Api : UnitTest {
 		this.assert(a.tryPerform(\pattern) === before, "the real member's pattern is untouched");
 		this.assert(main.g.a === a, "a real member is still returned");
 	}
+
+	// ------------------------------------------------------------ R8 reserved names
+
+	test_r8_engineAccessorsAreReadOnly {
+		var seq = main.sequencer, mix = main.mixer, clk = main.clock, cm = main.controllerManager;
+		this.threw { main.sequencer = "test"; main.mixer = "test"; main.clock = 2; main.controllerManager = nil };
+		this.assert(caught.isNil, "assigning to an engine accessor does not throw (got %)".format(caught.tryPerform(\errorString)));
+		this.assert(main.sequencer === seq, "i.sequencer = ... leaves the sequencer");
+		this.assert(main.mixer === mix, "i.mixer = ... leaves the mixer");
+		this.assert(main.clock === clk, "i.clock = ... leaves the clock");
+		this.assert(main.controllerManager === cm, "i.controllerManager = ... leaves the controller manager");
+		this.assert(main.lastWarning.asString.contains("reserved"), "a warning says the name is reserved: %".format(main.lastWarning));
+		[\sequencer, \mixer, \clock, \controllerManager].do {|k|
+			this.assert(main.at(k).isNil, "nothing is stored under '%' either".format(k));
+		};
+	}
+
+	test_r8_methodNamesRefused {
+		var tracks = this.trackCount;
+		[\play, \stop, \server, \groups, \size, \tempo].do {|k|
+			var r;
+			this.threw { r = main.put(k, "test") };
+			this.assert(caught.isNil, "i.% = \"test\" does not throw".format(k));
+			this.assert(r.isNil, "i.% = \"test\" is refused".format(k));
+			this.assert(main.at(k).isNil, "nothing stored under '%'".format(k));
+			this.assert(main.lastWarning.asString.contains("'%' is reserved".format(k)), "warning names %: %".format(k, main.lastWarning));
+		};
+		this.assertEquals(this.trackCount, tracks, "no instrument was created for a reserved name");
+		main.k = "test";
+		this.assert(main.k.isKindOf(Sequenceable), "an ordinary name still works");
+	}
 }

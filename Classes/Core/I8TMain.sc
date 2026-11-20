@@ -15,16 +15,16 @@ I8TMain : Event
 	var awaitingReadyBeforePlay;
 
 	var <threadID;
-	var <>clock;
+	var <clock; // R8: read-only (i.clock = ... is refused by put)
 
 	var <nodes;
 	var <rootNode;
 
 	var <playing;
-	var <>sequencer;
-	var <>mixer;
+	var <sequencer; // R8: read-only (i.sequencer = ... is refused by put)
+	var <mixer; // R8: read-only (i.mixer = ... is refused by put)
 
-	var <>controllerManager;
+	var <controllerManager; // R8: read-only (i.controllerManager = ... is refused by put)
 
 	var nodes;
 	var <groups;
@@ -821,6 +821,17 @@ I8TMain : Event
 			^nil
 		};
 
+		// R8: a name that is a method of the main (engine accessors such as
+		// sequencer / mixer / clock / server, transport such as play / stop,
+		// Event / Object methods such as size): i.<name> would call the method,
+		// never reach the instrument, so refuse it
+		if( this.respondsTo(key) ) {
+			if( something.notNil ) {
+				this.prWarn("INSTRUMENT: '%' is reserved (i.% is an INSTRUMENT method). Choose another name for the instrument.".format(key, key));
+			};
+			^nil
+		};
+
 		nextKey = key;
 		putWarned = false;
 
@@ -1032,6 +1043,11 @@ I8TMain : Event
 			// (same logical time): don't warn again
 			if( this.prMissWarned(selector) ) { ^I8TMissing(selector) };
 			^I8TMissing.lookup(selector, this.keys, "INSTRUMENT: no instrument named", { |msg| lastWarning = msg })
+		};
+		// R8: i.sequencer = x (a getter with no setter): refuse in put with
+		// one warning, instead of Event storing x under a name nobody can read
+		if( know and: { selector.isSetter } and: { this.respondsTo(selector.asGetter) } ) {
+			^this.put(selector.asGetter, args[0])
 		};
 		^this.superPerformList(\doesNotUnderstand, selector, args)
 	}

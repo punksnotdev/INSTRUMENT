@@ -445,4 +445,6 @@ TestI8TScaleFakeNodeProxy {
 // an I8TMain without init (no server): only the scale/key/seq methods are used
 TestI8TScaleMain : I8TMain {
 	*raw {|maxSize = 0| _BasicNew ^this.primitiveFailed }
+	// R8 made I8TMain:sequencer read-only; this test double still injects one
+	sequencer_ {|s| sequencer = s }
 }
