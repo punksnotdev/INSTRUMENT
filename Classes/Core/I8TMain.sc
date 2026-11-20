@@ -1466,12 +1466,16 @@ I8TMain : Event
 
 			newGroup.name = key_;
 
+			newGroup.prSetMain(this);
+
 
 		}, {
 
 			newGroup = InstrumentGroup.new;
 
 			newGroup.name = key_;
+
+			newGroup.prSetMain(this);
 
 			group_.collect({
 
@@ -1586,6 +1590,61 @@ I8TMain : Event
 		^synthdef !? { I8TSynthPlayer(synthdef, main_: this) }
 	}
 
+	// an existing member `key` of `group` switches to the synth that childItem
+	// names (synth / folder name, SynthDef, SynthPlayer, folder); used by
+	// re-evaluating the group and by i.g.<member> = ... (R12)
+	prSwitchGroupMember {|group, key, childItem|
+
+		var synthdef, member;
+
+		// only a SynthPlayer node has a synthdef (a group member does not)
+		if( childItem.isKindOf(I8TSynthPlayer) ) {
+			synthdef = childItem.synthdef;
+		};
+		if( (
+			childItem.isKindOf(SynthDef)
+			||
+			childItem.isKindOf(SynthDefVariant)
+		) ) {
+			synthdef = childItem;
+		};
+
+		if( (
+			childItem.isKindOf(I8TFolder)
+		) ) {
+			synthdef = childItem.getMainSynthDef;
+		};
+
+		if( synthLoader.validateSynthName(childItem) and: { synthLoader.validateFolderName(childItem).not } ) {
+			synthdef = this.prResolveSynthDef(childItem);
+		};
+
+		if( synthLoader.validateFolderName(childItem) ) {
+			synthdef = synthLoader.getFolderByName(childItem).getMainSynthDef;
+		};
+
+		// dictionary.at, not group.at: for an array group the keys
+		// are integers and InstrumentGroup.at(Integer) returns the group
+		// itself (pattern-key selection), so .synthdef = went to nil
+		member = group.dictionary.at(key);
+
+		// back in the group after a re-evaluation removed it
+		group.unmarkRemoved(key);
+
+		if( synthdef.isNil or: { member.isKindOf(I8TSynthPlayer).not }, {
+			this.prWarn("INSTRUMENT: group member % (%) left as it was: no synth to switch to".format(key.cs, childItem.cs.keep(60)));
+		}, {
+			member.synthdef = synthdef;
+
+			// Only restart if not already playing - avoids
+			// bar-boundary quantization delay on hot-swap
+			if( member.playing != true ) {
+				member.play;
+			};
+		});
+
+	}
+
 	updateGroup {|key_, group_|
 
 		var currentGroup = groups[key_];
@@ -1597,53 +1656,7 @@ I8TMain : Event
 			if( currentGroup.keys.includes(childItemKey) == true,
 			{
 
-				var synthdef, member;
-
-				// only a SynthPlayer node has a synthdef (a group member does not)
-				if( childItem.isKindOf(I8TSynthPlayer) ) {
-					synthdef = childItem.synthdef;
-				};
-				if( (
-					childItem.isKindOf(SynthDef)
-					||
-					childItem.isKindOf(SynthDefVariant)
-				) ) {
-					synthdef = childItem;
-				};
-
-				if( (
-					childItem.isKindOf(I8TFolder)
-				) ) {
-					synthdef = childItem.getMainSynthDef;
-				};
-
-				if( synthLoader.validateSynthName(childItem) and: { synthLoader.validateFolderName(childItem).not } ) {
-					synthdef = this.prResolveSynthDef(childItem);
-				};
-
-				if( synthLoader.validateFolderName(childItem) ) {
-					synthdef = synthLoader.getFolderByName(childItem).getMainSynthDef;
-				};
-
-				// dictionary.at, not currentGroup.at: for an array group the keys
-				// are integers and InstrumentGroup.at(Integer) returns the group
-				// itself (pattern-key selection), so .synthdef = went to nil
-				member = currentGroup.dictionary.at(childItemKey);
-
-				// back in the group after a re-evaluation removed it
-				currentGroup.unmarkRemoved(childItemKey);
-
-				if( synthdef.isNil or: { member.isKindOf(I8TSynthPlayer).not }, {
-					this.prWarn("INSTRUMENT: group member % (%) left as it was: no synth to switch to".format(childItemKey.cs, childItem.cs.keep(60)));
-				}, {
-					member.synthdef = synthdef;
-
-					// Only restart if not already playing - avoids
-					// bar-boundary quantization delay on hot-swap
-					if( member.playing != true ) {
-						member.play;
-					};
-				});
+				this.prSwitchGroupMember(currentGroup, childItemKey, childItem);
 
 			},
 			{

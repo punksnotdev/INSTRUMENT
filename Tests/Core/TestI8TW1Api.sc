@@ -160,4 +160,44 @@ TestI8TW1Api : UnitTest {
 		this.assert(this.tracks[\k].instrument === old and: { this.tracks[\k].parameterTracks == pt }, "the old track and patterns are kept");
 		this.assert(main.lastWarning.asString.contains("replaced").not, "no replace notice: %".format(main.lastWarning));
 	}
+
+	// ------------------------------------------------------------ R12 group setters
+
+	test_r12_memberSetterReassignsThatMember {
+		var a, b, bDef, want;
+		main.ref = "test2";
+		want = main.ref.synthdef.name.asSymbol; // what "test2" resolves to
+		main.g = (a: 'test', b: 'test');
+		a = main.g.dictionary[\a]; b = main.g.dictionary[\b];
+		bDef = b.synthdef;
+		this.assert(a.synthdef.name.asSymbol != want, "(setup) a does not play % yet".format(want));
+		this.threw { main.g.a = "test2" };
+		this.assert(caught.isNil, "i.g.a = \"test2\" does not throw (got %)".format(caught.tryPerform(\errorString)));
+		this.assert(main.g.dictionary[\a] === a, "the member keeps its node (and its track)");
+		this.assertEquals(a.synthdef.name.asSymbol, want, "member a now plays test2");
+		this.assert(b.synthdef === bDef, "member b is untouched");
+		this.assertEquals(main.g.keys.asArray.sort, [\a, \b], "no member is added or removed");
+	}
+
+	test_r12_memberSetterWithTypoLeavesMember {
+		var a, def;
+		main.g = (a: 'test');
+		a = main.g.dictionary[\a];
+		def = a.synthdef;
+		this.threw { main.g.a = "nopeSynth" };
+		this.assert(caught.isNil, "i.g.a = typo does not throw");
+		this.assert(a.synthdef === def, "the member keeps its synth");
+		this.assert(main.lastWarning.asString.contains("left as it was"), "one warning: %".format(main.lastWarning));
+	}
+
+	test_r12_otherSetterBroadcasts {
+		main.g = (a: 'test', b: 'test');
+		this.threw { main.g.cutoff = 500 };
+		this.assert(caught.isNil, "i.g.cutoff = 500 does not throw (got %)".format(caught.tryPerform(\errorString)));
+		[\a, \b].do {|k|
+			var p = main.g.dictionary[k].parameters;
+			this.assertEquals(p !? { p[\cutoff] }, 500, "member % got cutoff = 500".format(k));
+		};
+		this.assertEquals(main.g.keys.asArray.sort, [\a, \b], "no member named cutoff is added");
+	}
 }

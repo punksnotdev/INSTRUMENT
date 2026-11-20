@@ -387,12 +387,6 @@ InstrumentGroup : Sequenceable
 
 			instrument = dictionary.at(key.asGetter);
 
-			if( instrument.isNil ) {
-				if( value.notNil, {
-					^instrument = this.put(key.asGetter,value);
-				});
-			};
-
 			if( instrument.isKindOf(I8TChannel) ) {
 				if(value.isNil, {
 					instrument.kill;
@@ -401,6 +395,26 @@ InstrumentGroup : Sequenceable
 					^instrument.setFxChain(value);
 				});
 			};
+
+			// R12: i.g.a = "test2" (a is a member): that member switches synth.
+			// i.g.a = nil is left as it was (does nothing).
+			if( instrument.notNil ) {
+				if( value.notNil and: { main.respondsTo(\prSwitchGroupMember) } ) {
+					main.prSwitchGroupMember(this, key.asGetter, value);
+				};
+				^instrument
+			};
+
+			// a node is added as a new member, as before
+			if( value.isKindOf(I8TNode) ) {
+				^this.put(key.asGetter, value);
+			};
+
+			// R12: anything else (i.g.cutoff = 500) goes to every member
+			this.collect({|item|
+				if( item.isKindOf(I8TNode) ) { item.perform(key, value) };
+			});
+			^this
 
 		}, {
 
