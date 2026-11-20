@@ -290,6 +290,12 @@ I8TMain : Event
 
 				item = nodes[key];
 
+				// R15: a Proxy replaced by a synth / folder player or the other
+				// way round (or a new Proxy): setContent can't change the type
+				if( node !== item and: { node.isKindOf(Proxy) or: { item.isKindOf(Proxy) } } ) {
+					^this.prReplaceNodeType(item, node, key)
+				};
+
 				if( item.playing == true ) {
 					item.play;
 				};
@@ -305,6 +311,24 @@ I8TMain : Event
 		// not a node (e.g. I8TSynthPlayer returned nil): nothing was set up
 		^nil
 
+	}
+
+	// R15: the instrument under key changes type (synth / folder player <->
+	// Proxy). The old one is stopped and unregistered from the nodes; the new
+	// one takes the same name and the same sequencer track, so the patterns
+	// carry over, and plays if the old one was playing. The mixer gives no
+	// channel to a Proxy (known gap, mixer lane).
+	prReplaceNodeType {|old, node, key|
+		var wasPlaying = old.playing == true, item;
+		old.stop;
+		nodes.removeAt(key);
+		item = this.addNode(node, key);
+		if( node.isKindOf(Proxy).not and: { node.respondsTo(\channel_) } ) {
+			node.channel = mixer.addChannel( node );
+		};
+		if( wasPlaying or: { playing == true } ) { item.play };
+		this.prWarn("INSTRUMENT: i.% is now a % (was a %); patterns carried over".format(key, node.class.name, old.class.name));
+		^item
 	}
 
 	addNode {|node,key|
@@ -912,11 +936,9 @@ I8TMain : Event
 				if( something.isKindOf(NodeProxy)) {
 
 					item = Proxy(something);
-					item.name = key;
-					// provisionally:
-					sequencer.registerInstrument(item);
-
-					this.setupNode( item );
+					// setupNode registers it under key (R15: replacing a synth
+					// player keeps the track and its patterns)
+					item = this.setupNode( item, key );
 				};
 
 

@@ -200,4 +200,48 @@ TestI8TW1Api : UnitTest {
 		};
 		this.assertEquals(main.g.keys.asArray.sort, [\a, \b], "no member named cutoff is added");
 	}
+
+	// ------------------------------------------------------------ R15 Proxy <-> SynthDef
+
+	// a NodeProxy on the fake server (measured: builds and takes a source headless)
+	makeProxy {
+		var p = NodeProxy.audio(main.server, 2);
+		p.source = { SinOsc.ar(\freq.kr(440)) * \amp.kr(0.1) };
+		^p
+	}
+
+	test_r15_synthToProxyCarriesPatterns {
+		var old, track, pts, p = this.makeProxy;
+		main.k = "test";
+		main.k.seq("1 0 1 0");
+		old = main.k;
+		track = this.tracks[\k];
+		pts = track.parameterTracks.keys.copy;
+		main.k = p;
+		this.assert(main.k.isKindOf(Proxy), "i.k is now a Proxy (got %)".format(main.k.class));
+		this.assert(main.nodes[\k] === main.k, "registered under the same name");
+		this.assert(main.k.name == \k, "same name");
+		this.assert(this.tracks[\k] === track and: { track.instrument === main.k }, "same track, now driving the proxy");
+		this.assertEquals(track.parameterTracks.keys, pts, "the patterns are carried over");
+		this.assert(old.playing != true, "the old player is stopped");
+		this.assert(main.k.playing == true, "the new one plays, as the old one did");
+		p.clear;
+	}
+
+	test_r15_proxyToSynthCarriesPatterns {
+		var old, track, pts, p = this.makeProxy;
+		main.k = p;
+		main.k.seq("1 0 1 0");
+		old = main.k;
+		track = this.tracks[\k];
+		pts = track.parameterTracks.keys.copy;
+		main.k = "test";
+		this.assert(main.k.isKindOf(I8TSynthPlayer), "i.k is now a synth player (got %)".format(main.k.class));
+		this.assert(main.nodes[\k] === main.k and: { main.k.name == \k }, "same name, registered");
+		this.assert(this.tracks[\k] === track and: { track.instrument === main.k }, "same track, now driving the synth");
+		this.assertEquals(track.parameterTracks.keys, pts, "the patterns are carried over");
+		this.assert(old.playing != true, "the old proxy instrument is stopped");
+		this.assert(main.k.playing == true, "the new one plays, as the old one did");
+		p.clear;
+	}
 }
