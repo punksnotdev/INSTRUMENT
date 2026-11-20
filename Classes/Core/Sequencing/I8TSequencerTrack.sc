@@ -163,10 +163,11 @@ SequencerTrack
 		});
 	}
 
-	// Sequencer:resume -- play the parameter tracks in `held` (an IdentitySet), from step 0 on the next bar
+	// Sequencer:resume -- play the parameter tracks in `held` (an IdentitySet) on the next bar line,
+	// at the position each would be at had it kept playing (R31b; a track that never played: step 0)
 	resumeParameterTracks {|held|
-		var any = false;
-		parameterTracks.do({|p| if( held.includes(p) ) { p.play; any = true } });
+		var any = false, at = main.clock.nextTimeOnGrid(main.sequencer.timeSignature.beats);
+		parameterTracks.do({|p| if( held.includes(p) ) { p.play(p.positionAt(at)); any = true } });
 		if( any ) { playing = true };
 	}
 

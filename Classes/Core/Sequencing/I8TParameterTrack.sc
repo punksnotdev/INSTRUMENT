@@ -29,6 +29,7 @@ ParameterTrack
 	var activeSequenceDuration;
 
 	var <>pendingRestart;
+	var cycleOrigin;    // R31b: clock beat where the playing sequence was at step 0 (for resume)
 
 	var <>shuffle;
 	var <>shuffleGrid;
@@ -91,6 +92,7 @@ ParameterTrack
 			var restart;
 			var triggerError;
 
+			cycleOrigin = thisThread.beats - startBeat;
 			loop {
 				// Snapshot sequence data for this cycle. Hot-swapped data
 				// (pendingRestart) is only adopted on the next bar line.
@@ -137,6 +139,7 @@ ParameterTrack
 				startBeat = 0;
 
 				if(restart) {
+					cycleOrigin = thisThread.beats;
 					if(this.adoptSequenceInfo.not) {
 						routine = nil;
 						nil.alwaysYield;
@@ -286,6 +289,10 @@ ParameterTrack
 			(min(target, nextBar) - now).wait;
 		};
 	}
+
+	// R31b (Sequencer:resume): the position this track would be at on clock beat `at` had it kept
+	// playing since it last started, or nil if it never played
+	positionAt {|at| ^cycleOrigin !? {|origin| at - origin } }
 
 	stop {|position|
 		playing = false;

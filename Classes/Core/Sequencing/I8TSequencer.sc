@@ -48,6 +48,8 @@ Sequencer : I8TNode
 	var <isPanicked = false;
 	var panicTracks;          // ParameterTracks to restart on resume
 	var panicRoutines = false; // were the bar/beat routines running at panic
+	var lastTick;             // R31b: clock beat of the beat routine's last tick
+	var panicNextTick;        // R31b: clock beat of the tick the beat routine would have run next at panic
 	var barGeneration = 0;    // bumped by panic and stop: cancels atNextBar functions queued before them
 
 	// END V2
@@ -120,6 +122,7 @@ Sequencer : I8TNode
 		// Beat callback — fires every beat for functions and beat counting
 		beatRoutine = Routine({
 			loop {
+				lastTick = thisThread.beats;
 				this.processSingleFunctions;
 				this.processRepeatFunctions;
 
@@ -339,7 +342,10 @@ Sequencer : I8TNode
 	// (the cleared routines are left suspended, so they are stopped and dropped here).
 	panic {
 		barGeneration = barGeneration + 1;
-		if( isPanicked.not ) { panicTracks = IdentitySet.new; panicRoutines = false };
+		if( isPanicked.not ) { panicTracks = IdentitySet.new; panicRoutines = false; panicNextTick = nil };
+		if( beatRoutine.notNil ) {
+			panicNextTick = if( lastTick.notNil and: { main.clock.beats - lastTick < 1 }, { lastTick + 1 }, { main.clock.beats.ceil });
+		};
 		if( barRoutine.notNil or: { beatRoutine.notNil } ) { panicRoutines = true };
 		playing = false;
 		if(barRoutine.notNil) { barRoutine.stop; barRoutine = nil };
@@ -351,16 +357,23 @@ Sequencer : I8TNode
 		isPanicked = true;
 	}
 
-	// Restart what panic stopped (and patterns added while panicked) from step 0 on the next
-	// bar line, on the same instruments and tracks. Tracks removed meanwhile are skipped.
-	// Not panicked: does nothing.
+	// Restart what panic stopped (and patterns added while panicked) on the next bar line, on the
+	// same instruments and tracks. Tracks removed meanwhile are skipped. Not panicked: does nothing.
+	// R31b (ASSUMED reading of "keeps phase"): as if it had kept playing -- each track resumes at
+	// the position it would be at by then, and the beat counter (when/every) moves on by the beats
+	// that passed.
 	resume {
 		var held;
 		if( isPanicked.not ) { ^this };
 		isPanicked = false;
 		held = panicTracks; panicTracks = nil;
 		sequencerTracks.do({|track| track.resumeParameterTracks(held) });
-		if( panicRoutines ) { this.play };
+		if( panicRoutines ) {
+			// the beat routine restarts on the next beat (play, quant 1): count the ticks it missed
+			// (an Integer: singleFunctions are looked up by the counter)
+			if( panicNextTick.notNil ) { beats = beats + (main.clock.nextTimeOnGrid(1) - panicNextTick).round.asInteger.max(0) };
+			this.play;
+		};
 	}
 
 	// a parameter track that got its first pattern while panicked: started by resume
