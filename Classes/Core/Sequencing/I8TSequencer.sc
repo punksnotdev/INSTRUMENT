@@ -48,7 +48,7 @@ Sequencer : I8TNode
 	var <isPanicked = false;
 	var panicTracks;          // ParameterTracks to restart on resume
 	var panicRoutines = false; // were the bar/beat routines running at panic
-	var barGeneration = 0;    // bumped by panic: cancels atNextBar functions queued before it
+	var barGeneration = 0;    // bumped by panic and stop: cancels atNextBar functions queued before them
 
 	// END V2
 
@@ -235,7 +235,10 @@ Sequencer : I8TNode
 		sequencerTracks.do({|track| track.stop });
 	}
 
+	// R31a: also cancels atNextBar functions queued before it (a queued go, and with it the bar-line
+	// jump of a queued I8TMain clear/restore), as panic does.
 	stop {
+		barGeneration = barGeneration + 1;
 		playing = false;
 		if(barRoutine.notNil) { barRoutine.stop; barRoutine = nil };
 		if(beatRoutine.notNil) { beatRoutine.stop; beatRoutine = nil };
@@ -277,7 +280,7 @@ Sequencer : I8TNode
 	// - func runs barLeadBeats before the bar line, so it runs before any track's downbeat. While func
 	//   runs, inBarLead is true and ParameterTrack:go restarts a track on the bar line instead of now
 	//   (ParameterTrack:play already quantizes to it).
-	// - A panic between the call and the bar line cancels func.
+	// - A panic or stop between the call and the bar line cancels func.
 	// - setTimeSignature before the bar line re-aims func at the next bar line of the new
 	//   signature (N1), where ParameterTrack:play (which quantizes to it) restarts the tracks.
 	atNextBar {|func|

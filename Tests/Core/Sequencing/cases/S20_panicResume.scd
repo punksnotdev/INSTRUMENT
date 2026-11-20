@@ -2,6 +2,7 @@
 // never restarts on its own; instruments, tracks and patterns survive; resume restarts them from
 // step 0 on the next bar line; an atNextBar function (a queued go) from before the panic is cancelled;
 // a pattern added while panicked waits for resume.
+// R31a: sequencer.stop cancels queued atNextBar functions too.
 // Patterns start at bar 4 (seq at 0.5): "1 2 3 4" plays step (beat mod 4).
 {|h| [
 	(
@@ -49,6 +50,23 @@
 		check: {|m|
 			var f = List.new;
 			h.expect(f, h.sameEvents(m.a.vals(10.6, 18), [[12,1],[13,2],[14,3],[15,4],[16,3],[17,4]]), "a 10.6..18 = " ++ m.a.vals(10.6, 18).asCompileString);
+			f
+		}
+	),
+	(
+		name: "S20e stop cancels a go (and any atNextBar function) queued before it: a pattern seq'd again after stop starts from step 0 on 12, not step 6 (R31a)",
+		beats: 20,
+		setup: {|m|
+			m.a = h.inst(m, \a);
+			m.clock.schedAbs(0.5, { m.a.seq(\trigger, "1 2 3 4"); nil });
+			m.clock.schedAbs(9.5, { m.sequencer.go(6); m.sequencer.atNextBar({ m.fired = thisThread.beats }); nil });
+			m.clock.schedAbs(10.5, { m.sequencer.stop; nil });
+			m.clock.schedAbs(11, { m.a.seq(\trigger, "1 2 3 4"); nil });
+		},
+		check: {|m|
+			var f = List.new;
+			h.expect(f, m.fired.isNil, "atNextBar function queued before stop ran at " ++ m.fired);
+			h.expect(f, h.sameEvents(m.a.vals(10.6, 16), [[12,1],[13,2],[14,3],[15,4]]), "a 10.6..16 = " ++ m.a.vals(10.6, 16).asCompileString);
 			f
 		}
 	),
