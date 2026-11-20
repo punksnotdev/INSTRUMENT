@@ -58,6 +58,42 @@ TestI8TParser : UnitTest {
 		this.assertEquals(this.vals("Dx2 Ebx2 C#x2"), ["D", "D", "Eb", "Eb", "C#", "C#"], "note names keep x (README forms)");
 	}
 
+	// R13 regression (review REJECT 2026-11-20, R34 minimal-safe): outside "after a digit or )",
+	// every form keeps its 605d930 parse. Expected values below were measured on 605d930
+	// (reviewer corpus dump c_before.tsv, 2026-11-20). Only true words change.
+	test_R13_baseFormsKept {
+		var evs = {|str| I8TParser.parse(str)[0] };
+		var amps = {|str| evs.(str).collect {|e| e.amplitude.asFloat } };
+		var c10 = 16.asAscii.asString, c12 = 18.asAscii.asString, c13 = 19.asAscii.asString;
+		// a dynamic followed by a repeat (chained operators)
+		[["1px2", ["1", "1"], \p], ["1fx2", ["1", "1"], \f], ["(1 2)px2", ["1", "2", "1", "2"], \p],
+			["(1 2)fx3", ["1", "2", "1", "2", "1", "2"], \f], ["1pxx", ["1", "1"], \p],
+			["C#px2", ["C#", "C#"], \p], ["1ppx2", ["1", "1"], \p]].do {|row|
+			var a = amps.(row[0]);
+			this.assertEquals(this.vals(row[0]), row[1], "% repeats (base)".format(row[0]));
+			this.assert(a.every {|x| if( row[2] == \p, { x < 0.5 }, { x > 0.5 }) }, "% keeps its dynamic (%)".format(row[0], a));
+		};
+		this.assertEquals(evs.("1?x2").collect {|e| e.val[\probability].asString }, ["0.5", "0.5"], "1?x2 = two maybe(0.5) steps");
+		// a value followed by an operator
+		[["rx2", ["r", "r"]], ["1 rx3 2", ["1", "r", "r", "r", "2"]], ["Amx2", ["Am", "Am"]], ["Cmx2", ["Cm", "Cm"]],
+			["IVx2", ["IV", "IV"]], ["I IVx V", ["I", "IV", "V"]], ["iix2", ["ii", "ii"]], ["2bx2", ["2b", "2b"]],
+			["3#x2", ["3#", "3#"]], ["dx2", ["d", "d"]], ["cx2 dx2", ["c", "c", "d", "d"]], ["ax2", ["a", "a"]],
+			["Ebp Bbff", ["Eb", "Bb"]], ["Ebx2:0.5", ["Eb", "Eb"]]].do {|row|
+			this.assertEquals(this.vals(row[0]), row[1], "% as on 605d930".format(row[0]));
+		};
+		this.assert(evs.("rx2").every {|e| e.val.asString == "r" }, "rx2 is silent");
+		// true words stay whole, at the default amplitude (the intended R13 change)
+		["mixolydian", "kickDeep", "lpf", "fx", "pfx", "Expected", "Drift", "off", "-rf", "i.g.amp", "f#m", "fp3"].do {|w|
+			this.assertEquals(this.vals(w), [w], "% is one value".format(w));
+			this.assertEquals(amps.(w), [0.5], "% has no dynamic".format(w));
+		};
+		this.assertEquals(this.vals("c f g"), ["c", "f", "g"], "a lone f is a step");
+		// the mask characters are invisible: raw \x10-\x13 in the input come back unchanged
+		this.assertEquals(this.vals("1" ++ c10 ++ " 2"), ["1" ++ c10, "2"], "0x10 stays 0x10");
+		this.assertEquals(this.vals("C" ++ c12), ["C" ++ c12], "0x12 stays 0x12");
+		this.assertEquals(this.vals("a" ++ c13 ++ "b"), ["a" ++ c13 ++ "b"], "0x13 (escape) stays 0x13");
+	}
+
 	// R24 (P7): Euclid "+n" rotates the cycle left by n steps (Tidal euclidOff, Strudel's offset).
 	// It used to be dropped silently: "(1)%3/8+2" played as "(1)%3/8".
 	test_R24_euclidRotation {

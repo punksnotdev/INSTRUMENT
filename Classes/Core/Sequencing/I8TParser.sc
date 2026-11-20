@@ -447,42 +447,72 @@ I8TParser {
 
 	}
 
-	// R13 (Rodrigo, 2026-11-15): f, p and x are operators only right after a digit or ")", or
-	// continuing a run of the same letter that started there ("1pp", "(1 2)fff"). Kept for the
-	// documented note forms (minimal safe version, flagged for Rodrigo): also after a note name,
-	// A-G with an optional b/# ("Dx2", "Ebx2", "C#p"). Anywhere else the letter belongs to the
-	// value ("mixolydian", "fx", "x2" on its own). afterBracket: `group` is the operator string
+	// R13 (Rodrigo, 2026-11-15; R34 minimal-safe): f, p and x are operators right after a digit
+	// or ")", and right after another operator (chains: "1px2", "1ppx2", "1?x2"). Elsewhere a
+	// letter keeps its 605d930 meaning only where that meaning was a value followed by an
+	// operator tail (the rest of the value holds no letter but p/f/x):
+	//   - the tail starts with a repeat count ("x2", "px2"): "rx2", "ax2", "Amx2", "iix2", "2bx2";
+	//   - or the value is a note, chord, roman numeral, rest or altered degree ("Dp", "Ebff",
+	//     "IVx", "C#px2", see prIsOperatorValue).
+	// Anywhere else the letter belongs to the value ("mixolydian", "kickDeep", "lpf", "fx",
+	// "Expected"; a lone "f" in "c f g"; "f#m"). afterBracket: `group` is the operator string
 	// that follows a ")" ("x2" in "(1 2)x2"), so its first character counts as after ")".
-	// Masked letters are swapped for control characters (\x10-\x12) that no operator matches.
+	// Masked letters become \x10-\x12, which no operator matches. A raw \x10-\x13 already in
+	// the input is escaped as \x13 followed by the char + 4, so unmasking gives it back unchanged.
 	*prMaskValueLetters {|group, afterBracket = false|
-		var out = group.copy, prevOp = false;
+		var out = "", prevOp = false, start = 0;
 		group.do {|c, i|
-			var isOp = false, prev, prev2;
+			var isOp = false, prev, prefix, tail;
+			if( ":*?|%<> ".includes(c) ) { start = i + 1 };
 			if( "pfx".includes(c) ) {
 				prev = if( i > 0, { group[i - 1] }, { nil });
-				prev2 = if( i > 1, { group[i - 2] }, { nil });
 				isOp = case
 				{ prev.isNil } { afterBracket }
 				{ prev.isDecDigit or: { prev == $) } } { true }
-				{ prevOp and: { prev == c } } { true }
-				{ "ABCDEFG".includes(prev) } { this.prIsNoteStart(group, i - 1) }
-				{ "b#".includes(prev) and: { prev2.notNil and: { "ABCDEFG".includes(prev2) } } } { this.prIsNoteStart(group, i - 2) }
-				{ false };
-				if( isOp.not ) { out[i] = (16 + "pfx".indexOf(c)).asAscii };
+				{ prevOp or: { ":*?|%<>".includes(prev) } } { true }
+				{
+					prefix = group.copyRange(start, i - 1);
+					tail = group.copyToEnd(i);
+					tail.every {|t| t.isAlpha.not or: { "pfx".includes(t) } } and: {
+						"^[pf]*x[0-9].*$".matchRegexp(tail) or: { this.prIsOperatorValue(prefix) }
+					}
+				};
+				if( isOp.not ) { out = out ++ (16 + "pfx".indexOf(c)).asAscii };
+			};
+			if( isOp or: { "pfx".includes(c).not } ) {
+				if( (c.ascii >= 16) and: { c.ascii <= 19 }, {
+					out = out ++ 19.asAscii ++ (c.ascii + 4).asAscii
+				}, {
+					out = out ++ c
+				});
 			};
 			prevOp = isOp;
 		};
 		^out
 	}
 
-	// a note letter at `i` starts the value: it is the group's first character or follows an
-	// separator (":", "*", "?", "|", "%", "<", ">" or a space)
-	*prIsNoteStart {|group, i|
-		^(i == 0) or: { ":*?|%<> ".includes(group[i - 1]) }
+	// (String:matchRegexp: the receiver is the pattern)
+	// a value that took p/f/x without a count on 605d930 and is not a word: a rest, a note or
+	// chord symbol (C, Eb, C#4, Am, Cmaj7), an upper-case roman numeral (IV, bVII, V7) or an
+	// altered degree (2b, 3#)
+	*prIsOperatorValue {|v|
+		^(v == "r")
+		or: { "^[A-G][b#]?(m|M|maj|min|dim|aug|sus)?-?[0-9]*$".matchRegexp(v) }
+		or: { "^[b#]?[IV]+(m|M|maj|dim|aug)?[0-9]*$".matchRegexp(v) }
+		or: { "^[0-9]+[b#]$".matchRegexp(v) }
 	}
 
 	*prUnmaskValueLetters {|str|
-		^str.collectAs({|c| var k = c.ascii - 16; if( (k >= 0) and: { k < 3 }, { "pfx"[k] }, { c }) }, String)
+		var out = "", esc = false;
+		str.do {|c|
+			var k = c.ascii;
+			case
+			{ esc } { out = out ++ (k - 4).asAscii; esc = false }
+			{ k == 19 } { esc = true }
+			{ (k >= 16) and: { k <= 18 } } { out = out ++ "pfx"[k - 16] }
+			{ out = out ++ c };
+		};
+		^out
 	}
 
 
