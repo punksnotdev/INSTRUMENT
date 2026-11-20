@@ -297,6 +297,21 @@ TestI8TScale : UnitTest {
 		["X", "IIII", "Vi", "V13", "C", "b3", "3"].do {|bad| this.assertEquals(c.roman(bad), nil, "not roman: %".format(bad)) };
 	}
 
+	// R28 (Rodrigo, 2026-11-20): "7" after a roman numeral follows chord symbols, not the scale.
+	// IV7 in C is F7 (F A C Eb, dominant), not the diatonic Fmaj7; maj7/M7 asks for the major 7th.
+	test_roman_R28_sevenIsChordSymbol {
+		var c = I8TScale('C'), a = this.makeInstrument(\r28);
+		a.octave = 0;
+		this.assertEquals(c.roman("IV7"), [5, 9, 12, 15], "IV7 in C = F7 (dominant), not Fmaj7");
+		this.assertEquals(c.roman("I7"), [0, 4, 7, 10], "I7 in C = C7, not Cmaj7");
+		this.assertEquals(c.roman("IVmaj7"), [5, 9, 12, 16], "IVmaj7 in C = Fmaj7");
+		this.assertEquals(c.roman("iii7"), [4, 7, 11, 14], "lower case 7 = minor 7th");
+		this.assertEquals(C(\IV7).resolve, [5, 9, 12, 15], "C(\\IV7) = F7");
+		this.assertEquals(a.midiNotesFor("IV7", \chord), [5, 9, 12, 15], "\"IV7\" in .chord = F7");
+		I8TScale.setGlobal('G');
+		this.assertEquals(a.midiNotesFor("IV7", \chord), [12, 16, 19, 22], "IV7 in G = C7 (the key moves, the rule stays)");
+	}
+
 	test_chords_lazyFollowLiveKey {
 		var a = this.makeInstrument(\a), pat, ii, deg, fixed;
 		a.octave = 0;
