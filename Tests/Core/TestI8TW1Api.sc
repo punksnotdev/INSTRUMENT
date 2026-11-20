@@ -244,4 +244,18 @@ TestI8TW1Api : UnitTest {
 		this.assert(main.k.playing == true, "the new one plays, as the old one did");
 		p.clear;
 	}
+
+	// ------------------------------------------------------------ R32-1 freed channel
+
+	test_r32_groupReplacingInstrumentFreesItsChannel {
+		var ch;
+		main.k = "test";
+		ch = main.k.channel;
+		this.assert(ch.isKindOf(I8TChannel) and: { main.mixer.liveChannels.includes(ch) }, "(setup) the instrument has a live channel");
+		main.k = (a: 'test');
+		this.assert(main.mixer.liveChannels.includes(ch).not, "the old instrument's channel is freed");
+		this.assert(ch.getchannelGroup.isNil, "the channel was killed");
+		this.assert(main.k.dictionary[\a].channel.isKindOf(I8TChannel) and: { main.mixer.liveChannels.includes(main.k.dictionary[\a].channel) },
+			"the group member has its own live channel");
+	}
 }

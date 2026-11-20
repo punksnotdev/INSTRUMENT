@@ -1044,7 +1044,8 @@ I8TMain : Event
 	// Called only once the new item was built: the old one is stopped and
 	// unregistered (a group with its members), and the new item gets a fresh
 	// sequencer track (tracks are keyed by name, so it would otherwise inherit
-	// the old one's patterns). Mixer channels are left to the mixer.
+	// the old one's patterns). An old instrument's mixer channel is killed (R32);
+	// an old group's channels are left to the mixer.
 	prReplaceOtherKind {|key, item|
 		var old = if( item.isKindOf(InstrumentGroup), { nodes[key] }, { groups[key] });
 		if( old.isNil or: { old === item } ) { ^this };
@@ -1062,6 +1063,11 @@ I8TMain : Event
 			groups.removeAt(key);
 		}, {
 			old.stop;
+			// R32: free its mixer channel (a killed channel counts as absent,
+			// so a later instrument under this name gets a new one)
+			if( old.respondsTo(\channel) and: { old.channel.isKindOf(I8TChannel) } ) {
+				old.channel.kill;
+			};
 			nodes.removeAt(key);
 		});
 		sequencer.unregisterInstrument(item);
