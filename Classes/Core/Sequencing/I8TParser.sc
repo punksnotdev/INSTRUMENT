@@ -1,4 +1,8 @@
 I8TParser {
+
+	// bare operators met by the current parse (see prMaskValueLetters), and the warnings already
+	// posted at the current logical time
+	classvar bareOps, bareWarned, bareWarnTime, <lastBareWarning, <bareWarnCount = 0;
 /*
 
 - [ ] implementar reset
@@ -16,7 +20,29 @@ I8TParser {
 	init {
 	}
 
+	// Public entry. Parses `input` and posts one warning per pattern string and logical time
+	// for bare operator steps ("x2" in "0 2 x2 4"), which are ignored as on 605d930.
 	*parse {|input, initialDuration|
+		var res;
+		bareOps = nil;
+		res = this.prParse(input, initialDuration);
+		if( bareOps.notNil ) { this.prWarnBare(input, bareOps); bareOps = nil };
+		^res
+	}
+
+	*prWarnBare {|input, ops|
+		var key = input.asString, now = thisThread.seconds;
+		if( now != bareWarnTime ) { bareWarnTime = now; bareWarned = Set.new };
+		if( bareWarned.includes(key).not ) {
+			bareWarned.add(key);
+			lastBareWarning = "INSTRUMENT: % in % is not a step (an operator needs a value before it): ignored".format(
+				ops.asArray.collect {|o| "'" ++ o ++ "'" }.join(", "), key.asCompileString);
+			bareWarnCount = bareWarnCount + 1;
+			lastBareWarning.warn;
+		};
+	}
+
+	*prParse {|input, initialDuration|
 		if( input.notNil ) {
 
 			var lastChar;
@@ -210,7 +236,7 @@ I8TParser {
 
 				if(I8TParser.validateMatching(subsequence.pattern)) {
 					// recursive: pattern contains nested brackets
-					result = this.parse(subsequence.pattern, lastDuration);
+					result = this.prParse(subsequence.pattern, lastDuration);
 					subsequencesEventsList = result[0];
 					lastDuration = result[1];
 				} {
@@ -461,6 +487,14 @@ I8TParser {
 	// the input is escaped as \x13 followed by the char + 4, so unmasking gives it back unchanged.
 	*prMaskValueLetters {|group, afterBracket = false|
 		var out = "", prevOp = false, start = 0;
+		// a bare operator step (x, x2, xx, p, pp, ff, fff, "x%"): no value before it. Kept as on
+		// 605d930 (the step is dropped), and reported once by `parse` (coordinator ruling, 2026-11-20,
+		// assumed pending Rodrigo). A single f is the note name f ("c f g", "f2" stay values, the
+		// R13 fix); "fx", "fp3" and other mixed letters are values.
+		if( afterBracket.not and: { "^(x+|p+|ff+)[-0-9./%:*?<>|+]*$".matchRegexp(group) } ) {
+			bareOps = (bareOps ?? { List.new }).add(group);
+			^group
+		};
 		group.do {|c, i|
 			var isOp = false, prev, prefix, tail;
 			if( ":*?|%<> ".includes(c) ) { start = i + 1 };

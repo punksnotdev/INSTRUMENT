@@ -49,7 +49,7 @@ TestI8TParser : UnitTest {
 		this.assertEquals(this.vals("mixolydian"), ["mixolydian"], "x inside a word is a letter");
 		this.assertEquals(this.vals("kickDeep fx lpf"), ["kickDeep", "fx", "lpf"], "p/f/x inside names are letters");
 		this.assertEquals(amps.("kickDeep").first, 0.5, "no piano/forte read from a name (default amp)");
-		this.assertEquals(this.vals("x2"), ["x2"], "a bare x2 group is a value, not a dropped repeat");
+		this.assertEquals(this.vals("fx2 x2"), ["f", "f"], "fx2 is f twice; a bare x2 is dropped (see test_bareOperatorStep)");
 		this.assertEquals(this.vals("1x2 3"), ["1", "1", "3"], "x after a digit repeats");
 		this.assertEquals(this.vals("(1 2)x2"), ["1", "2", "1", "2"], "x after ) repeats the group");
 		this.assertEquals(this.vals("1xx"), ["1", "1"], "a run started after a digit");
@@ -92,6 +92,26 @@ TestI8TParser : UnitTest {
 		this.assertEquals(this.vals("1" ++ c10 ++ " 2"), ["1" ++ c10, "2"], "0x10 stays 0x10");
 		this.assertEquals(this.vals("C" ++ c12), ["C" ++ c12], "0x12 stays 0x12");
 		this.assertEquals(this.vals("a" ++ c13 ++ "b"), ["a" ++ c13 ++ "b"], "0x13 (escape) stays 0x13");
+	}
+
+	// Bare operator steps (coordinator ruling 2026-11-20, assumed pending Rodrigo): a spaced x, x2,
+	// p or ff with no value before it is dropped as on 605d930, and one warning names it, once per
+	// pattern string and logical time. Expected events measured on 605d930 (c_before.tsv).
+	test_bareOperatorStep {
+		var n0;
+		[["0 2 x2 4", ["0", "2", "4"]], ["r x2", ["r"]], ["3 x 5", ["3", "5"]], ["0.5 x 1", ["0.5", "1"]],
+			["1 x 1 x", ["1", "1"]], ["x x x", []], ["% x%", []], ["1 p 2 pp 3 ff", ["1", "2", "3"]]].do {|row|
+			this.assertEquals(this.vals(row[0]), row[1], "% as on 605d930".format(row[0]));
+		};
+		this.assertEquals(this.vals("c f g"), ["c", "f", "g"], "a single f is the note f");
+		n0 = I8TParser.bareWarnCount;
+		I8TParser.parse("0 2 x2 4 p");
+		this.assertEquals(I8TParser.bareWarnCount, n0 + 1, "one warning for the pattern");
+		this.assertEquals(I8TParser.lastBareWarning, "INSTRUMENT: 'x2', 'p' in \"0 2 x2 4 p\" is not a step (an operator needs a value before it): ignored", "the warning names the steps");
+		I8TParser.parse("0 2 x2 4 p");
+		this.assertEquals(I8TParser.bareWarnCount, n0 + 1, "not repeated for the same string at the same logical time");
+		I8TParser.parse("1 2 3");
+		this.assertEquals(I8TParser.bareWarnCount, n0 + 1, "no warning without a bare operator");
 	}
 
 	// R24 (P7): Euclid "+n" rotates the cycle left by n steps (Tidal euclidOff, Strudel's offset).
