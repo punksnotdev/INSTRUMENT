@@ -227,7 +227,7 @@ I8TParser {
 
 						subsequencesEventsList = I8TParser.applyOperators(
 							subsequencesEventsList,
-							this.extractParameters(subsequence.operators)
+							this.extractParameters(subsequence.operators, true)
 						);
 
 					};
@@ -277,8 +277,10 @@ I8TParser {
 
 
 
-	*extractParameters {|group|
+	*extractParameters {|group_, afterBracket = false|
 
+		// R13: letters that are part of a value are hidden from the operator search, see prMaskValueLetters
+		var group = this.prMaskValueLetters(group_.asString, afterBracket);
 
 		var repeatableOperators = [Char.space,$p,$f,$x,$<,$>];
 
@@ -437,10 +439,50 @@ I8TParser {
 
 			parameters['val']=group;
 
-		}
+		};
+
+		parameters.keysValuesChange {|k, v| if( v.isString, { this.prUnmaskValueLetters(v) }, { v }) };
 
 		^parameters;
 
+	}
+
+	// R13 (Rodrigo, 2026-11-15): f, p and x are operators only right after a digit or ")", or
+	// continuing a run of the same letter that started there ("1pp", "(1 2)fff"). Kept for the
+	// documented note forms (minimal safe version, flagged for Rodrigo): also after a note name,
+	// A-G with an optional b/# ("Dx2", "Ebx2", "C#p"). Anywhere else the letter belongs to the
+	// value ("mixolydian", "fx", "x2" on its own). afterBracket: `group` is the operator string
+	// that follows a ")" ("x2" in "(1 2)x2"), so its first character counts as after ")".
+	// Masked letters are swapped for control characters (\x10-\x12) that no operator matches.
+	*prMaskValueLetters {|group, afterBracket = false|
+		var out = group.copy, prevOp = false;
+		group.do {|c, i|
+			var isOp = false, prev, prev2;
+			if( "pfx".includes(c) ) {
+				prev = if( i > 0, { group[i - 1] }, { nil });
+				prev2 = if( i > 1, { group[i - 2] }, { nil });
+				isOp = case
+				{ prev.isNil } { afterBracket }
+				{ prev.isDecDigit or: { prev == $) } } { true }
+				{ prevOp and: { prev == c } } { true }
+				{ "ABCDEFG".includes(prev) } { this.prIsNoteStart(group, i - 1) }
+				{ "b#".includes(prev) and: { prev2.notNil and: { "ABCDEFG".includes(prev2) } } } { this.prIsNoteStart(group, i - 2) }
+				{ false };
+				if( isOp.not ) { out[i] = (16 + "pfx".indexOf(c)).asAscii };
+			};
+			prevOp = isOp;
+		};
+		^out
+	}
+
+	// a note letter at `i` starts the value: it is the group's first character or follows an
+	// separator (":", "*", "?", "|", "%", "<", ">" or a space)
+	*prIsNoteStart {|group, i|
+		^(i == 0) or: { ":*?|%<> ".includes(group[i - 1]) }
+	}
+
+	*prUnmaskValueLetters {|str|
+		^str.collectAs({|c| var k = c.ascii - 16; if( (k >= 0) and: { k < 3 }, { "pfx"[k] }, { c }) }, String)
 	}
 
 

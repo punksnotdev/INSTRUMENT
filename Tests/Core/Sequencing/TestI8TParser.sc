@@ -39,4 +39,22 @@ TestI8TParser : UnitTest {
 		this.assertEquals(pat.pattern.collect {|e| e[\idx] }.asArray, (0..(pat.pattern.size - 1)), "idx after x and % expansion");
 		this.assertEquals(I8TPattern([1, 2]).source, nil, "array patterns have no source");
 	}
+
+	// R13 (Rodrigo, 2026-11-15): f/p/x are operators only after a digit or ")" (or in a run of
+	// the same letter started there); kept after a note name for the documented "Dx2" forms.
+	// Anywhere else they are letters of the value.
+	test_R13_fpxOperatorsOnlyAfterDigitOrBracket {
+		var evs = {|str| I8TParser.parse(str)[0] };
+		var amps = {|str| evs.(str).collect {|e| e.amplitude } };
+		this.assertEquals(this.vals("mixolydian"), ["mixolydian"], "x inside a word is a letter");
+		this.assertEquals(this.vals("kickDeep fx lpf"), ["kickDeep", "fx", "lpf"], "p/f/x inside names are letters");
+		this.assertEquals(amps.("kickDeep").first, 0.5, "no piano/forte read from a name (default amp)");
+		this.assertEquals(this.vals("x2"), ["x2"], "a bare x2 group is a value, not a dropped repeat");
+		this.assertEquals(this.vals("1x2 3"), ["1", "1", "3"], "x after a digit repeats");
+		this.assertEquals(this.vals("(1 2)x2"), ["1", "2", "1", "2"], "x after ) repeats the group");
+		this.assertEquals(this.vals("1xx"), ["1", "1"], "a run started after a digit");
+		this.assert(amps.("1pp 1ff").first < 0.5 and: { amps.("1pp 1ff").last > 0.5 }, "pp/ff after a digit still set dynamics");
+		this.assert(amps.("(1 2)ppp 3").first < 0.5, "ppp after ) still sets dynamics");
+		this.assertEquals(this.vals("Dx2 Ebx2 C#x2"), ["D", "D", "Eb", "Eb", "C#", "C#"], "note names keep x (README forms)");
+	}
 }
