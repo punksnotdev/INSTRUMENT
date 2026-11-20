@@ -68,6 +68,25 @@ TestI8TW1Api : UnitTest {
 		this.assert(main.lastWarning.asString.contains("nopeSynth"), "the warning that stays is the put's, naming the synth typo: %".format(main.lastWarning));
 	}
 
+	// review 2a: i.g.zz warned on every lookup (2000 lookups -> 2000 warnings); now once per
+	// key per logical time, as i.nope does
+	test_r7_groupTypoWarnsOncePerKeyPerTime {
+		var c0, n;
+		main.g = (a: 'test');
+		c0 = I8TMissing.warnCount;
+		2000.do { main.g.zz };
+		n = I8TMissing.warnCount - c0;
+		("2a warnings for 2000 lookups of i.g.zz: %".format(n)).postln;
+		this.assertEquals(n, 1, "2000 lookups of i.g.zz in one evaluation warn once");
+		main.g.yy.seq("1"); main.g.yy.amp = 0.5;
+		this.assertEquals(I8TMissing.warnCount - c0, 2, "another typo key warns once on its own");
+		this.assert(I8TMissing.lastWarning.asString.contains("yy"), "that warning names it: %".format(I8TMissing.lastWarning));
+		0.01.wait;
+		main.g.zz;
+		this.assertEquals(I8TMissing.warnCount - c0, 3, "the same typo evaluated again later warns again");
+		this.assert(main.g.zz.class.name == \I8TMissing, "the deduped lookup still returns the stand-in");
+	}
+
 	test_r7_unknownGroupMember {
 		var r, a, before;
 		main.g = (a: 'test');

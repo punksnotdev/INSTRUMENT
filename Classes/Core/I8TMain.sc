@@ -1775,7 +1775,7 @@ I8TMain : Event
 // compiler (no method dispatch), so i.nope.isNil is false - test whether a
 // name exists with i[\k].isNil (Event.at is unchanged).
 I8TMissing {
-	classvar <lastWarning;
+	classvar <lastWarning, <warnCount = 0; // warnCount: warnings posted, for tests
 	var <name;
 
 	*new {|name| ^super.newCopyArgs(name) }
@@ -1787,6 +1787,7 @@ I8TMissing {
 		lastWarning = "% '%'%: ignored".format(prefix, name,
 			near !? { " (did you mean '%'?)".format(near) } ? "");
 		onWarn.value(lastWarning);
+		warnCount = warnCount + 1;
 		lastWarning.warn;
 		^this.new(name)
 	}
