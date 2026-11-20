@@ -103,6 +103,43 @@ TestI8TMixerFixTreeRebuild : I8TMixerTestCase {
 		k.setFxChain(nil);
 	}
 
+	// reviewer follow-up 2: a send whose source channel was later killed or freed was
+	// re-sent on every Cmd-., targeting the source's dead outSynth (never re-created).
+	// The rebuild must drop it, and the target must forget that listener.
+	sendFromDeadSource {|nodeKey, fxKey, endSource|
+		var a = this.putNode(nodeKey, \kick).channel, rev, key, deadIDs, deadBus, hit, ids;
+		main.mixer.fx.perform((fxKey ++ "_").asSymbol, \reverb); rev = main.mixer.fx.at(fxKey);
+		main.nodes[nodeKey].send(rev);
+		key = a.name;
+		this.assert(rev.instVarAt(\listenerSources)[key].notNil, "% send registered on the fx".format(nodeKey));
+		deadIDs = [a.getchannelGroup.nodeID, a.inSynth.nodeID, a.inputsSynth.nodeID, a.outSynth.nodeID];
+		deadBus = a.bus.index;
+		endSource.(a);
+
+		I8TMixerTestTrapAddr.resetLog;
+		I8TMixerTestEnv.fake.freeAll;
+		0.5.wait;
+
+		ids = this.createdIDs;
+		hit = I8TMixerTestTrapAddr.sNews.select {|m| deadIDs.includes(m[4]) or: { deadIDs.includes(m[2]) } };
+		this.assert(hit.isEmpty, "% rebuild: no node targets the dead source (%)".format(nodeKey, hit.collect(_.cs)));
+		hit = I8TMixerTestTrapAddr.sNews.select {|m| this.argOf(m, \outBus) == rev.inputsBus.index and: { this.argOf(m, \inBus) == deadBus } };
+		this.assert(hit.isEmpty, "% rebuild: no listener reads the dead source's bus".format(nodeKey));
+		this.assert(rev.instVarAt(\listenerSources)[key].isNil and: { rev.instVarAt(\sourceListeners)[key].isNil },
+			"% listener entry dropped from the fx".format(nodeKey));
+		this.assert(ids.includes(rev.outSynth.nodeID), "% fx channel itself still rebuilt".format(nodeKey));
+
+		main.mixer.fx.perform((fxKey ++ "_").asSymbol, nil);
+	}
+
+	test_cmdPeriod_dropsSendFromKilledSource {
+		this.sendFromDeadSource(\trska, \trskrev, {|ch| ch.kill });
+	}
+
+	test_cmdPeriod_dropsSendFromFreedSource {
+		this.sendFromDeadSource(\trsfa, \trsfrev, {|ch| ch.free });
+	}
+
 	// a stand-alone mixer must not register: only main's mixer rebuilds
 	test_standaloneMixer_doesNotRebuild {
 		var mx = I8TMixer.new(main), ids;

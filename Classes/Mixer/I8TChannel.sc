@@ -1080,15 +1080,22 @@ I8TChannel : Sequenceable
 		^msgs.reject(_.isNil)
 	}
 
+	// a send whose source was later freed or killed is dropped, not re-sent:
+	// its target (the source's old outSynth) is not re-created
 	rebuildListenerMsgs {
-		var msgs = List.new;
+		var msgs = List.new, dead = List.new;
 		if( channelGroup.isNil or: { this.isFreed } ) { ^msgs };
 		sourceListeners.keysValuesDo {|key, sl|
 			var source = listenerSources[key];
-			if( sl.isKindOf(Synth) and: { source.notNil } and: { source.outSynth.notNil } ) {
-				msgs.add( sl.newMsg(source.outSynth, [\inBus, source.bus, \outBus, inputsBus], \addAfter) );
+			if( source.isNil or: { source.isFreed } or: { source.getchannelGroup.isNil } ) {
+				dead.add(key);
+			} {
+				if( sl.isKindOf(Synth) and: { source.outSynth.notNil } ) {
+					msgs.add( sl.newMsg(source.outSynth, [\inBus, source.bus, \outBus, inputsBus], \addAfter) );
+				};
 			};
 		};
+		dead.do {|key| sourceListeners.removeAt(key); listenerSources.removeAt(key) };
 		^msgs
 	}
 
