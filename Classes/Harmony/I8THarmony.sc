@@ -16,18 +16,24 @@
 // Live-coding front end: Sequenceable:counterpoint / voicelead / harmonize / harmony
 // (see extSequenceableHarmony.sc).
 //
-// Search: candidate verticals per step are filtered by the hard single-step rules, a backward
-// pass marks which verticals can still reach the end without breaking a hard two-step rule,
-// then several seeded random forward walks (weighted by the soft rules) are compared and the
-// cheapest is kept. Every hard rule is a one- or two-step rule, so if a strict solution exists
-// one is always found. If none exists, hard rules are relaxed into heavy penalties tier by tier
-// (with a warning) and the best attempt is returned.
+// Search (R14, beam search): candidate verticals per step are filtered by the hard single-step
+// rules and, when a step has more than maxCandidates of them, pruned to the cheapest by their
+// single-step cost. A backward pass marks which verticals can still reach the end without
+// breaking a hard two-step rule, then a beam of beamWidth partial paths moves forward step by
+// step (selection perturbed by seeded Gumbel noise, so seeds still vary the result); the cheapest
+// complete path is kept. Every hard rule is a one- or two-step rule, so when no step is pruned
+// (all strict requests measured so far) a strict solution is always found if one exists. If none
+// exists, hard rules are relaxed into heavy penalties tier by tier (with a warning) and the best
+// attempt is returned. Safety nets: a request with more than maxTuples raw verticals at a step is
+// refused before they are built, and once timeBudget seconds have passed the beam narrows to one
+// path and finishes greedily (best result so far, with a warning).
 
 I8THarmony {
 
 	classvar <ruleInfo, <tiers, <kindDefaults, <progressionCosts, <fuxModes;
 	classvar <histories, <>historySize = 20, <>post = true;
-	classvar <>demotedWeight = 20, <>samples = 16;
+	classvar <>demotedWeight = 20, <>samples = 16; // samples: unused since R14 (kept for old code that sets it)
+	classvar <>beamWidth = 24, <>maxCandidates = 512, <>maxTuples = 50000, <>timeBudget = 5; // R14 defaults, see docs in prSearch (timeBudget in seconds)
 	classvar idCounter = 0;
 
 	*initClass {
@@ -722,18 +728,27 @@ I8THarmony {
 
 	// solve with relaxation. Returns (path:, cost:, relaxed:, strictModes:)
 	*prSolve {|job, rng|
-		var ctx = job[\ctx], strict = ctx[\modes].copy, relaxed = List.new, found, cands, levels;
+		var ctx = job[\ctx], strict = ctx[\modes].copy, relaxed = List.new, found, cands, levels, stop = false;
 		levels = [[], tiers[2], tiers[1], tiers[0], strict.keys.asArray];
-		levels.do {|level|
-			if( found.isNil ) {
+		ctx[\deadline] = Main.elapsedTime + timeBudget;
+		ctx[\oversized] = nil;
+		levels.do {|level, li|
+			if( found.isNil and: { stop.not } ) {
 				relaxed.addAll(this.prDemote(ctx[\modes], level));
 				cands = job[\generator].value(ctx);
-				if( cands.every(_.notEmpty) ) {
+				case
+				{ ctx[\oversized].notNil } {
+					// refuse up front: the request as given (li == 0), or a relaxation that would be
+					stop = true;
+					if( li == 0 ) { this.prRefuse(ctx) };
+				}
+				{ cands.every(_.notEmpty) } {
 					found = this.prSearch(ctx, cands, rng);
 				};
 			};
 		};
 		if( found.isNil ) {
+			if( ctx[\oversized].notNil ) { this.prRefuse(ctx, "no strict result, and relaxing the rules further") };
 			Error("I8THarmony: no candidates at some step (check ranges / chords)").throw;
 		};
 		if( relaxed.notEmpty ) {
@@ -790,7 +805,9 @@ I8THarmony {
 	}
 
 	*prTuples {|ctx, options, t, meta, ordered|
-		var out = List.new;
+		var out = List.new, n = options.inject(1) {|acc, o| acc * o.size };
+		// R14: refuse before building them (allTuples + prUnary on each is what took minutes)
+		if( n > maxTuples ) { ctx[\oversized] = max(ctx[\oversized] ? 0, n); ^[] };
 		options.allTuples.do {|notes|
 			var u;
 			if( ordered.not or: { notes == notes.copy.sort } ) {
@@ -834,9 +851,15 @@ I8THarmony {
 
 	// ---------------------------------------------------------------- search
 
-	// returns [path (Array of candidates), cost] or nil if no path keeps all hard rules
+	// refuse an oversized request (R14): fewer voices, narrower ranges or a higher strictness
+	*prRefuse {|ctx, what = "the request"|
+		Error("I8THarmony: % is too large: % candidate verticals at one step (limit I8THarmony.maxTuples = %). Use fewer voices, narrower ranges or a higher strictness.".format(
+			what, ctx[\oversized], maxTuples)).throw;
+	}
+
+	// R14 beam search. Returns [path (Array of candidates), cost] or nil if no path keeps all hard rules.
 	*prSearch {|ctx, cands, rng|
-		var steps = cands.size, cache, feas, best, bestCost = inf;
+		var steps, cache, feas, beam, best, bestCost = inf, gumbel, narrowed = false;
 		var pair = {|t, i, j|
 			var d = cache[t], key = (i * 100000) + j, r = d[key];
 			if( r.isNil ) {
@@ -845,6 +868,12 @@ I8THarmony {
 			};
 			if( r == false ) { nil } { r }
 		};
+		// prune a step to its maxCandidates cheapest verticals (single-step cost); keeps every
+		// vertical of the steps that fit, so strict requests search exactly what they did before
+		cands = cands.collect {|c|
+			if( c.size > maxCandidates, { c.copy.sort {|a, b| a[2] < b[2] }.keep(maxCandidates) }, { c })
+		};
+		steps = cands.size;
 		cache = Array.fill(steps, { Dictionary.new });
 		feas = Array.newClear(steps);
 		feas[steps - 1] = Array.fill(cands[steps - 1].size, true);
@@ -856,29 +885,50 @@ I8THarmony {
 		};
 		if( feas[0].includes(true).not ) { ^nil };
 
-		samples.do {
-			var path = List.new, idx = List.new, total = 0, opts, costs, k;
-			steps.do {|t|
-				opts = List.new; costs = List.new;
+		// seeded Gumbel noise on the selection key: the beam keeps the cheapest paths, but which
+		// of the near-equal ones survive depends on the seed (as the weighted walks did)
+		gumbel = { (rng.next.clip(1e-12, 1 - 1e-12).log.neg).log.neg };
+		// a beam state: [path (List of candidates), last index, cost]
+		beam = List.new;
+		cands[0].do {|cand, j|
+			if( feas[0][j] ) { beam.add([List[cand], j, cand[2], cand[2] - gumbel.value]) };
+		};
+		beam = this.prKeep(beam, beamWidth);
+		(steps - 1).do {|k|
+			var t = k + 1, next = List.new, width;
+			if( narrowed.not and: { Main.elapsedTime > (ctx[\deadline] ? inf) } ) {
+				narrowed = true;
+				"I8THarmony: time budget (% s) used up at step % of %; finishing greedily (best result so far)".format(timeBudget, t, steps).warn;
+			};
+			width = narrowed.if(1, beamWidth);
+			if( narrowed ) { beam = this.prKeep(beam, 1, 2) };
+			beam.do {|st|
 				cands[t].do {|cand, j|
-					var pc;
+					var pc, c;
 					if( feas[t][j] ) {
-						pc = (t == 0).if({ 0 }, { pair.(t, idx.last, j) });
+						pc = pair.(t, st[1], j);
 						if( pc.notNil ) {
-							opts.add(j);
-							costs.add(cand[2] + pc + this.prHist(ctx, path, cand, t));
+							c = st[2] + cand[2] + pc + this.prHist(ctx, st[0], cand, t);
+							next.add([st[0].copy.add(cand), j, c, c - gumbel.value]);
 						};
 					};
 				};
-				k = this.prPick(costs, rng);
-				idx.add(opts[k]);
-				path.add(cands[t][opts[k]]);
-				total = total + costs[k];
 			};
-			total = total + this.prPhrase(ctx, path);
-			if( total < bestCost ) { bestCost = total; best = path.asArray };
+			// cannot happen with the backward pass, but never leave the beam empty
+			if( next.isEmpty ) { ^nil };
+			beam = this.prKeep(next, width, narrowed.if(2, 3));
 		};
+		beam.do {|st|
+			var total = st[2] + this.prPhrase(ctx, st[0]);
+			if( total < bestCost ) { bestCost = total; best = st[0].asArray };
+		};
+		ctx[\searchNarrowed] = narrowed;
 		^[best, bestCost];
+	}
+
+	// the `n` beam states with the lowest value at `key` (3: noisy key, 2: true cost)
+	*prKeep {|states, n, key = 3|
+		^states.asArray.sort {|a, b| a[key] < b[key] }.keep(n).as(List);
 	}
 
 	// pick an index with probability ~ exp(-cost)

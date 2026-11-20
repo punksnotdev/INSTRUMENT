@@ -410,4 +410,23 @@ TestI8THarmony : UnitTest {
 		r = g.counterpoint(fux, mode: \live, seed: 4);
 		this.assert(this.noteEvents(b).every {|e| e[\val].isKindOf(I8THarmonyLiveNote) }, "live notes sent to the second member");
 	}
+
+	// R14: oversized requests are refused up front (before building the candidates)
+	test_R14_oversizedRequestIsRefusedFast {
+		var t0 = Main.elapsedTime, err;
+		err = I8TGuard.run({ I8THarmony.counterpoint(fux, 4, strictness: 0, ranges: [[-24, 12], [-12, 24], [0, 36], [12, 48]], seed: 1) })[1];
+		this.assert(err.notNil and: { err.errorString.contains("too large") }, "refused with a clear message (%)".format(err !? { err.errorString }));
+		this.assert((Main.elapsedTime - t0) < 2, "refused before searching (% s)".format((Main.elapsedTime - t0).round(0.01)));
+	}
+
+	// R14: past the time budget the beam narrows and the best result so far is returned
+	test_R14_timeBudgetReturnsBestSoFar {
+		var old = I8THarmony.timeBudget, r;
+		I8THarmony.timeBudget = 0;
+		r = I8THarmony.counterpoint(fux, 3, seed: 1);
+		I8THarmony.timeBudget = old;
+		this.assert(r.ctx[\searchNarrowed] == true, "the search narrowed at the budget");
+		this.assertEquals(r.voices.size, 3, "a complete result is still returned");
+		this.assertEquals(r.voices[0].size, 11, "every step has notes");
+	}
 }
