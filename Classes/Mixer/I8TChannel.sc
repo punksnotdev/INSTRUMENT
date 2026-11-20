@@ -21,6 +21,7 @@ I8TChannel : Sequenceable
 	var <>inbus;
 	var <>outbus;
 	var ownedInbus; // the inbus this channel allocated itself (freed by kill)
+	var defaultOutbus; // the outbus it was built with: the mixer bus (hardware out for the master channels)
 
 
 	var <inputsBus;
@@ -101,6 +102,7 @@ I8TChannel : Sequenceable
 			// the bus this channel feeds (the mixer bus; the hardware out for the
 			// master channels). Never assigned before, so outSynth got outBus nil.
 			outbus = outbus_;
+			defaultOutbus = outbus_;
 
 			outSynth = Synth.new(
 				\audioBus,
@@ -983,15 +985,15 @@ I8TChannel : Sequenceable
 
     }
 
-    // back to bus 0, what every outSynth writes to when no outBus is set
+    // back to the bus this channel was built with (the mixer bus)
     disconnect {
 		this.routeToDefault;
     }
 
+	// the mixer bus for instrument, group and fx channels; the hardware out for the
+	// master channels. (Was bus 0, which bypassed the master.)
 	routeToDefault {
-		// 0 matches outSynth's nil outBus today; must become the mixer bus once outbus is assigned at init
-		this.setOutbus(0);
-		outbus = nil;
+		this.setOutbus(defaultOutbus);
 		connectedTo = nil;
 	}
 

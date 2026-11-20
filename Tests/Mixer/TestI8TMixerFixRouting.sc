@@ -19,8 +19,8 @@ TestI8TMixerFixRouting : I8TMixerTestCase {
 	}
 
 	// where a channel writes when nothing connected it: the mixer bus it was built
-	// with (R17 b), or 0 after a disconnect / re-point (routeToDefault, until R17 g)
-	isDefaultOut {|out| ^(out == 0) or: { out == main.mixer.bus.index } }
+	// with (R17 b), and again after a disconnect / re-point (routeToDefault, R17 g)
+	isDefaultOut {|out| ^out == main.mixer.bus.index }
 
 	// connect / disconnect through here so the test knows which writes are explicit
 	conn {|src, target| conns = conns ?? { IdentityDictionary.new }; conns[src] = target; src.connect(target) }
@@ -31,7 +31,7 @@ TestI8TMixerFixRouting : I8TMixerTestCase {
 	// explicitly connected to.
 	checkRouting {|label, chans|
 		chans.do {|ch|
-			var out = this.serverOut(ch) ?? { this.createdOut(ch) } ? 0, target = (conns ? ()).at(ch);
+			var out = this.serverOut(ch) ?? { this.createdOut(ch) }, target = (conns ? ()).at(ch);
 			if(ch.getchannelGroup.notNil) {
 				this.assert(this.isDefaultOut(out) or: {
 					target.notNil and: { target.getchannelGroup.notNil } and: { target.inbus.index == out }
@@ -47,7 +47,7 @@ TestI8TMixerFixRouting : I8TMixerTestCase {
 		var a = this.putNode(\b1a, \kick).channel, ra = this.fx(\b1ra, \reverb), d;
 		this.conn(a, ra);
 		this.disc(a);
-		this.assertEquals(this.serverOut(a), 0, "disconnect sends outSynth to bus 0");
+		this.assertEquals(this.serverOut(a), main.mixer.bus.index, "disconnect sends outSynth to the mixer bus");
 		this.fx(\b1ra, nil);
 		d = this.fx(\b1d, \delay1);
 		this.checkRouting("connect/disconnect/kill", [a, d]);
@@ -72,7 +72,7 @@ TestI8TMixerFixRouting : I8TMixerTestCase {
 		this.conn(fa, fb);
 		this.fx(\b3b, nil);
 		this.checkRouting("after kill B", [s, fa]);
-		this.assertEquals(this.serverOut(fa), 0, "A re-pointed to 0 when B died");
+		this.assertEquals(this.serverOut(fa), main.mixer.bus.index, "A re-pointed to the mixer bus when B died");
 		this.assertEquals(this.serverOut(s), fa.inbus.index, "explicit s -> A kept");
 		this.fx(\b3a, nil);
 		d = this.fx(\b3d, \delay1);
@@ -88,7 +88,7 @@ TestI8TMixerFixRouting : I8TMixerTestCase {
 		this.fx(\b4k, nil);
 		d = this.fx(\b4d, \delay1);
 		this.checkRouting("after double kill + new fx", [s, d]);
-		this.assertEquals(this.serverOut(s), 0, "source re-pointed to 0");
+		this.assertEquals(this.serverOut(s), main.mixer.bus.index, "source re-pointed to the mixer bus");
 		this.fx(\b4d, nil);
 	}
 
@@ -110,6 +110,6 @@ TestI8TMixerFixRouting : I8TMixerTestCase {
 		// one below the lowest bus rc frees (its inputsBus, inbus and bus are contiguous)
 		k.setOutbus([rc.inputsBus, rc.inbus, rc.bus].collect(_.index).minItem - 1);
 		this.fx(\n2rc, nil);
-		this.assertEquals(this.serverOut(k), 0, "writer overlapping a freed bus re-pointed to 0");
+		this.assertEquals(this.serverOut(k), main.mixer.bus.index, "writer overlapping a freed bus re-pointed to the mixer bus");
 	}
 }
