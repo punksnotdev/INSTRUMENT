@@ -404,7 +404,11 @@ InstrumentGroup : Sequenceable
 
 		}, {
 
-			^dictionary.at(key);
+			// R7: i.g.zz (no such member) -> one warning and a do-nothing
+			// stand-in, so i.g.zz.seq(...) doesn't throw
+			^dictionary.at(key) ?? {
+				I8TMissing.lookup(key, dictionary.keys, "INSTRUMENT: group '%' has no member".format(name))
+			};
 
 		});
 

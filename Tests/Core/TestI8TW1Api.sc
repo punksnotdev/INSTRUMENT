@@ -1,0 +1,85 @@
+// Wave 1 lane L1 (API / naming): R7 typos, R8 reserved names, R11 name reuse,
+// R12 group setters, R15 Proxy <-> SynthDef. Own fake-server main per test
+// (Tests/Utilities/I8THeadless.sc): nothing is booted, no OSC leaves the process.
+TestI8TW1Api : UnitTest {
+
+	var main, caught;
+
+	setUp {
+		main = I8THeadless.makeMain;
+		main.clock.tempo = 16; // 4 beats/bar -> 0.25 s per bar
+	}
+
+	tearDown {
+		I8THeadless.disposeMain(main);
+		main = nil;
+	}
+
+	bar { ^0.25 }
+
+	// run func as a statement, keep the error it threw (or nil) in `caught`
+	// (see TestI8TApiFixes:threw for why it must not sit in argument position)
+	threw {|func| caught = nil; try { func.value } {|err| caught = err }; ^caught }
+
+	// by class name, so this file compiles without the class under test
+	isMissing {|x| ^x.class.name == \I8TMissing }
+
+	trackCount { ^main.sequencer.sequencerTracks.size }
+
+	// ------------------------------------------------------------ R7 typos
+
+	test_r7_unknownInstrumentDoesNotThrow {
+		var r, tracks, keys;
+		main.k = "test";
+		main.k.seq("1 0 1 0");
+		tracks = this.trackCount;
+		keys = main.keys.asArray.sort;
+		this.threw { r = main.nope.seq("1 0 1 0") };
+		this.assert(caught.isNil, "i.nope.seq(...) does not throw (got %)".format(caught.tryPerform(\errorString)));
+		this.assert(this.isMissing(r), "i.nope.seq returns the stand-in (got %)".format(r.class));
+		this.assert(main.lastWarning.asString.contains("nope"), "one warning names the typo: %".format(main.lastWarning));
+		this.threw { main.nope.amp = 0.5; main.nope.fm.seq("1 2").x(2).speed(2); main.nope.stop; main.nope.play };
+		this.assert(caught.isNil, "setters, parameter chains and transport on the stand-in do not throw");
+		this.assertEquals(this.trackCount, tracks, "the stand-in registers no sequencer track");
+		this.assertEquals(main.keys.asArray.sort, keys, "the stand-in adds no key to the main");
+		this.assert(main.at(\nope).isNil, "i[\\nope] is still nil");
+		(this.bar * 2).wait;
+		this.assert(main.k.seq("1").class.name != \I8TMissing, "a real instrument is not replaced by the stand-in");
+	}
+
+	test_r7_closestName {
+		main.kick = "test";
+		main.kik;
+		this.assert(main.lastWarning.asString.contains("did you mean 'kick'"), "suggests the closest name: %".format(main.lastWarning));
+		main.zzzzzz;
+		this.assert(main.lastWarning.asString.contains("did you mean").not, "no suggestion when nothing is close: %".format(main.lastWarning));
+	}
+
+	test_r7_standInHoldsOnlyTheName {
+		var x = main.nope;
+		this.assert(main[\nope].isNil, "i[\\nope].isNil still tells a missing name");
+		this.assertEquals(x.slotAt(0), \nope, "the stand-in holds only the name, no instrument");
+		this.assertEquals(x.class.instVarNames.size, 1, "the stand-in has no other state");
+	}
+
+	test_r7_failedAssignmentWarnsOnce {
+		this.threw { main.k2 = "nopeSynth"; main.k2.seq("1") };
+		this.assert(caught.isNil, "i.k2 = typo; i.k2.seq(...) does not throw");
+		this.assert(main.lastWarning.asString.contains("nopeSynth"), "the warning that stays is the put's, naming the synth typo: %".format(main.lastWarning));
+	}
+
+	test_r7_unknownGroupMember {
+		var r, a, before;
+		main.g = (a: 'test');
+		main.g.seq("1 0");
+		a = main.g.dictionary[\a];
+		before = a.tryPerform(\pattern);
+		this.threw { r = main.g.zz.seq("1") };
+		this.assert(caught.isNil, "i.g.zz.seq(...) does not throw (got %)".format(caught.tryPerform(\errorString)));
+		this.assert(this.isMissing(r), "i.g.zz returns the stand-in");
+		this.assert(I8TMissing.lastWarning.asString.contains("zz") and: { I8TMissing.lastWarning.asString.contains("'g'") },
+			"warning names group and member: %".format(I8TMissing.lastWarning));
+		this.assert(a.tryPerform(\pattern) === before, "the real member's pattern is untouched");
+		this.assert(main.g.a === a, "a real member is still returned");
+	}
+}

@@ -63,6 +63,9 @@ I8TMain : Event
 	// last warning posted by put / group setup (tests read it)
 	var <lastWarning;
 	var putWarned;
+	// R7: key -> logical time of its last "no such name" warning, so a typo
+	// warns once per evaluation (see doesNotUnderstand)
+	var missWarned;
 
 	*new {|server_,createNew=false|
 
@@ -909,6 +912,7 @@ I8TMain : Event
 
 				if( item.isNil ) {
 					// a more specific warning may already have been posted
+					this.prMissWarned(key);
 					if( putWarned != true ) {
 						if( something.isString or: { something.isKindOf(Symbol) } ) {
 							this.prWarn("INSTRUMENT: no synth or folder named '" ++ something ++ "' (i." ++ key ++ " not set)"
@@ -1016,6 +1020,29 @@ I8TMain : Event
 		lastWarning = message;
 		putWarned = true;
 		message.warn;
+	}
+
+	// R7: i.nope (no such key) returns a do-nothing I8TMissing after one
+	// warning, so i.nope.seq(...) doesn't throw. Event's own lookup (a stored
+	// value, i.x = ... setters) is unchanged.
+	doesNotUnderstand {|selector ... args|
+		if( know and: { selector.isSetter.not } and: { this.at(selector).isNil } ) {
+			// i.k2 = "typo"; i.k2.seq(...); i.k2.amp = 1: a put or an earlier
+			// lookup already warned about this key in this same evaluation
+			// (same logical time): don't warn again
+			if( this.prMissWarned(selector) ) { ^I8TMissing(selector) };
+			^I8TMissing.lookup(selector, this.keys, "INSTRUMENT: no instrument named", { |msg| lastWarning = msg })
+		};
+		^this.superPerformList(\doesNotUnderstand, selector, args)
+	}
+
+	// true if key was already marked at this logical time; marks it either way
+	prMissWarned {|key|
+		var now = thisThread.seconds, seen;
+		missWarned = missWarned ?? { IdentityDictionary.new };
+		seen = missWarned[key] == now;
+		missWarned[key] = now;
+		^seen
 	}
 
 	// A synth name -> a SynthDef usable by I8TSynthPlayer, or nil (after a warning).
@@ -1599,4 +1626,49 @@ I8TMain : Event
 	}
 
 
+}
+
+
+// R7: what i.nope / i.g.zz return when there is no such instrument / member.
+// Absorbs every call and returns itself, so i.nope.seq("1").x(2),
+// i.nope.amp = 0.5 and i.nope.fm.seq("1 2") do nothing instead of throwing.
+// It holds no reference to any instrument, forwards nothing, registers
+// nothing. It is not nil: isNil / notNil / ? / ?? are inlined by the sclang
+// compiler (no method dispatch), so i.nope.isNil is false - test whether a
+// name exists with i[\k].isNil (Event.at is unchanged).
+I8TMissing {
+	classvar <lastWarning;
+	var <name;
+
+	*new {|name| ^super.newCopyArgs(name) }
+
+	// post one warning naming `name` (with the closest of `candidates`, if any
+	// is close), call onWarn with the message, return a new stand-in
+	*lookup {|name, candidates, prefix, onWarn|
+		var near = this.closest(name, candidates);
+		lastWarning = "% '%'%: ignored".format(prefix, name,
+			near !? { " (did you mean '%'?)".format(near) } ? "");
+		onWarn.value(lastWarning);
+		lastWarning.warn;
+		^this.new(name)
+	}
+
+	// the candidate nearest to name by edit distance (case-insensitive),
+	// nil unless it is within a third of the name's length (at least 1)
+	*closest {|name, candidates|
+		var s = name.asString.toLower, best, bestD = inf;
+		candidates.do {|c|
+			var d = s.editDistance(c.asString.toLower);
+			if( d < bestD ) { best = c; bestD = d };
+		};
+		^if( best.notNil and: { bestD <= max(1, s.size div: 3) } ) { best }
+	}
+
+	doesNotUnderstand { ^this }
+	// Object defines these; they do nothing here either
+	play {} stop {} pause {} reset {} clear {} free {} release {}
+	at {} put {} do {} collect {} value {} set {}
+
+	printOn {|stream| stream << "I8TMissing(" << name.cs << ")" }
+	storeOn {|stream| this.printOn(stream) }
 }
