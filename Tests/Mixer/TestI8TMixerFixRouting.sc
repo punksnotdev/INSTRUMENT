@@ -12,20 +12,30 @@ TestI8TMixerFixRouting : I8TMixerTestCase {
 		^m !? { m[m.indexOf(\outBus) + 1] }
 	}
 
+	// outBus the channel's outSynth was created with (nil if created before setUp)
+	createdOut {|ch|
+		var m = I8TMixerTestTrapAddr.sNews.detect {|m| m[2] == ch.outSynth.nodeID };
+		^m !? { var k = m.indexOf(\outBus); k !? { m[k + 1] } }
+	}
+
+	// where a channel writes when nothing connected it: the mixer bus it was built
+	// with (R17 b), or 0 after a disconnect / re-point (routeToDefault, until R17 g)
+	isDefaultOut {|out| ^(out == 0) or: { out == main.mixer.bus.index } }
+
 	// connect / disconnect through here so the test knows which writes are explicit
 	conn {|src, target| conns = conns ?? { IdentityDictionary.new }; conns[src] = target; src.connect(target) }
 	disc {|src| conns !? { conns.removeAt(src) }; src.disconnect }
 
 	// Judged from the OSC the trap saw (all connects happen after setUp's log reset):
-	// every channel's effective outBus is 0 or the inbus of the live channel it last
+	// every channel's effective outBus is its default (isDefaultOut) or the inbus of the live channel it last
 	// explicitly connected to.
 	checkRouting {|label, chans|
 		chans.do {|ch|
-			var out = this.serverOut(ch) ? 0, target = (conns ? ()).at(ch);
+			var out = this.serverOut(ch) ?? { this.createdOut(ch) } ? 0, target = (conns ? ()).at(ch);
 			if(ch.getchannelGroup.notNil) {
-				this.assert((out == 0) or: {
+				this.assert(this.isDefaultOut(out) or: {
 					target.notNil and: { target.getchannelGroup.notNil } and: { target.inbus.index == out }
-				}, "% %: writes to bus % only through an explicit connect".format(label, ch.name, out));
+				}, "% %: writes to a non-default bus % only through an explicit connect".format(label, ch.name, out));
 				if(ch.respondsTo(\currentOutIndex)) {
 					this.assertEquals(ch.currentOutIndex, out, "% %: currentOutIndex matches the server".format(label, ch.name));
 				};

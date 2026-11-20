@@ -98,6 +98,10 @@ I8TChannel : Sequenceable
 			};
 
 
+			// the bus this channel feeds (the mixer bus; the hardware out for the
+			// master channels). Never assigned before, so outSynth got outBus nil.
+			outbus = outbus_;
+
 			outSynth = Synth.new(
 				\audioBus,
 				[\inBus,bus,\outBus,outbus],
