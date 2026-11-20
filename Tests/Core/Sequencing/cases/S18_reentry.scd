@@ -128,7 +128,7 @@
 		setup: {|m|
 			m.a = h.inst(m, \a); m.b = h.inst(m, \b);
 			// (only on the "3" at beat 6: the restarted routine's "1" also falls on beat 6)
-			m.a.hook = {|spy, v| if((v == "3") and: { thisThread.beats == 6 }) { m.sequencer.go(0) } };
+			m.a.hook = {|spy, v| if((v == "3") and: { thisThread.beats == 6 }) { m.sequencer.go(0, true) } };   // immediate (R9)
 			m.clock.schedAbs(0.5, { m.a.seq(\trigger, "1 2 3 4"); m.b.seq(\trigger, "5 6 7 8"); nil });
 		},
 		check: {|m|
