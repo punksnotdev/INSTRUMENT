@@ -113,4 +113,51 @@ TestI8TW1Api : UnitTest {
 		main.k = "test";
 		this.assert(main.k.isKindOf(Sequenceable), "an ordinary name still works");
 	}
+
+	// ------------------------------------------------------------ R11 name reuse
+
+	tracks { ^main.sequencer.sequencerTracks }
+
+	test_r11_instrumentReplacedByGroup {
+		var old;
+		main.k = "test";
+		main.k.seq("1 0 1 0");
+		old = main.k;
+		this.assert(this.tracks[\k].parameterTracks.notEmpty, "(setup) the instrument has a pattern");
+		main.k = (a: 'test');
+		this.assert(main.k.isKindOf(InstrumentGroup), "i.k is now the group (got %)".format(main.k.class));
+		this.assert(main.nodes[\k].isNil, "the old instrument is unregistered from the nodes");
+		this.assert(main.nodes.values.includes(old).not, "i.play can't reach the old instrument");
+		this.assert(this.tracks[\k].instrument === main.k, "the track belongs to the group");
+		this.assert(this.tracks[\k].parameterTracks.isEmpty, "the old patterns are not carried (got %)".format(this.tracks[\k].parameterTracks.keys));
+		this.assert(main.lastWarning.asString.contains("replaced"), "one notice: %".format(main.lastWarning));
+	}
+
+	test_r11_groupReplacedByInstrument {
+		var old;
+		main.g = (a: 'test', b: 'test');
+		main.g.seq("1 0");
+		old = main.g;
+		main.g = "test";
+		this.assert(main.g.isKindOf(InstrumentGroup).not and: { main.g.isKindOf(Sequenceable) }, "i.g is now an instrument (got %)".format(main.g.class));
+		this.assert(main.groups[\g].isNil, "the old group is unregistered");
+		this.assert(main.nodes[\g_a].isNil and: { main.nodes[\g_b].isNil }, "its members are unregistered");
+		this.assert(this.tracks[\g_a].isNil and: { this.tracks[\g_b].isNil }, "its members' tracks are gone");
+		this.assert(this.tracks[\g].instrument === main.g, "the track belongs to the instrument");
+		this.assert(this.tracks[\g].parameterTracks.isEmpty, "the group's patterns are not carried (got %)".format(this.tracks[\g].parameterTracks.keys));
+		this.assert(main.lastWarning.asString.contains("replaced"), "one notice: %".format(main.lastWarning));
+	}
+
+	test_r11_failedReplacementKeepsTheOld {
+		var old, pt;
+		main.k = "test";
+		main.k.seq("1 0");
+		old = main.k;
+		pt = this.tracks[\k].parameterTracks.copy;
+		main.k = (a: 'nopeSynth');
+		this.assert(main.k === old, "a group that can't be built leaves i.k as it was");
+		this.assert(main.nodes[\k] === old and: { main.groups[\k].isNil }, "nothing was unregistered or added");
+		this.assert(this.tracks[\k].instrument === old and: { this.tracks[\k].parameterTracks == pt }, "the old track and patterns are kept");
+		this.assert(main.lastWarning.asString.contains("replaced").not, "no replace notice: %".format(main.lastWarning));
+	}
 }

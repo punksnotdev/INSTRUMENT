@@ -1007,6 +1007,8 @@ I8TMain : Event
 
 				};
 
+				this.prReplaceOtherKind(key, item);
+
 				super.put(key,item);
 
 				^item;
@@ -1015,6 +1017,35 @@ I8TMain : Event
 
 	}
 
+
+	// R11: i.k = <group> where i.k was an instrument, or the other way round.
+	// Called only once the new item was built: the old one is stopped and
+	// unregistered (a group with its members), and the new item gets a fresh
+	// sequencer track (tracks are keyed by name, so it would otherwise inherit
+	// the old one's patterns). Mixer channels are left to the mixer.
+	prReplaceOtherKind {|key, item|
+		var old = if( item.isKindOf(InstrumentGroup), { nodes[key] }, { groups[key] });
+		if( old.isNil or: { old === item } ) { ^this };
+		this.prWarn("INSTRUMENT: i.% was % and is replaced by %; the old one is stopped and its patterns are not carried".format(
+			key, if( old.isKindOf(InstrumentGroup), "a group", "an instrument" ), if( item.isKindOf(InstrumentGroup), "a group", "an instrument" )));
+		if( old.isKindOf(InstrumentGroup), {
+			old.stop;
+			old.dictionary.values.do {|m|
+				if( m.isKindOf(Sequenceable) and: { nodes[m.name] === m } ) {
+					m.stop;
+					sequencer.unregisterInstrument(m);
+					nodes.removeAt(m.name);
+				};
+			};
+			groups.removeAt(key);
+		}, {
+			old.stop;
+			nodes.removeAt(key);
+		});
+		sequencer.unregisterInstrument(item);
+		sequencer.registerInstrument(item);
+		if( playing == true ) { item.play };
+	}
 
 	// true when a group dropped this node when it was re-evaluated
 	prRemovedGroupMember {|node|
