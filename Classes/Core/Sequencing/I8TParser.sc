@@ -701,11 +701,11 @@ I8TParser {
 		// expand euclidean patterns:
 		eventsPost = eventsPost.collect({|event|
 			if(event.euclidean.notNil) {
-				var parts = event.euclidean.asString.split($/);
-				if(parts.size >= 2) {
-					var hits = parts[0].asInteger;
-					var steps = parts[1].asInteger;
-					var pattern = I8TParser.euclidean(hits, steps);
+				var parts = I8TParser.euclideanSpec(event.euclidean);
+				if(parts.notNil) {
+					var hits = parts[0];
+					var steps = parts[1];
+					var pattern = I8TParser.euclidean(hits, steps, parts[2]);
 					var eventDuration = event.duration.asFloat / steps;
 					pattern.collect({|hit|
 						if(hit == 1) {
@@ -951,11 +951,11 @@ I8TParser {
 		if( operators.isKindOf(IdentityDictionary) ) {
 
 			if( operators[$%].notNil ) {
-				var euclideanSpec = operators[$%].asString.split($/);
-				if(euclideanSpec.size >= 2) {
-					var hits = euclideanSpec[0].asInteger;
-					var steps = euclideanSpec[1].asInteger;
-					var pattern = I8TParser.euclidean(hits, steps);
+				var euclideanSpec = I8TParser.euclideanSpec(operators[$%]);
+				if(euclideanSpec.notNil) {
+					var hits = euclideanSpec[0];
+					var steps = euclideanSpec[1];
+					var pattern = I8TParser.euclidean(hits, steps, euclideanSpec[2]);
 					var totalDuration = events.collect({|e| e.duration.asFloat}).sum;
 					var slotDuration = totalDuration / steps;
 					var newEvents = List.new;
@@ -1036,7 +1036,27 @@ I8TParser {
 
 	}
 
-	*euclidean { |hits, steps|
+	// "3/8" -> [3, 8, 0]; "3/8+2" -> [3, 8, 2] (rotation); nil when there is no "/".
+	// R24 (P7): "+n" used to be dropped silently (asInteger stops at the "+").
+	*euclideanSpec {|spec|
+		var str = spec.asString, parts, plus, rot = 0;
+		plus = str.indexOf($+);
+		if( plus.notNil ) {
+			rot = str.copyToEnd(plus + 1).asInteger;
+			str = str.copyFromStart(plus - 1);
+		};
+		parts = str.split($/);
+		if( parts.size < 2 ) { ^nil };
+		^[parts[0].asInteger, parts[1].asInteger, rot]
+	}
+
+	// Bjorklund: `hits` spread over `steps`; rotation r starts the cycle r steps later
+	// (rotates left, as Tidal's euclidOff and Strudel's third euclid argument): 3/8+2 = .x..x.x.
+	*euclidean { |hits, steps, rotation = 0|
+		^this.prBjorklund(hits, steps).rotate((rotation ? 0).asInteger.neg)
+	}
+
+	*prBjorklund { |hits, steps|
 		var front, back, bjorklund;
 
 		if(hits <= 0) { ^Array.fill(steps, 0) };

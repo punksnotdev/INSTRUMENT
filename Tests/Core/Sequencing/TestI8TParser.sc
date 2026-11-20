@@ -57,4 +57,17 @@ TestI8TParser : UnitTest {
 		this.assert(amps.("(1 2)ppp 3").first < 0.5, "ppp after ) still sets dynamics");
 		this.assertEquals(this.vals("Dx2 Ebx2 C#x2"), ["D", "D", "Eb", "Eb", "C#", "C#"], "note names keep x (README forms)");
 	}
+
+	// R24 (P7): Euclid "+n" rotates the cycle left by n steps (Tidal euclidOff, Strudel's offset).
+	// It used to be dropped silently: "(1)%3/8+2" played as "(1)%3/8".
+	test_R24_euclidRotation {
+		var plain = ["1", "r", "r", "1", "r", "r", "1", "r"];
+		this.assertEquals(this.vals("(1)%3/8"), plain, "3/8 unrotated");
+		this.assertEquals(this.vals("(1)%3/8+2"), plain.rotate(-2), "(1)%3/8+2 starts 2 steps later");
+		this.assertEquals(this.vals("1%3/8+2"), plain.rotate(-2), "per-event form rotates too");
+		this.assertEquals(this.vals("(1)%3/8+8"), plain, "+steps wraps to the start");
+		this.assertEquals(I8TParser.parse("(1)%3/8+2")[0].collect(_.duration).sum, 1.0, "rotation keeps the total duration");
+		this.assertEquals(I8TParser.euclideanSpec("5/8+3"), [5, 8, 3], "spec reader");
+		this.assertEquals(I8TParser.euclideanSpec("5/8"), [5, 8, 0], "no rotation = 0");
+	}
 }
