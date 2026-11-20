@@ -42,6 +42,12 @@ Sequencer : I8TNode
 	// true while an atNextBar function runs (just before the bar line)
 	var <inBarLead = false;
 
+	// R10: panic (Cmd-.) state
+	var <isPanicked = false;
+	var panicTracks;          // ParameterTracks to restart on resume
+	var panicRoutines = false; // were the bar/beat routines running at panic
+	var barGeneration = 0;    // bumped by panic: cancels atNextBar functions queued before it
+
 	// END V2
 
 
@@ -267,22 +273,60 @@ Sequencer : I8TNode
 	// so on the bar itself some tracks could already have played their downbeat. While func runs,
 	// inBarLead is true and ParameterTrack:go restarts a track on the bar line instead of now
 	// (ParameterTrack:play already quantizes to it).
+	// A panic between the call and the bar line cancels func.
 	atNextBar {|func|
-		var bar = timeSignature.beats, now = main.clock.beats, next;
+		var bar = timeSignature.beats, now = main.clock.beats, next, generation = barGeneration;
 		next = ((now - 1e-6) / bar).ceil * bar;
 		main.clock.schedAbs(next - this.class.barLeadBeats, {
 			var error;
-			inBarLead = true;
-			error = I8TGuard.run(func)[1];
-			inBarLead = false;
-			if( error.notNil ) {
-				("Sequencer: function at the bar line failed: %".format(error.tryPerform(\errorString) ? error)).warn;
+			if( generation == barGeneration ) {
+				inBarLead = true;
+				error = I8TGuard.run(func)[1];
+				inBarLead = false;
+				if( error.notNil ) {
+					("Sequencer: function at the bar line failed: %".format(error.tryPerform(\errorString) ? error)).warn;
+				};
 			};
 			nil
 		});
 	}
 
 	*barLeadBeats { ^1e-7 }
+
+	// R10 (Cmd-.): stop every track and the bar/beat routines, never restart on its own.
+	// Instruments, tracks and patterns are kept; atNextBar functions (a queued go, ...) queued
+	// before the panic are cancelled. Safe to call before or after Cmd-. clears the clock queue
+	// (the cleared routines are left suspended, so they are stopped and dropped here).
+	panic {
+		barGeneration = barGeneration + 1;
+		if( isPanicked.not ) { panicTracks = IdentitySet.new; panicRoutines = false };
+		if( barRoutine.notNil or: { beatRoutine.notNil } ) { panicRoutines = true };
+		playing = false;
+		if(barRoutine.notNil) { barRoutine.stop; barRoutine = nil };
+		if(beatRoutine.notNil) { beatRoutine.stop; beatRoutine = nil };
+		sequencerTracks.do({|track|
+			track.parameterTracks.do({|p| if( p.playing == true ) { panicTracks.add(p) } });
+			track.stop;
+		});
+		isPanicked = true;
+	}
+
+	// Restart what panic stopped (and patterns added while panicked) from step 0 on the next
+	// bar line, on the same instruments and tracks. Tracks removed meanwhile are skipped.
+	// Not panicked: does nothing.
+	resume {
+		var held;
+		if( isPanicked.not ) { ^this };
+		isPanicked = false;
+		held = panicTracks; panicTracks = nil;
+		sequencerTracks.do({|track| track.resumeParameterTracks(held) });
+		if( panicRoutines ) { this.play };
+	}
+
+	// a parameter track that got its first pattern while panicked: started by resume
+	prHoldForResume {|parameterTrack|
+		if( isPanicked ) { panicTracks.add(parameterTrack) };
+	}
 
 
 	playInstrument {|instrument, position|
