@@ -22,6 +22,9 @@ I8TMixer : Sequenceable
 
 	var <masterGroup;
 
+	// per server: the ServerTree function of the mixer that rebuilds there (the newest one)
+	classvar treeFuncs;
+
 	*new {|main_|
 		^super.new(main_);
 	}
@@ -62,6 +65,45 @@ I8TMixer : Sequenceable
 
 		masterFx = this.addFxChain('master',nil,master);
 
+		this.registerTreeRebuild;
+
+	}
+
+	// R10: Cmd-. frees every node on the server; the server then runs ServerTree.
+	// Only the mixer of main registers (a stand-alone I8TMixer does not), and a newer
+	// mixer on the same server replaces the older one's function.
+	registerTreeRebuild {
+		var server = main.server, func;
+		if( main.mixer !== this ) { ^this };
+		treeFuncs = treeFuncs ?? { IdentityDictionary.new };
+		treeFuncs[server] !? {|old| ServerTree.remove(old, server) };
+		func = { this.rebuild };
+		treeFuncs[server] = func;
+		ServerTree.add(func, server);
+	}
+
+	// Re-creates, under their existing node IDs and in one bundle: main's parGroup,
+	// the four mixer groups, and every live channel's group, synths and send listeners.
+	// This function owns parGroup's /g_new: I8TMain does not re-create any group after
+	// Cmd-. (L1's R10 pt1 only keeps the clock and stops the tracks).
+	// Instrument synths come back with their next note. Known limits: eq values set by
+	// hand are not tracked client side, so the eq comes back flat; with several
+	// individual FX on one channel their order is not kept (the chain is a dictionary).
+	rebuild {
+		var server = main.server, msgs = List.new, chans;
+		if( main.mixer !== this ) { ^this };
+		if( masterGroup.isNil ) { ^this };
+		msgs.add( main.parGroup.newMsg(server.defaultGroup, \addToHead) );
+		// same actions as setupMaster: mix, groups, fx, master
+		msgs.add( masterGroup.newMsg(main.parGroup, \addToTail) );
+		msgs.add( mixNodeGroup.newMsg(main.parGroup, \addToHead) );
+		msgs.add( groupsNodeGroup.newMsg(masterGroup, \addBefore) );
+		msgs.add( fxNodeGroup.newMsg(masterGroup, \addBefore) );
+		chans = this.liveChannels.asArray.select {|ch| ch.isFreed.not };
+		chans.do {|ch| msgs.addAll( ch.rebuildMsgs ) };
+		// listeners sit after their source's outSynth: every channel must exist first
+		chans.do {|ch| msgs.addAll( ch.rebuildListenerMsgs ) };
+		server.listSendBundle(nil, msgs);
 	}
 
 

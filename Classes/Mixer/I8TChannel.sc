@@ -29,6 +29,8 @@ I8TChannel : Sequenceable
 	var channelGroup;
 
 	var sourceListeners;
+	var listenerSources;    // source channel of each listener, by the same key (for rebuild)
+	var freed;              // free (no module) was called: nothing to rebuild
 
 	var connectedTo;        // the channel this one was connected to (connect), nil otherwise
 	var <currentOutIndex;   // the bus index outSynth actually writes to (nil outBus = 0)
@@ -791,6 +793,7 @@ I8TChannel : Sequenceable
 	free {|module|
 
 		if( module.isNil, {
+			freed = true;
 			channelGroup.free;
 			// freeFxChain skips fxChain[\channel], which is this channel itself
 			this.freeFxChain;
@@ -886,6 +889,7 @@ I8TChannel : Sequenceable
 					sourceListeners[key].free;
 				};
 				sourceListeners[key] = sl;
+				listenerSources[key] = source;
 			};
 
 		};
@@ -909,6 +913,7 @@ I8TChannel : Sequenceable
 			if( sl.isKindOf(Synth) ) {
 				sl.free;
 				sourceListeners.removeAt(key);
+				listenerSources.removeAt(key);
 			};
 
 		};
@@ -919,6 +924,7 @@ I8TChannel : Sequenceable
 	setupListeners {
 
 		sourceListeners = IdentityDictionary.new;
+		listenerSources = IdentityDictionary.new;
 
 		inputsBus = Bus.audio(main.server,2);
 
@@ -1016,6 +1022,7 @@ I8TChannel : Sequenceable
 		if( sourceListeners.notNil ) {
 			sourceListeners.collect(_.free);
 			sourceListeners.clear;
+			listenerSources.clear;
 		};
 
 		// nil after the first kill, so a second kill frees nothing twice
@@ -1043,6 +1050,58 @@ I8TChannel : Sequenceable
 		// only free an inbus this channel allocated (master channels share the mixer bus)
 		if( ownedInbus.notNil ) { ownedInbus.free; ownedInbus = nil };
 
+	}
+
+	isFreed { ^freed == true }
+
+	// R10 (I8TMixer:rebuild): messages that re-create this channel's group and synths
+	// under their existing node IDs, with the same placement as init / setup / setupFx.
+	rebuildMsgs {
+		var msgs = List.new, outArgs, groupFx, soloFx;
+		if( channelGroup.isNil or: { this.isFreed } ) { ^msgs };
+		msgs.add( channelGroup.newMsg(channelGroup.group, \addToHead) );
+		msgs.add( inSynth.newMsg(channelGroup, [\inBus,inbus,\outBus,bus], \addToTail) );
+		msgs.add( inputsSynth.newMsg(inSynth, [\inBus,inputsBus,\outBus,bus], \addBefore) );
+		[eq, compressor, locut].do {|s|
+			s !? { msgs.add( s.newMsg(inSynth, [\inBus,bus,\outBus,bus], \addAfter) ) };
+		};
+		outArgs = [\inBus,bus,\outBus,outbus];
+		outAmp !? { outArgs = outArgs ++ [\amp,outAmp] };
+		pan !? { outArgs = outArgs ++ [\pan,pan] };
+		msgs.add( outSynth.newMsg(channelGroup, outArgs, \addToTail) );
+		// group fx before outSynth in index order, then individual fx before the first group fx
+		groupFx = fxChain.keys.select {|k| this.isGroupFxStoreKey(k) and: { fxChain[k].isKindOf(I8TSynth) } }
+			.asArray.sort {|a, b| this.fxIndex(a) < this.fxIndex(b) };
+		soloFx = fxChain.keys.select {|k| (k != \channel) and: { this.isGroupFxStoreKey(k).not } and: { fxChain[k].isKindOf(I8TSynth) } }.asArray;
+		groupFx.do {|k| msgs.add( this.fxRebuildMsg(fxChain[k], outSynth) ) };
+		soloFx.do {|k|
+			msgs.add( this.fxRebuildMsg(fxChain[k], groupFx.notEmpty.if({ fxChain[groupFx.first].synth }, { outSynth })) );
+		};
+		^msgs.reject(_.isNil)
+	}
+
+	rebuildListenerMsgs {
+		var msgs = List.new;
+		if( channelGroup.isNil or: { this.isFreed } ) { ^msgs };
+		sourceListeners.keysValuesDo {|key, sl|
+			var source = listenerSources[key];
+			if( sl.isKindOf(Synth) and: { source.notNil } and: { source.outSynth.notNil } ) {
+				msgs.add( sl.newMsg(source.outSynth, [\inBus, source.bus, \outBus, inputsBus], \addAfter) );
+			};
+		};
+		^msgs
+	}
+
+	fxIndex {|key|
+		var parts = key.asString.split($_);
+		^if( key.asSymbol == \groupFx ) { -1 } { parts.last.asInteger }
+	}
+
+	fxRebuildMsg {|fx, target|
+		var s = fx.synth, args = [\inBus,bus,\outBus,bus];
+		if( s.isKindOf(Synth).not ) { ^nil };
+		(fx.userParams ? ()).keysValuesDo {|k, v| args = args ++ [k, v] };
+		^s.newMsg(target, args, \addBefore)
 	}
 
 	releaseWritersOf {|buses|
