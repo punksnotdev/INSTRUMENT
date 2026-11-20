@@ -357,8 +357,8 @@ Sequencer : I8TNode
 		isPanicked = true;
 	}
 
-	// Restart what panic stopped (and patterns added while panicked) on the next bar line, on the
-	// same instruments and tracks. Tracks removed meanwhile are skipped. Not panicked: does nothing.
+	// Restart what panic stopped on the next bar line, on the same instruments and tracks; a track
+	// seq'd while panicked already plays and is left alone (R31d). Tracks removed meanwhile are skipped. Not panicked: does nothing.
 	// R31b (ASSUMED reading of "keeps phase"): as if it had kept playing -- each track resumes at
 	// the position it would be at by then, and the beat counter (when/every) moves on by the beats
 	// that passed.
@@ -374,11 +374,6 @@ Sequencer : I8TNode
 			if( panicNextTick.notNil ) { beats = beats + (main.clock.nextTimeOnGrid(1) - panicNextTick).round.asInteger.max(0) };
 			this.play;
 		};
-	}
-
-	// a parameter track that got its first pattern while panicked: started by resume
-	prHoldForResume {|parameterTrack|
-		if( isPanicked ) { panicTracks.add(parameterTrack) };
 	}
 
 

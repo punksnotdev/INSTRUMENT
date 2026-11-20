@@ -1,7 +1,7 @@
 // S20 (R10 pt 2): sequencer.panic (what Cmd-. calls) stops every track and the beat/bar routines and
 // never restarts on its own; instruments, tracks and patterns survive; resume restarts them on
 // the next bar line; an atNextBar function (a queued go) from before the panic is cancelled;
-// a pattern added while panicked waits for resume.
+// a pattern seq'd while panicked plays at once (next bar), without resume (R31d).
 // R31a: sequencer.stop cancels queued atNextBar functions too.
 // R31b (ASSUMED reading): resume keeps phase, as if the tracks and the beat counter had kept going.
 // Patterns start at bar 4 (seq at 0.5): "1 2 3 4" plays step (beat mod 4).
@@ -94,22 +94,41 @@
 		}
 	),
 	(
-		name: "S20c a pattern added while panicked waits for resume; a track stopped before panic stays stopped",
+		name: "S20c a pattern seq'd while panicked plays on the next bar without resume, and resume leaves it alone (R31d); a track stopped before panic stays stopped",
 		beats: 16,
 		setup: {|m|
 			m.a = h.inst(m, \a); m.b = h.inst(m, \b); m.c = h.inst(m, \c);
 			m.clock.schedAbs(0.5, { m.a.seq(\trigger, "1 2 3 4"); m.c.seq(\trigger, "1 2 3 4"); nil });
 			m.clock.schedAbs(2.5, { m.sequencer.sequencerTracks[\c].stop; nil });
 			m.clock.schedAbs(5.5, { m.sequencer.panic; nil });
-			m.clock.schedAbs(6.5, { m.b.seq(\trigger, "5 6 7 8"); nil });
+			m.clock.schedAbs(6.5, { m.b.seq(\trigger, "5 6 7 8"); m.panickedAtSeq = m.sequencer.isPanicked; nil });
 			m.clock.schedAbs(9.5, { m.sequencer.resume; nil });
 		},
 		check: {|m|
 			var f = List.new;
-			h.expect(f, m.a.vals(5.6, 12).isEmpty and: { m.b.vals(0, 12).isEmpty }, "sound while panicked: a " ++ m.a.vals(5.6, 12).asCompileString ++ " b " ++ m.b.vals(0, 12).asCompileString);
+			h.expect(f, m.panickedAtSeq == true, "not panicked when b was seq'd");
+			h.expect(f, m.a.vals(5.6, 12).isEmpty, "a (held by panic) played before resume's bar: " ++ m.a.vals(5.6, 12).asCompileString);
 			h.expect(f, h.sameEvents(m.a.vals(12, 14), [[12,1],[13,2]]), "a 12..14 = " ++ m.a.vals(12, 14).asCompileString);
-			h.expect(f, h.sameEvents(m.b.vals(12, 14), [[12,5],[13,6]]), "b 12..14 = " ++ m.b.vals(12, 14).asCompileString);
+			// resume at 9.5 must not restart b (that would silence it until 12)
+			h.expect(f, h.sameEvents(m.b.vals(0, 14), [[8,5],[9,6],[10,7],[11,8],[12,5],[13,6]]), "b 0..14 = " ++ m.b.vals(0, 14).asCompileString);
 			h.expect(f, m.c.vals(2.6, 16).isEmpty, "stopped track c played: " ++ m.c.vals(2.6, 16).asCompileString);
+			f
+		}
+	),
+	(
+		name: "S20g a track playing at panic and seq'd again while panicked plays on the next bar; resume leaves it alone, no gap (R31d)",
+		beats: 16,
+		setup: {|m|
+			m.a = h.inst(m, \a);
+			m.clock.schedAbs(0.5, { m.a.seq(\trigger, "1 2 3 4"); nil });
+			m.clock.schedAbs(5.5, { m.sequencer.panic; nil });
+			m.clock.schedAbs(6.5, { m.a.seq(\trigger, "5 6 7 8"); nil });
+			m.clock.schedAbs(9.5, { m.sequencer.resume; nil });
+		},
+		check: {|m|
+			var f = List.new;
+			// resume at 9.5 must not restart a (that would silence it until 12)
+			h.expect(f, h.sameEvents(m.a.vals(5.6, 14), [[8,5],[9,6],[10,7],[11,8],[12,5],[13,6]]), "a 5.6..14 = " ++ m.a.vals(5.6, 14).asCompileString);
 			f
 		}
 	),

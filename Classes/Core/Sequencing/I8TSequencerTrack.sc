@@ -80,13 +80,10 @@ SequencerTrack
 
 		if( test.isNil || test.asSymbol != \test ) {
 			// when already playing, updateSequenceInfo schedules the swap on the next bar
+			// R31d: also while panicked -- a seq is the user's own request, not an automatic
+			// restart (R10: panic itself never restarts anything); resume then leaves it alone
 			if( parameterTracks[ parameter ].playing != true ) {
-				// after a panic (Cmd-.) nothing starts until resume (R10)
-				if( main.notNil and: { main.sequencer.isPanicked == true }, {
-					main.sequencer.prHoldForResume( parameterTracks[ parameter ] );
-				}, {
-					parameterTracks[ parameter ].play;
-				});
+				parameterTracks[ parameter ].play;
 			};
 		};
 
@@ -167,7 +164,8 @@ SequencerTrack
 	// at the position each would be at had it kept playing (R31b; a track that never played: step 0)
 	resumeParameterTracks {|held|
 		var any = false, at = main.clock.nextTimeOnGrid(main.sequencer.timeSignature.beats);
-		parameterTracks.do({|p| if( held.includes(p) ) { p.play(p.positionAt(at)); any = true } });
+		// R31d: a track already playing again (seq'd while panicked) is left as it is
+		parameterTracks.do({|p| if( held.includes(p) and: { p.playing != true } ) { p.play(p.positionAt(at)); any = true } });
 		if( any ) { playing = true };
 	}
 
