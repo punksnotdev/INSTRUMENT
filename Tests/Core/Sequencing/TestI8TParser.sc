@@ -146,6 +146,25 @@ TestI8TParser : UnitTest {
 		this.assertEquals(err !? {|e| e.errorString }, nil, "i.k.seq(...).shift(1) does not throw");
 	}
 
+	// Review (2026-11-20): shift moved whole events, so uneven durations changed the loop length
+	// ("1:2 2 3 4".shift(1) -> [2, 2, 1, 1], total 6) and shift(5) on 4 steps gave 5 events.
+	// Values move, durations stay in their slots; |n| >= the step count gives all rests.
+	test_shiftKeepsSlotsNonUniform {
+		var mk = { PatternEvent(I8TPattern("1:2 2 3 4"), (), \revShift2) };
+		var look = {|pe| [pe.pattern.pattern.collect {|e| e[\val].asString }, pe.pattern.pattern.collect {|e| e[\duration].asFloat }] };
+		var pe;
+		pe = mk.value; pe.shift(1);
+		this.assertEquals(look.(pe), [["r", "1", "2", "3"], [2.0, 1.0, 1.0, 1.0]], "shift(1): values move, durations stay");
+		pe = mk.value; pe.shift(-1);
+		this.assertEquals(look.(pe), [["2", "3", "4", "r"], [2.0, 1.0, 1.0, 1.0]], "shift(-1): values move, durations stay");
+		pe = mk.value; pe.shift(5);
+		this.assertEquals(look.(pe), [["r", "r", "r", "r"], [2.0, 1.0, 1.0, 1.0]], "shift(5) on 4 steps: 4 rests, same slots");
+		pe = mk.value; pe.shift(-4);
+		this.assertEquals(look.(pe)[0], ["r", "r", "r", "r"], "shift(-4) on 4 steps: 4 rests");
+		pe = mk.value; pe.shift(0);
+		this.assertEquals(look.(pe), [["1", "2", "3", "4"], [2.0, 1.0, 1.0, 1.0]], "shift(0) unchanged");
+	}
+
 	// Phase 0 spike (measured 2026-11-20): transport compared vals with === "0" (identity), so
 	// a parsed "0" (and "0.5": asInteger 0) was never moved.
 	test_spike_transportMovesZero {

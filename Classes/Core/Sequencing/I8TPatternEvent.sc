@@ -72,13 +72,20 @@ PatternEvent : SequencerEvent
 		pattern.pattern = pattern.pattern.rotate(n);
 	}
 
-	// shift by n steps (n > 0 later, n < 0 earlier); the emptied steps become rests that keep the
-	// duration of the step they replace. Array.shift alone filled them with 0.0, which is not an
-	// event: updateSequenceInfo then threw on .duration (spike, measured 2026-11-20).
+	// shift by n steps (n > 0 later, n < 0 earlier). The step values move; the durations stay in
+	// their slots, so the step count and the loop length never change (review, 2026-11-20: moving
+	// whole events turned "1:2 2 3 4".shift(1) into durations [2, 2, 1, 1], total 5 -> 6).
+	// The emptied steps become rests holding the duration of their slot; |n| >= the step count
+	// clamps: every step is a rest (wrapping is what rotate does). Array.shift filled the emptied
+	// steps with 0.0, not an event, so updateSequenceInfo threw on .duration (spike, 2026-11-20).
 	shift {|n=0|
-		var old = pattern.pattern;
-		pattern.pattern = old.shift(n.asInteger, nil).collect {|e, i|
-			e ?? { (val: \r, duration: old[i] !? {|o| o[\duration] } ? 1, amplitude: 0.5) }
+		var old = pattern.pattern, k = n.asInteger;
+		pattern.pattern = old.collect {|slot, i|
+			var src = old[i - k];
+			var dur = slot !? {|o| o[\duration] } ? 1;
+			if( (i - k) >= 0 and: { src.isKindOf(Event) },
+				{ src.copy.put(\duration, dur) },
+				{ (val: \r, duration: dur, amplitude: 0.5) })
 		};
 	}
 
