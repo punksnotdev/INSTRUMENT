@@ -51,9 +51,12 @@ I8TMixer : Sequenceable
 
 		masterGroup = ParGroup.tail(main.parGroup);
 
+		// execution order: instrument channels, group channels, fx channels, master.
+		// The master reads the mixer bus, so everything writing to it must run first.
+		// (Created in this order so the node IDs stay the same.)
 		mixNodeGroup = ParGroup.head(main.parGroup);
-		groupsNodeGroup = ParGroup.tail(main.parGroup);
-		fxNodeGroup = ParGroup.tail(main.parGroup);
+		groupsNodeGroup = ParGroup.before(masterGroup);
+		fxNodeGroup = ParGroup.before(masterGroup);
 
 		master = this.createMasterChannels();
 
