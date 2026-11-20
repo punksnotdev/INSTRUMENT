@@ -94,10 +94,10 @@ InstrumentGroup : Sequenceable
 		});
 	}
 
-	go {|time|
+	go {|time, now = false|
 		this.collect({|item|
 			if( (item.isKindOf(I8TInstrument)) || (item.isKindOf(InstrumentGroup))) {
-				item.go(time);
+				item.go(time, now);
 			};
 		});
 	}

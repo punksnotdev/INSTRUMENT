@@ -258,4 +258,68 @@ TestI8TW1Api : UnitTest {
 		this.assert(main.k.dictionary[\a].channel.isKindOf(I8TChannel) and: { main.mixer.liveChannels.includes(main.k.dictionary[\a].channel) },
 			"the group member has its own live channel");
 	}
+
+	// ------------------------------------------------------------ R10 pt1 + R9 wiring
+
+	pt {|key| ^this.tracks[key].parameterTracks[\trigger] }
+
+	test_r10_clockIsPermanent {
+		this.assert(main.clock.permanent == true, "the main clock survives Cmd-. (permanent)");
+	}
+
+	test_r10_cmdPeriodPanicsAndPlayResumes {
+		var k;
+		main.k = "test";
+		main.k.seq("1 0 1 0");
+		k = main.k;
+		(this.bar * 2).wait;
+		this.assert(this.pt(\k).playing == true, "(setup) the track plays");
+		main.doOnCmdPeriod; // what CmdPeriod.run does for each registered object
+		this.assert(main.sequencer.isPanicked, "Cmd-. panics the sequencer");
+		this.assert(this.pt(\k).playing != true, "the track is stopped");
+		this.assert(main.k === k and: { main.nodes[\k] === k }, "the instrument survives (no kill)");
+		this.assert(this.pt(\k).patterns.notEmpty, "its pattern survives");
+		this.assert(main.clock.isRunning, "the clock still runs");
+		main.play;
+		this.assert(main.sequencer.isPanicked.not, "i.play resumes");
+		(this.bar * 2).wait;
+		this.assert(this.pt(\k).playing == true, "the track plays again after i.play");
+	}
+
+	test_r9_goWiring {
+		main.k = "test";
+		main.k.seq("1 0 1 0");
+		(this.bar * 2).wait;
+		this.pt(\k).beats = 0;
+		main.go(3);
+		this.assertEquals(this.pt(\k).beats, 0, "i.go(3) waits for the bar line");
+		(this.bar * 2).wait;
+		this.assertEquals(this.pt(\k).beats, 3, "i.go(3) jumped on the bar line");
+		main.go(1, true);
+		this.assertEquals(this.pt(\k).beats, 1, "i.go(1, true) jumps now");
+		main.k.go(2);
+		this.assertEquals(this.pt(\k).beats, 1, "i.k.go(2) waits for the bar line");
+		(this.bar * 2).wait;
+		this.assertEquals(this.pt(\k).beats, 2, "i.k.go(2) jumped on the bar line");
+		main.k.go(0, true);
+		this.assertEquals(this.pt(\k).beats, 0, "i.k.go(0, true) jumps now");
+	}
+
+	test_r9_clearRestoreAtTheBar {
+		main.k = "test";
+		main.k.seq("1 0 1 0");
+		(this.bar * 2).wait;
+		main.clear;
+		this.assert(main.isTrackPlaying(main.k), "i.clear: still playing until the bar line");
+		(this.bar * 2).wait;
+		this.assert(main.isTrackPlaying(main.k).not, "i.clear paused it on the bar line");
+		main.restore;
+		this.assert(main.isTrackPlaying(main.k).not, "i.restore: still paused until the bar line");
+		(this.bar * 2).wait;
+		this.assert(main.isTrackPlaying(main.k), "i.restore played it on the bar line");
+		main.clear(\a, true);
+		this.assert(main.isTrackPlaying(main.k).not, "i.clear(name, true) pauses now");
+		main.restore(\a, true);
+		this.assert(main.isTrackPlaying(main.k), "i.restore(name, true) plays now");
+	}
 }

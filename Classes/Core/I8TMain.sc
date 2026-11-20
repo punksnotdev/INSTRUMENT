@@ -138,6 +138,8 @@ I8TMain : Event
 
 		// clock = TempoClock.default;
 		clock = TempoClock.new( TempoClock.default.tempo );
+		// R10: Cmd-. must not stop the clock (the session survives, i.play resumes)
+		clock.permanent = true;
 
 		ready = false;
 		
@@ -148,9 +150,8 @@ I8TMain : Event
 				instance = this;
 			};
 
-			CmdPeriod.add({
-				this.kill()
-			});
+			// R10: Cmd-. is a panic (see cmdPeriod), not a kill
+			CmdPeriod.add(this);
 
 
 			nodes = Dictionary.new;
@@ -384,11 +385,24 @@ I8TMain : Event
 		sequencer.speed = speed_;
 	}
 
+	// R10: Cmd-. (CmdPeriod calls this): stop every track and routine, keep the
+	// instruments, patterns and clock. i.play resumes.
+	cmdPeriod {
+		if( sequencer.notNil ) { sequencer.panic };
+	}
+
 	play {
 
 		if( ready == true, {
 
 			playing = true;
+
+			// R10: after Cmd-., restart what the panic stopped (on the next bar,
+			// from step 0) instead of playing every node again
+			if( sequencer.isPanicked == true ) {
+				sequencer.resume;
+				^this
+			};
 
 			nodes.collect({|node|
 
@@ -491,7 +505,13 @@ I8TMain : Event
 	}
 
 
-	clear {|name|
+	// R9: at the next bar line (snapshot, pause and jump to 0 all happen there);
+	// now: true does it right away
+	clear {|name, now = false|
+		if( now == true, { this.prClear(name) }, { sequencer.atNextBar({ this.prClear(name) }) });
+	}
+
+	prClear {|name|
 
 		var clearName;
 		var snapshotGroups;
@@ -551,11 +571,16 @@ I8TMain : Event
 
 		this.clearSequencerFunctions();
 
-		this.go(0);
+		sequencer.go(0, true);
 
 	}
 
-	restore {|name|
+	// R9: at the next bar line, like clear; now: true does it right away
+	restore {|name, now = false|
+		if( now == true, { this.prRestore(name) }, { sequencer.atNextBar({ this.prRestore(name) }) });
+	}
+
+	prRestore {|name|
 		if( name.notNil, {
 
 
@@ -597,7 +622,7 @@ I8TMain : Event
 
 		});
 
-		this.go(0);
+		sequencer.go(0, true);
 
 	}
 
@@ -617,14 +642,15 @@ I8TMain : Event
 
 	}
 
-	go {|time=0|
+	// R9: jump to `time` on the next bar line; now: true jumps right away
+	go {|time=0, now = false|
 
 		time = time ? 0;
 		if( time.isNumber.not ) {
 			("go: time must be a number, got " ++ time.cs).warn;
 			^this
 		};
-		sequencer.go(time);
+		sequencer.go(time, now);
 
 	}
 
