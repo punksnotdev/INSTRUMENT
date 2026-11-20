@@ -278,10 +278,11 @@ ParameterTrack
 		if(time.isNil) { time = 0 };
 		beats = time;
 		if(playing == true) {
-			// Restart routine at new position
+			// Restart routine at new position: now, or on the coming bar line when called
+			// from a Sequencer:atNextBar function (which runs just before the bar, R9)
 			this.stop;
 			playing = true;
-			this.play(time, 0);
+			this.play(time, if( main.sequencer.inBarLead == true, { main.sequencer.timeSignature.beats }, { 0 }));
 		};
 	}
 

@@ -39,6 +39,9 @@ Sequencer : I8TNode
 	var <queue;
 	var <timeSignature;
 
+	// true while an atNextBar function runs (just before the bar line)
+	var <inBarLead = false;
+
 	// END V2
 
 
@@ -229,20 +232,57 @@ Sequencer : I8TNode
 		if(barRoutine.notNil) { barRoutine.stop; barRoutine = nil };
 		if(beatRoutine.notNil) { beatRoutine.stop; beatRoutine = nil };
 		sequencerTracks.do({|track| track.stop });
-		this.go(0);
+		this.go(0, true);
 	}
 
 	rewind {
-		this.go(0);
+		this.go(0, true);
 	}
 
 
-	go {|time|
-		beats = time ? 0;
+	// Jump every track (and the beat counter) to `time`.
+	// now: false (R9) -- at the next bar line on main.clock (see atNextBar);
+	// now: true -- right away (what go did before R9). nil time = 0.
+	go {|time, now = false|
+		time = time ? 0;
+		if( time.isNumber.not or: { time.isNaN } or: { time.abs == inf } ) {
+			("Sequencer: go ignored, time must be a finite number (got %)".format(time.asCompileString)).warn;
+			^this
+		};
+		if( now == true, { this.prGoNow(time) }, { this.atNextBar({ this.prGoNow(time) }) });
+	}
+
+	prGoNow {|time|
+		beats = time;
 		sequencerTracks.do({|track|
 			track.go( time );
 		});
 	}
+
+	// Run func once at the next bar line (bar = timeSignature.beats, bar lines at multiples of it
+	// from beat 0) on main.clock, through I8TGuard (an error is warned, never thrown). Returns at once.
+	// Called on a bar line (within 1e-6 beats), it runs on that bar line: then the lead time is
+	// already past, so the clock runs func before the tracks still queued on the bar (measured, S19c).
+	// func runs barLeadBeats before the bar line: clock ties run in insertion order (measured),
+	// so on the bar itself some tracks could already have played their downbeat. While func runs,
+	// inBarLead is true and ParameterTrack:go restarts a track on the bar line instead of now
+	// (ParameterTrack:play already quantizes to it).
+	atNextBar {|func|
+		var bar = timeSignature.beats, now = main.clock.beats, next;
+		next = ((now - 1e-6) / bar).ceil * bar;
+		main.clock.schedAbs(next - this.class.barLeadBeats, {
+			var error;
+			inBarLead = true;
+			error = I8TGuard.run(func)[1];
+			inBarLead = false;
+			if( error.notNil ) {
+				("Sequencer: function at the bar line failed: %".format(error.tryPerform(\errorString) ? error)).warn;
+			};
+			nil
+		});
+	}
+
+	*barLeadBeats { ^1e-7 }
 
 
 	playInstrument {|instrument, position|
