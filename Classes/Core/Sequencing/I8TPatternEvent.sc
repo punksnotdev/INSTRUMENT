@@ -72,8 +72,14 @@ PatternEvent : SequencerEvent
 		pattern.pattern = pattern.pattern.rotate(n);
 	}
 
+	// shift by n steps (n > 0 later, n < 0 earlier); the emptied steps become rests that keep the
+	// duration of the step they replace. Array.shift alone filled them with 0.0, which is not an
+	// event: updateSequenceInfo then threw on .duration (spike, measured 2026-11-20).
 	shift {|n=0|
-		pattern.pattern = pattern.pattern.shift(n);
+		var old = pattern.pattern;
+		pattern.pattern = old.shift(n.asInteger, nil).collect {|e, i|
+			e ?? { (val: \r, duration: old[i] !? {|o| o[\duration] } ? 1, amplitude: 0.5) }
+		};
 	}
 
 	lace {|length=0|
@@ -87,6 +93,10 @@ PatternEvent : SequencerEvent
 
 
 
+	prIsNumeric {|v|
+		^v.isNumber or: { v.isString and: { "^ *[-+]?([0-9]+[.]?[0-9]*|[.][0-9]+) *$".matchRegexp(v) } }
+	}
+
 	transport {|n=0, parameter|
 		if( parameter == \degree ) {
 			pattern.pattern = pattern.pattern.collect({|e|
@@ -95,13 +105,16 @@ PatternEvent : SequencerEvent
 			});
 			^this
 		};
+		// numbers and numeric strings move by n; rests, note names and anything else stay.
+		// The old test used === (identity) on "0" / "0.0", which a parsed String never is, and
+		// asInteger != 0, so "0" and "0.5" were never moved (spike, measured 2026-11-20).
 		pattern.pattern = pattern.pattern.collect({|e|
-			if( ( e.val.asSymbol != \r ) && ((( e.val === "0" )||( e.val === "0.0" )) || ( e.val.asInteger != 0 ) )) {
+			if( this.prIsNumeric(e.val) ) {
 				e.val = e.val.asFloat+n;
 			};
 
 			e
-			
+
 		});
 	}
 

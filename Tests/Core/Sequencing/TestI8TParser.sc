@@ -70,4 +70,34 @@ TestI8TParser : UnitTest {
 		this.assertEquals(I8TParser.euclideanSpec("5/8+3"), [5, 8, 3], "spec reader");
 		this.assertEquals(I8TParser.euclideanSpec("5/8"), [5, 8, 0], "no rotation = 0");
 	}
+
+	// Phase 0 spike (measured 2026-11-20): shift filled the emptied steps with 0.0 (Array.shift),
+	// which is not an event, so updateSequenceInfo threw on .duration.
+	test_spike_shiftFillsWithRests {
+		var pe = PatternEvent(I8TPattern("1 2 3 4"), (), \spikeShift), m, res, err;
+		pe.shift(1);
+		this.assert(pe.pattern.pattern.every(_.isKindOf(Event)), "every step is still an event");
+		this.assertEquals(pe.pattern.pattern.collect {|e| e[\val].asString }, ["r", "1", "2", "3"], "shift(1): a rest first");
+		this.assertEquals(pe.pattern.pattern.collect {|e| e[\duration] }.sum, 4, "total duration kept");
+		pe = PatternEvent(I8TPattern("1 2 3 4"), (), \spikeShift);
+		pe.shift(-1);
+		this.assertEquals(pe.pattern.pattern.collect {|e| e[\val].asString }, ["2", "3", "4", "r"], "shift(-1): a rest last");
+		// the live path: i.k.seq("...").shift(1) used to throw in updateSequenceInfo
+		m = I8THeadless.makeMain;
+		m.put(\k, I8TCrashPlayer(I8THeadless.synthDef(m, \test), main_: m).crashOn_(inf));
+		#res, err = I8TGuard.run({ m[\k].seq("1 2 3 4").shift(1) });
+		I8THeadless.disposeMain(m);
+		this.assertEquals(err !? {|e| e.errorString }, nil, "i.k.seq(...).shift(1) does not throw");
+	}
+
+	// Phase 0 spike (measured 2026-11-20): transport compared vals with === "0" (identity), so
+	// a parsed "0" (and "0.5": asInteger 0) was never moved.
+	test_spike_transportMovesZero {
+		var pe = PatternEvent(I8TPattern("0 0.5 2 r C"), (), \spikeTransport), vals;
+		pe.transport(2, \note);
+		vals = pe.pattern.pattern.collect {|e| e[\val] };
+		this.assertEquals(vals.keep(3), [2.0, 2.5, 4.0], "0, 0.5 and 2 move by 2");
+		this.assertEquals(vals[3].asString, "r", "rests stay");
+		this.assertEquals(vals[4], "C", "note names stay (unchanged behaviour)");
+	}
 }
