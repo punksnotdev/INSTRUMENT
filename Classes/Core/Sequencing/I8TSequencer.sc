@@ -41,6 +41,8 @@ Sequencer : I8TNode
 
 	// true while an atNextBar function runs (just before the bar line)
 	var <inBarLead = false;
+	var leadBar;               // the bar line the running atNextBar function is for
+	var pendingBars;           // atNextBar entries not yet run (setTimeSignature re-aims them, N1)
 
 	// R10: panic (Cmd-.) state
 	var <isPanicked = false;
@@ -267,28 +269,63 @@ Sequencer : I8TNode
 
 	// Run func once at the next bar line (bar = timeSignature.beats, bar lines at multiples of it
 	// from beat 0) on main.clock, through I8TGuard (an error is warned, never thrown). Returns at once.
-	// Called on a bar line (within 1e-6 beats), it runs on that bar line: then the lead time is
-	// already past, so the clock runs func before the tracks still queued on the bar (measured, S19c).
-	// func runs barLeadBeats before the bar line: clock ties run in insertion order (measured),
-	// so on the bar itself some tracks could already have played their downbeat. While func runs,
-	// inBarLead is true and ParameterTrack:go restarts a track on the bar line instead of now
-	// (ParameterTrack:play already quantizes to it).
-	// A panic between the call and the bar line cancels func.
+	// - Called within 1e-6 beats of a bar line (either side), it runs on the FOLLOWING bar line (B1):
+	//   on the bar some tracks may already have played their downbeat (clock ties run in insertion
+	//   order, and the tracks' own bar times drift by ~1e-15), so landing there could play it twice.
+	// - Called from inside an atNextBar function, it runs on that same bar line (a go nested in
+	//   I8TMain clear/restore lands with them).
+	// - func runs barLeadBeats before the bar line, so it runs before any track's downbeat. While func
+	//   runs, inBarLead is true and ParameterTrack:go restarts a track on the bar line instead of now
+	//   (ParameterTrack:play already quantizes to it).
+	// - A panic between the call and the bar line cancels func.
+	// - setTimeSignature before the bar line re-aims func at the next bar line of the new
+	//   signature (N1), where ParameterTrack:play (which quantizes to it) restarts the tracks.
 	atNextBar {|func|
-		var bar = timeSignature.beats, now = main.clock.beats, next, generation = barGeneration;
-		next = ((now - 1e-6) / bar).ceil * bar;
-		main.clock.schedAbs(next - this.class.barLeadBeats, {
-			var error;
-			if( generation == barGeneration ) {
-				inBarLead = true;
-				error = I8TGuard.run(func)[1];
-				inBarLead = false;
-				if( error.notNil ) {
-					("Sequencer: function at the bar line failed: %".format(error.tryPerform(\errorString) ? error)).warn;
-				};
-			};
+		var entry = (func: func, generation: barGeneration, token: 0);
+		pendingBars = pendingBars ?? { List.new };
+		pendingBars.add(entry);
+		this.prScheduleAtBar(entry, if( inBarLead, { leadBar }, { this.prBarAfter(main.clock.beats) }));
+	}
+
+	// N1: called by setTimeSignature. Pending atNextBar functions move to the next bar line of the
+	// new signature (inside an atNextBar function: its bar line, if still one), earlier or later.
+	prReaimPending {
+		var bar = timeSignature.beats, target;
+		if( pendingBars.isNil or: { pendingBars.isEmpty } ) { ^this };
+		target = if( inBarLead and: { ((leadBar / bar).round * bar - leadBar).abs < 1e-6 },
+			{ leadBar }, { this.prBarAfter(main.clock.beats) });
+		pendingBars.copy.do({|entry|
+			case
+			{ entry[\generation] != barGeneration } { pendingBars.remove(entry) }
+			{ entry[\bar] != target } { this.prScheduleAtBar(entry, target) };
+		});
+	}
+
+	// the first bar line more than 1e-6 beats after `time`
+	prBarAfter {|time|
+		var bar = timeSignature.beats;
+		^(((time + 1e-6) / bar).floor + 1) * bar
+	}
+
+	// (re)schedule entry at barLine; an earlier schedule of it no longer runs (token)
+	prScheduleAtBar {|entry, barLine|
+		var token = entry[\token] + 1;
+		entry[\token] = token; entry[\bar] = barLine;
+		main.clock.schedAbs(barLine - this.class.barLeadBeats, {
+			if( entry[\token] == token ) { pendingBars.remove(entry); this.prRunAtBar(barLine, entry[\func], entry[\generation]) };
 			nil
 		});
+	}
+
+	prRunAtBar {|barLine, func, generation|
+		var error;
+		if( generation != barGeneration ) { ^this };
+		inBarLead = true; leadBar = barLine;
+		error = I8TGuard.run(func)[1];
+		inBarLead = false; leadBar = nil;
+		if( error.notNil ) {
+			("Sequencer: function at the bar line failed: %".format(error.tryPerform(\errorString) ? error)).warn;
+		};
 	}
 
 	*barLeadBeats { ^1e-7 }
