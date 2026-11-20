@@ -215,9 +215,12 @@ ParameterTrack
 	}
 
 	// R16: a speed change while the play routine runs applies on the next bar line, from step 0
-	// (through pendingRestart, like a pattern change); otherwise at once. The getter returns the
-	// latest speed asked for, so relative changes (group speed: speed * ratio) compose.
-	speed { ^pendingSpeed ? speed }
+	// (through pendingRestart, like a pattern change); otherwise at once.
+	// R31c: speed returns the speed playing now; pendingSpeed returns the latest speed asked for
+	// (the pending one until the bar line, else the current one), so relative changes
+	// (group speed: pendingSpeed * ratio) compose within a bar.
+	speed { ^speed }
+	pendingSpeed { ^pendingSpeed ? speed }
 	speed_ {|newSpeed|
 		if( routine.notNil and: { routine.state != 6 }, {
 			pendingSpeed = newSpeed;
