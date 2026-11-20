@@ -58,8 +58,10 @@ I8TChannel : Sequenceable
 			fxUserParams = IdentityDictionary.new;
 
 
+			// allocates inputsBus here (keeps the bus allocation order); its synth
+			// needs bus and inSynth, so it is created below by setupInputsSynth
 			this.setupListeners();
-			
+
 			if(inbus_.notNil, {
 				inbus=inbus_;
 			}, {
@@ -77,6 +79,8 @@ I8TChannel : Sequenceable
 				\addToTail
 
 			);
+
+			this.setupInputsSynth();
 
 
 			if( eq_ === true ) {
@@ -912,7 +916,14 @@ I8TChannel : Sequenceable
 
 		inputsBus = Bus.audio(main.server,2);
 
-		inputsSynth = Synth.new(					
+	}
+
+	// sends (addSource) write into inputsBus; this mixes it into the channel's bus.
+	// Needs bus and inSynth: created before them it got outBus nil and landed
+	// before the server's default group, outside the mixer, so every send was silent.
+	setupInputsSynth {
+
+		inputsSynth = Synth.new(
 			\audioBus,
 			[\inBus,inputsBus,\outBus,bus],
 			inSynth,
