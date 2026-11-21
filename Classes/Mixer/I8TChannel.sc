@@ -12,6 +12,9 @@ I8TChannel : Sequenceable
 
 	var <fxChain;
 	var fxUserParams;
+	var fxOrder;        // individual and group fx store keys, in the order they were added (rebuild)
+	var fxInlineParams; // per store key: the params given inline, "lpf(freq:300)" (rebuild)
+	var eqParams;       // eq values set by hand (\low, \middle, \high) since the eq synth was made (rebuild)
 
 	var eq, locut, compressor;
 
@@ -59,6 +62,9 @@ I8TChannel : Sequenceable
 			fxChain = I8TFXChain.new;
 			fxChain.channel = this;
 			fxUserParams = IdentityDictionary.new;
+			fxOrder = List.new;
+			fxInlineParams = IdentityDictionary.new;
+			eqParams = IdentityDictionary.new;
 
 
 			// allocates inputsBus here (keeps the bus allocation order); its synth
@@ -231,15 +237,15 @@ I8TChannel : Sequenceable
 						^this
 					},
 					\low, {
-						eq.set(parameter.asSymbol,value.asFloat);
+						this.setEq(parameter.asSymbol,value.asFloat);
 						^this
 					},
 					\middle, {
-						eq.set(parameter.asSymbol,value.asFloat);
+						this.setEq(parameter.asSymbol,value.asFloat);
 						^this
 					},
 					\high, {
-						eq.set(parameter.asSymbol,value.asFloat);
+						this.setEq(parameter.asSymbol,value.asFloat);
 						^this
 					}
 				);
@@ -256,6 +262,14 @@ I8TChannel : Sequenceable
 		"Must provide non-nil 'parameter' or 'value'".warn;
 	}
 
+
+	// kept client side so the Cmd-. rebuild re-creates the eq as it was
+	setEq {|band, value|
+		if( eq.notNil ) {
+			eqParams[band] = value;
+			eq.set(band, value);
+		};
+	}
 
 	getAmp {
 		^amp
@@ -642,6 +656,9 @@ I8TChannel : Sequenceable
 		);
 
 		fxChain[storeKey.asSymbol] = fxSynth;
+		fxOrder.remove(storeKey.asSymbol);
+		fxOrder.add(storeKey.asSymbol);
+		if( params_.notNil ) { fxInlineParams[storeKey.asSymbol] = params_.copy } { fxInlineParams.removeAt(storeKey.asSymbol) };
 
 		fxSynth.setupSequencer( sequencer );
 
@@ -681,7 +698,9 @@ I8TChannel : Sequenceable
 			fxChain[ key ].isKindOf(I8TSynth)
 	 	) {
 			fxChain[ key ].free;
-			fxChain.removeAt( key )
+			fxChain.removeAt( key );
+			fxOrder.remove( key );
+			fxInlineParams.removeAt( key );
 		};
 		if( fxChain[ key ].isKindOf(Collection)) {
 
@@ -809,7 +828,7 @@ I8TChannel : Sequenceable
 
 			switch(module,
 				\eq, {
-					eq.free; eq=nil;
+					eq.free; eq=nil; eqParams.clear;
 				},
 				\compressor, {
 					compressor.free; compressor=nil;
@@ -832,6 +851,7 @@ I8TChannel : Sequenceable
 					eq.free;
 					eq = nil;
 				};
+				eqParams.clear;
 				^eq = Synth.new(
 					\eq,
 					[\inBus,bus,\outBus,bus],
@@ -1063,7 +1083,9 @@ I8TChannel : Sequenceable
 		msgs.add( inSynth.newMsg(channelGroup, [\inBus,inbus,\outBus,bus], \addToTail) );
 		msgs.add( inputsSynth.newMsg(inSynth, [\inBus,inputsBus,\outBus,bus], \addBefore) );
 		[eq, compressor, locut].do {|s|
-			s !? { msgs.add( s.newMsg(inSynth, [\inBus,bus,\outBus,bus], \addAfter) ) };
+			var args = [\inBus,bus,\outBus,bus];
+			if( s === eq ) { eqParams.keysValuesDo {|k, v| args = args ++ [k, v] } };
+			s !? { msgs.add( s.newMsg(inSynth, args, \addAfter) ) };
 		};
 		outArgs = [\inBus,bus,\outBus,outbus];
 		outAmp !? { outArgs = outArgs ++ [\amp,outAmp] };
@@ -1072,10 +1094,11 @@ I8TChannel : Sequenceable
 		// group fx before outSynth in index order, then individual fx before the first group fx
 		groupFx = fxChain.keys.select {|k| this.isGroupFxStoreKey(k) and: { fxChain[k].isKindOf(I8TSynth) } }
 			.asArray.sort {|a, b| this.fxIndex(a) < this.fxIndex(b) };
-		soloFx = fxChain.keys.select {|k| (k != \channel) and: { this.isGroupFxStoreKey(k).not } and: { fxChain[k].isKindOf(I8TSynth) } }.asArray;
-		groupFx.do {|k| msgs.add( this.fxRebuildMsg(fxChain[k], outSynth) ) };
+		// individual fx in the order they were added: each one goes right before the first group fx / outSynth
+		soloFx = fxOrder.select {|k| (k != \channel) and: { this.isGroupFxStoreKey(k).not } and: { fxChain[k].isKindOf(I8TSynth) } }.asArray;
+		groupFx.do {|k| msgs.add( this.fxRebuildMsg(fxChain[k], outSynth, k) ) };
 		soloFx.do {|k|
-			msgs.add( this.fxRebuildMsg(fxChain[k], groupFx.notEmpty.if({ fxChain[groupFx.first].synth }, { outSynth })) );
+			msgs.add( this.fxRebuildMsg(fxChain[k], groupFx.notEmpty.if({ fxChain[groupFx.first].synth }, { outSynth }), k) );
 		};
 		^msgs.reject(_.isNil)
 	}
@@ -1104,9 +1127,11 @@ I8TChannel : Sequenceable
 		^if( key.asSymbol == \groupFx ) { -1 } { parts.last.asInteger }
 	}
 
-	fxRebuildMsg {|fx, target|
+	// inline params first, then .set values: the same order they reached the live synth
+	fxRebuildMsg {|fx, target, key|
 		var s = fx.synth, args = [\inBus,bus,\outBus,bus];
 		if( s.isKindOf(Synth).not ) { ^nil };
+		(key !? { fxInlineParams[key] } ? ()).keysValuesDo {|k, v| args = args ++ [k, v] };
 		(fx.userParams ? ()).keysValuesDo {|k, v| args = args ++ [k, v] };
 		^s.newMsg(target, args, \addBefore)
 	}
