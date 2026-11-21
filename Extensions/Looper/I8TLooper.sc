@@ -214,6 +214,9 @@ Looper : I8TSynthInstrument
 						main.server.bind {
 							synth = Synth.new(
 								\loopRead,[
+									// its channel's inbus (set by the mixer): without \out it
+									// played to bus 0, past its channel and the master
+									\out, this.playOut,
 									\buffer, buffers[nextLayer],
 									\duration, durations[nextLayer],
 									\amp, amp,
@@ -356,6 +359,16 @@ Looper : I8TSynthInstrument
 			}
 		}
 
+		// where loopRead writes: the channel's inbus once the mixer has added the
+		// looper (I8TChannel:setInput sets outbus), else bus 0 as before
+		playOut { ^outbus ? 0 }
+
+		// a layer already playing when the mixer adds the looper follows it there
+		outbus_ {|outbus_|
+			super.outbus_(outbus_);
+			playSynths.do {|s| if( s.isKindOf(Synth) ) { s.set(\out, this.playOut) } };
+		}
+
 		// .seq shorthands:
 
 		vol {|pattern,index|
@@ -404,7 +417,7 @@ Looper : I8TSynthInstrument
 					synth.set(\out,fxBus);
 				}, {
 					synth.moveBefore(group);
-					synth.set(\out,0);
+					synth.set(\out,this.playOut);
 				});
 			});
 		})
