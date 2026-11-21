@@ -242,6 +242,7 @@ Sequencer : I8TNode
 	// jump of a queued I8TMain clear/restore), as panic does.
 	stop {
 		barGeneration = barGeneration + 1;
+		pendingBars = List.new;   // review LOW 4: the cancelled entries are dropped now
 		playing = false;
 		if(barRoutine.notNil) { barRoutine.stop; barRoutine = nil };
 		if(beatRoutine.notNil) { beatRoutine.stop; beatRoutine = nil };
@@ -290,20 +291,31 @@ Sequencer : I8TNode
 		var entry = (func: func, generation: barGeneration, token: 0);
 		pendingBars = pendingBars ?? { List.new };
 		pendingBars.add(entry);
-		this.prScheduleAtBar(entry, if( inBarLead, { leadBar }, { this.prBarAfter(main.clock.beats) }));
+		this.prAimAtBar(entry, this.prNextBarFromHere);
+	}
+
+	// the bar line an atNextBar function aims at from here: inside an atNextBar function its own
+	// bar line, while that is still one (a setTimeSignature in it may have moved them: review LOW 2),
+	// else the first bar line more than 1e-6 beats from now
+	prNextBarFromHere {
+		^if( inBarLead and: { this.prIsBarLine(leadBar) }, { leadBar }, { this.prBarAfter(main.clock.beats) })
+	}
+
+	prIsBarLine {|time|
+		var bar = timeSignature.beats;
+		^((time / bar).round * bar - time).abs < 1e-6
 	}
 
 	// N1: called by setTimeSignature. Pending atNextBar functions move to the next bar line of the
 	// new signature (inside an atNextBar function: its bar line, if still one), earlier or later.
 	prReaimPending {
-		var bar = timeSignature.beats, target;
+		var target;
 		if( pendingBars.isNil or: { pendingBars.isEmpty } ) { ^this };
-		target = if( inBarLead and: { ((leadBar / bar).round * bar - leadBar).abs < 1e-6 },
-			{ leadBar }, { this.prBarAfter(main.clock.beats) });
+		target = this.prNextBarFromHere;
 		pendingBars.copy.do({|entry|
 			case
 			{ entry[\generation] != barGeneration } { pendingBars.remove(entry) }
-			{ entry[\bar] != target } { this.prScheduleAtBar(entry, target) };
+			{ entry[\bar] != target } { this.prAimAtBar(entry, target) };
 		});
 	}
 
@@ -313,12 +325,29 @@ Sequencer : I8TNode
 		^(((time + 1e-6) / bar).floor + 1) * bar
 	}
 
-	// (re)schedule entry at barLine; an earlier schedule of it no longer runs (token)
-	prScheduleAtBar {|entry, barLine|
+	// Aim entry at barLine. Each entry has one live clock schedule (\due): aiming later only moves
+	// \bar, and the live schedule re-schedules itself when it comes due; only aiming earlier than
+	// it adds a schedule (the old one, superseded by the token, then does nothing). So re-aims never
+	// pile up in the clock queue (review LOW 1: 100+ setTimeSignature in a bar filled it).
+	prAimAtBar {|entry, barLine|
+		entry[\bar] = barLine;
+		if( entry[\due].isNil or: { barLine - this.class.barLeadBeats < (entry[\due] - 1e-9) } ) {
+			this.prScheduleEntry(entry, barLine - this.class.barLeadBeats);
+		};
+	}
+
+	prScheduleEntry {|entry, due|
 		var token = entry[\token] + 1;
-		entry[\token] = token; entry[\bar] = barLine;
-		main.clock.schedAbs(barLine - this.class.barLeadBeats, {
-			if( entry[\token] == token ) { pendingBars.remove(entry); this.prRunAtBar(barLine, entry[\func], entry[\generation]) };
+		entry[\token] = token; entry[\due] = due;
+		main.clock.schedAbs(due, {
+			if( entry[\token] == token ) {
+				if( entry[\bar] - this.class.barLeadBeats > (due + 1e-9), {
+					this.prScheduleEntry(entry, entry[\bar] - this.class.barLeadBeats);
+				}, {
+					pendingBars.remove(entry);
+					this.prRunAtBar(entry[\bar], entry[\func], entry[\generation]);
+				});
+			};
 			nil
 		});
 	}
@@ -342,6 +371,7 @@ Sequencer : I8TNode
 	// (the cleared routines are left suspended, so they are stopped and dropped here).
 	panic {
 		barGeneration = barGeneration + 1;
+		pendingBars = List.new;   // review LOW 4: the cancelled entries are dropped now
 		if( isPanicked.not ) { panicTracks = IdentitySet.new; panicRoutines = false; panicNextTick = nil };
 		if( beatRoutine.notNil ) {
 			panicNextTick = if( lastTick.notNil and: { main.clock.beats - lastTick < 1 }, { lastTick + 1 }, { main.clock.beats.ceil });

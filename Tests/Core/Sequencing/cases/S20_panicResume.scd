@@ -133,6 +133,23 @@
 		}
 	),
 	(
+		name: "S20h panic and stop drop the atNextBar entries they cancel at once (review LOW 4)",
+		beats: 16,
+		setup: {|m|
+			var pb = { m.sequencer.slotAt(m.sequencer.slotIndex(\pendingBars)) };
+			m.a = h.inst(m, \a);
+			m.clock.schedAbs(0.5, { m.a.seq(\trigger, "1 2 3 4"); nil });
+			m.clock.schedAbs(5.5, { m.sequencer.go(6); m.sequencer.atNextBar({ m.ran = true }); m.before = pb.value.size; m.sequencer.panic; m.afterPanic = pb.value.size; nil });
+			m.clock.schedAbs(6.5, { m.sequencer.resume; m.sequencer.go(2); m.sequencer.stop; m.afterStop = pb.value.size; nil });
+		},
+		check: {|m|
+			var f = List.new;
+			h.expect(f, m.before == 2 and: { m.afterPanic == 0 } and: { m.afterStop == 0 }, "pendingBars before panic % after panic % after stop %".format(m.before, m.afterPanic, m.afterStop));
+			h.expect(f, m.ran.isNil, "cancelled atNextBar function ran");
+			f
+		}
+	),
+	(
 		name: "S20d Cmd-. clears the clock queue (TempoClock.cmdPeriod: clear(false)) then panic: resume still plays",
 		beats: 20,
 		setup: {|m|
