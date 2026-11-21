@@ -3,6 +3,8 @@ I8TSynthPlayer : I8TSynthInstrument
 
 	// fallback when octave is nil or not a number; matches the default set in I8TInstrument.init
 	classvar <defaultOctave = 4;
+	// i.x.voices = n takes 1..maxVoices (a typo like 300 would make 299 players and tracks)
+	classvar <maxVoices = 16;
 
 	var <>mode;
 
@@ -17,6 +19,8 @@ I8TSynthPlayer : I8TSynthInstrument
 	var creatingSynth;
 
 	var main;
+
+	var voiceList; // nil, or [this, voice 1, voice 2, ...] (I8TSynthVoice)
 
 	*new{|synthdef_,name_, main_|
 		if(
@@ -106,6 +110,8 @@ I8TSynthPlayer : I8TSynthInstrument
 	synthdef_{|synthdef_|
 
 		synthdef = synthdef_;
+		// the synth is instrument-wide: every voice follows
+		voiceList.do({|v| if( v !== this ) { v.prFollowSynthdef(synthdef_) } });
 		// if( synth_parameters.isKindOf(IdentityDictionary) == false, {
 		// 	synth_parameters=IdentityDictionary.new;
 		// });
@@ -114,6 +120,63 @@ I8TSynthPlayer : I8TSynthInstrument
 
 		^synthdef
 
+	}
+
+	prFollowSynthdef {|synthdef_| synthdef = synthdef_ }
+
+	// i.pad = <another player> on an existing key: the voices follow its synth too
+	setContent {|content_|
+		super.setContent(content_);
+		this.synthdef_(synthdef);
+	}
+
+	// ------------------------------------------------------------ voices
+	// i.pad.voices = 3: voices 1 and 2 are extra instrument lines (own sequencer
+	// tracks 'pad.1', 'pad.2') that play pad's synth through pad's channel.
+	// Voice 0 is this instrument.
+
+	voices { ^if( voiceList.isNil, { 1 }, { voiceList.size }) }
+
+	voices_ {|n|
+		var count = this.voices;
+		if( n.isKindOf(Integer).not or: { n < 1 } or: { n > maxVoices } ) {
+			this.prVoiceWarn("%.voices = %: ignored, give an integer from 1 to %".format(name, n.cs, maxVoices));
+			^this
+		};
+		if( main.isNil or: { main.nodes[name] !== this } ) {
+			this.prVoiceWarn("%.voices: only an instrument of the session (i.% = ...) can have voices".format(name, name));
+			^this
+		};
+		if( n < count ) {
+			// removing voices is not built yet
+			this.prVoiceWarn("%.voices = %: can't remove voices yet, % still has %".format(name, n, name, count));
+			^this
+		};
+		(count..(n - 1)).do({|k|
+			var v = I8TSynthVoice(this, k, main);
+			if( v.isNil ) {
+				this.prVoiceWarn("%.voices: could not make voice % (synth %)".format(name, k, synthdef.cs));
+				^this
+			};
+			if( voiceList.isNil ) { voiceList = List[this] };
+			v = main.addNode(v, (name.asString ++ "." ++ k).asSymbol);
+			voiceList.add(v);
+			// as setupNode does for a new instrument
+			if( (main.playing == true) or: { v.playing == true } ) { v.play };
+		});
+	}
+
+	// voice 0 is this; out of range: a do-nothing stand-in after one warning (R7)
+	voice {|k|
+		if( k == 0 ) { ^this };
+		if( k.isKindOf(Integer) and: { k > 0 } and: { k < this.voices } ) { ^voiceList[k] };
+		this.prVoiceWarn("%.voice(%): % has % voice%, 0..%".format(name, k.cs, name, this.voices,
+			if( this.voices == 1, { "" }, { "s" }), this.voices - 1));
+		^I8TMissing("%.voice(%)".format(name, k.cs).asSymbol)
+	}
+
+	prVoiceWarn {|message|
+		if( main.isKindOf(I8TMain), { main.prWarn(message) }, { message.warn });
 	}
 
 	createSynth {|parameters|
@@ -137,7 +200,7 @@ I8TSynthPlayer : I8TSynthInstrument
 				main.server.bind {
 					synth = Synth.new( 
 						synthdef.name.asSymbol, parameters,
-						group,
+						this.group,
 						\addToHead
 					);
 					
@@ -326,7 +389,7 @@ I8TSynthPlayer : I8TSynthInstrument
 	playPitchEvent {|event, kind|
 		var gateDuration = event[\gateDuration] ?? { event.duration };
 		var pitches = this.resolvePitches(event.val, kind);
-		var useOctave = if( octave.isKindOf(Number) ) { octave } { defaultOctave };
+		var useOctave = if( this.octave.isKindOf(Number) ) { this.octave } { defaultOctave };
 		if( pitches.isNil ) { ^this };
 		pitches.do({|p, i|
 			var nE = event.copy;
@@ -373,7 +436,7 @@ I8TSynthPlayer : I8TSynthInstrument
 								\freq,(note).midicps,
 							\note,note,
 							\amp, amp,
-							\out, outbus
+							\out, this.outbus
 						];
 
 						if( rel.notNil ) {
@@ -409,7 +472,7 @@ I8TSynthPlayer : I8TSynthInstrument
 									\amp, amp,
 									\rel, rel,
 									\legato,0,
-									\out, outbus
+									\out, this.outbus
 								];
 
 								if( rel.notNil ) {
@@ -534,7 +597,8 @@ I8TSynthPlayer : I8TSynthInstrument
 
 					if( this.isRestValue(value.val).not ) {
 						// TODO: Check that this is working:
-						synthdef = SynthDescLib.global.at(value.val);
+						// through the setter, so every voice follows
+						this.synthdef_(SynthDescLib.global.at(value.val));
 						// main.postln;
 					}
 					// synth_parameters = IdentityDictionary.new;
@@ -591,7 +655,7 @@ I8TSynthPlayer : I8TSynthInstrument
 							computed_params.removeAt(\amp);
 							use_synth_parameters = computed_params;
 						});
-						this.createSynth([\t_trig,1,\amp,amp,\out,outbus]++this.createParametersArray(use_synth_parameters));
+						this.createSynth([\t_trig,1,\amp,amp,\out,this.outbus]++this.createParametersArray(use_synth_parameters));
 						// as on the \note path: poly gated defs get a release, one-shots are left alone
 						if( mode == \poly ) {
 							this.schedulePolyGateRelease(synth, value);
@@ -722,7 +786,7 @@ I8TSynthPlayer : I8TSynthInstrument
 	}
 
 	start {
-		this.createSynth([\out,outbus]);
+		this.createSynth([\out,this.outbus]);
 	}
 
 

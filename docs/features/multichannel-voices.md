@@ -215,11 +215,23 @@ the tag survives into `playPitchEvent`'s per-note copies (`:332`) **[m]**.
 **R10 (Cmd-.).**
 - Voice tracks are ordinary sequencer tracks. Lanes are entries in `parameterTracks`. Both are stopped by `panic`,
   held, and restarted by `resume` (`w1-seq I8TSequencer.sc:300-330`). A lane that gets its first pattern while panicked
-  goes through `prHoldForResume` (`w1-api I8TSequencerTrack.sc:83-89`) **[m]** (code read).
+  goes through `prHoldForResume` on main today (`I8TSequencerTrack.sc:83-89` at main `25e98a1`) **[m]** (code read).
+  `i8t/w1b-api` removes that method (R31d: a pattern seq'd while panicked plays at once), so once it lands the lane
+  plays at once too **[quoted: AUDIT-i8t-scheduling-2026-11-21.md L8]**. Re-read this bullet after that land.
 - Voices read `group`/`outbus` through `parent`, so they follow the part-3 rebuild once it sets pad's channel up again
   (see C). That rebuild does not exist yet **[m]**.
 - Mono voices: `stop` releases the mono synth (`I8TSynthPlayer.sc:685-687`) **[m]**. After Cmd-. the server has
   freed it anyway **[i]**.
+
+**Sequencer timing (inherited).** Voices and lanes run on the ordinary sequencer, so they inherit its open timing
+defects from `prompts/open/AUDIT-i8t-scheduling-2026-11-21.md` **[quoted]**:
+- H1: a parameter step lands one step late against the note on the same beat (each parameter is its own routine).
+  Every voice track has it, and every lane override (`lane(1).cutoff.seq(...)`) is one more racing routine.
+- M4 / M5: gate length ignores the track speed (`clock =`, group `speed`), and a parameter pattern added after
+  `group.speed(n)` runs at speed 1.
+  A voice track `'pad.k'` also misses group speed: `InstrumentGroup:speed` walks only the members' own tracks (audit L8) **[i]**.
+- These are fixed by the R42 / R43 sequencer lane (`prompts/open/PLAN-i8t-sequencer-core-2026-11-21.md`), not by
+  the voices items. Voices tests must not pin the current late / wrong-length timing.
 
 **R11 / R15 (replace).**
 - R11, `i.pad = [..]` over an instrument with voices: `prReplaceOtherKind` (`w1-api I8TMain.sc:1075-1104`) stops the
