@@ -116,13 +116,18 @@ PatternEvent : SequencerEvent
 		// The old test used === (identity) on "0" / "0.0", which a parsed String never is, and
 		// asInteger != 0, so "0" and "0.5" were never moved (spike, measured 2026-11-20).
 		pattern.pattern = pattern.pattern.collect({|e|
-			if( this.prIsNumeric(e.val) ) {
-				e.val = e.val.asFloat+n;
-			};
-
+			e.val = this.prTransportVal(e.val, n);
 			e
-
 		});
+	}
+
+	// a chord array moves element by element (605d930 moved [0,4,7] by 2 to [2,6,9]; review
+	// 2026-11-20: the prIsNumeric check alone left chords unmoved). Non-numeric elements stay,
+	// like single values; an I8TChord object (lazy, resolved at play time) is left as it is.
+	prTransportVal {|v, n|
+		if( v.isArray and: { v.isString.not } ) { ^v.collect {|x| this.prTransportVal(x, n) } };
+		if( this.prIsNumeric(v) ) { ^v.asFloat + n };
+		^v
 	}
 
 

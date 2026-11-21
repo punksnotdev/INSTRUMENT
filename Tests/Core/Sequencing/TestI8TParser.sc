@@ -165,6 +165,19 @@ TestI8TParser : UnitTest {
 		this.assertEquals(look.(pe), [["1", "2", "3", "4"], [2.0, 1.0, 1.0, 1.0]], "shift(0) unchanged");
 	}
 
+	// Review (2026-11-20): 605d930 moved chord arrays ([0,4,7] by 2 -> [2,6,9]); the prIsNumeric
+	// check of 7aaa052 left them unmoved. Chords move per element; 7aaa052's fixes stay.
+	test_transportMovesChordArrays {
+		var pe = PatternEvent(I8TPattern([[0, 4, 7], [2, 5, 9], [0, \r], "3b", \r, "C", 0, "0.5"]), (), \revTransport), vals;
+		pe.transport(2, \note);
+		vals = pe.pattern.pattern.collect {|e| e[\val] };
+		this.assertEquals(vals[0], [2, 6, 9], "[0,4,7] by 2 -> [2,6,9] (as on 605d930)");
+		this.assertEquals(vals[1], [4, 7, 11], "[2,5,9] by 2 -> [4,7,11] (as on 605d930)");
+		this.assertEquals(vals[2], [2, \r], "a rest inside a chord stays a rest");
+		this.assertEquals(vals.copyRange(3, 5), ["3b", \r, "C"], "3b, rests and note names stay (7aaa052)");
+		this.assertEquals(vals.copyRange(6, 7), [2.0, 2.5], "0 and 0.5 move (7aaa052)");
+	}
+
 	// Phase 0 spike (measured 2026-11-20): transport compared vals with === "0" (identity), so
 	// a parsed "0" (and "0.5": asInteger 0) was never moved.
 	test_spike_transportMovesZero {
