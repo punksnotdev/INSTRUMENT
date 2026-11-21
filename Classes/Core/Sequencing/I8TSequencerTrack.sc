@@ -81,7 +81,12 @@ SequencerTrack
 		if( test.isNil || test.asSymbol != \test ) {
 			// when already playing, updateSequenceInfo schedules the swap on the next bar
 			if( parameterTracks[ parameter ].playing != true ) {
-				parameterTracks[ parameter ].play;
+				// after a panic (Cmd-.) nothing starts until resume (R10)
+				if( main.notNil and: { main.sequencer.isPanicked == true }, {
+					main.sequencer.prHoldForResume( parameterTracks[ parameter ] );
+				}, {
+					parameterTracks[ parameter ].play;
+				});
 			};
 		};
 
@@ -156,6 +161,13 @@ SequencerTrack
 			t.shuffle = amount ? 0;
 			if(grid.notNil) { t.shuffleGrid = grid };
 		});
+	}
+
+	// Sequencer:resume -- play the parameter tracks in `held` (an IdentitySet), from step 0 on the next bar
+	resumeParameterTracks {|held|
+		var any = false;
+		parameterTracks.do({|p| if( held.includes(p) ) { p.play; any = true } });
+		if( any ) { playing = true };
 	}
 
 	go {|time|

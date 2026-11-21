@@ -15,16 +15,16 @@ I8TMain : Event
 	var awaitingReadyBeforePlay;
 
 	var <threadID;
-	var <>clock;
+	var <clock; // R8: read-only (i.clock = ... is refused by put)
 
 	var <nodes;
 	var <rootNode;
 
 	var <playing;
-	var <>sequencer;
-	var <>mixer;
+	var <sequencer; // R8: read-only (i.sequencer = ... is refused by put)
+	var <mixer; // R8: read-only (i.mixer = ... is refused by put)
 
-	var <>controllerManager;
+	var <controllerManager; // R8: read-only (i.controllerManager = ... is refused by put)
 
 	var nodes;
 	var <groups;
@@ -63,6 +63,9 @@ I8TMain : Event
 	// last warning posted by put / group setup (tests read it)
 	var <lastWarning;
 	var putWarned;
+	// R7: key -> logical time of its last "no such name" warning, so a typo
+	// warns once per evaluation (see doesNotUnderstand)
+	var missWarned;
 
 	*new {|server_,createNew=false|
 
@@ -135,6 +138,8 @@ I8TMain : Event
 
 		// clock = TempoClock.default;
 		clock = TempoClock.new( TempoClock.default.tempo );
+		// R10: Cmd-. must not stop the clock (the session survives, i.play resumes)
+		clock.permanent = true;
 
 		ready = false;
 		
@@ -145,9 +150,8 @@ I8TMain : Event
 				instance = this;
 			};
 
-			CmdPeriod.add({
-				this.kill()
-			});
+			// R10: Cmd-. is a panic (see cmdPeriod), not a kill
+			CmdPeriod.add(this);
 
 
 			nodes = Dictionary.new;
@@ -287,6 +291,12 @@ I8TMain : Event
 
 				item = nodes[key];
 
+				// R15: a Proxy replaced by a synth / folder player or the other
+				// way round (or a new Proxy): setContent can't change the type
+				if( node !== item and: { node.isKindOf(Proxy) or: { item.isKindOf(Proxy) } } ) {
+					^this.prReplaceNodeType(item, node, key)
+				};
+
 				if( item.playing == true ) {
 					item.play;
 				};
@@ -302,6 +312,24 @@ I8TMain : Event
 		// not a node (e.g. I8TSynthPlayer returned nil): nothing was set up
 		^nil
 
+	}
+
+	// R15: the instrument under key changes type (synth / folder player <->
+	// Proxy). The old one is stopped and unregistered from the nodes; the new
+	// one takes the same name and the same sequencer track, so the patterns
+	// carry over, and plays if the old one was playing. The mixer gives no
+	// channel to a Proxy (known gap, mixer lane).
+	prReplaceNodeType {|old, node, key|
+		var wasPlaying = old.playing == true, item;
+		old.stop;
+		nodes.removeAt(key);
+		item = this.addNode(node, key);
+		if( node.isKindOf(Proxy).not and: { node.respondsTo(\channel_) } ) {
+			node.channel = mixer.addChannel( node );
+		};
+		if( wasPlaying or: { playing == true } ) { item.play };
+		this.prWarn("INSTRUMENT: i.% is now a % (was a %); patterns carried over".format(key, node.class.name, old.class.name));
+		^item
 	}
 
 	addNode {|node,key|
@@ -357,11 +385,42 @@ I8TMain : Event
 		sequencer.speed = speed_;
 	}
 
+	// R10: Cmd-. (CmdPeriod calls this): stop every track and routine, keep the
+	// instruments, patterns and clock. i.play resumes.
+	cmdPeriod {
+		if( sequencer.notNil ) { sequencer.panic };
+	}
+
 	play {
+		var wasPlaying, idle, resumed = false;
 
 		if( ready == true, {
 
+			// Cmd-. leaves `playing` alone: true here means the last transport
+			// call was i.play, i.e. Cmd-. (if any) interrupted a playing session
+			wasPlaying = playing == true;
 			playing = true;
+
+			// R10 + review B1: after Cmd-., resume restarts what the panic stopped
+			// (on the next bar, from step 0). That alone is i.play only when the
+			// panic interrupted a playing session and held something: then a node
+			// stopped by hand before Cmd-. stays stopped. Otherwise (Cmd-. after
+			// or before i.stop / i.pause, or a panic that held nothing) i.play
+			// falls through and plays every node as after a plain i.stop. A track
+			// resume (or the user, while panicked) already started is not doubled:
+			// ParameterTrack:play on a running track only restarts it from step 0
+			// on the next bar (review B1': skipping such a node left its other
+			// parameters, e.g. an amp pattern, off). "Resume started something" is
+			// read off the parameter tracks that were idle before it.
+			if( sequencer.isPanicked == true ) {
+				idle = List.new;
+				sequencer.sequencerTracks.do({|t|
+					t.parameterTracks.do({|p| if( p.playing != true ) { idle.add(p) } })
+				});
+				sequencer.resume;
+				resumed = idle.any({|p| p.playing == true });
+				if( wasPlaying and: { resumed } ) { ^this };
+			};
 
 			nodes.collect({|node|
 
@@ -464,7 +523,13 @@ I8TMain : Event
 	}
 
 
-	clear {|name|
+	// R9: at the next bar line (snapshot, pause and jump to 0 all happen there);
+	// now: true does it right away
+	clear {|name, now = false|
+		if( now == true, { this.prClear(name) }, { sequencer.atNextBar({ this.prClear(name) }) });
+	}
+
+	prClear {|name|
 
 		var clearName;
 		var snapshotGroups;
@@ -524,11 +589,16 @@ I8TMain : Event
 
 		this.clearSequencerFunctions();
 
-		this.go(0);
+		sequencer.go(0, true);
 
 	}
 
-	restore {|name|
+	// R9: at the next bar line, like clear; now: true does it right away
+	restore {|name, now = false|
+		if( now == true, { this.prRestore(name) }, { sequencer.atNextBar({ this.prRestore(name) }) });
+	}
+
+	prRestore {|name|
 		if( name.notNil, {
 
 
@@ -570,7 +640,7 @@ I8TMain : Event
 
 		});
 
-		this.go(0);
+		sequencer.go(0, true);
 
 	}
 
@@ -590,14 +660,15 @@ I8TMain : Event
 
 	}
 
-	go {|time=0|
+	// R9: jump to `time` on the next bar line; now: true jumps right away
+	go {|time=0, now = false|
 
 		time = time ? 0;
 		if( time.isNumber.not ) {
 			("go: time must be a number, got " ++ time.cs).warn;
 			^this
 		};
-		sequencer.go(time);
+		sequencer.go(time, now);
 
 	}
 
@@ -818,6 +889,17 @@ I8TMain : Event
 			^nil
 		};
 
+		// R8: a name that is a method of the main (engine accessors such as
+		// sequencer / mixer / clock / server, transport such as play / stop,
+		// Event / Object methods such as size): i.<name> would call the method,
+		// never reach the instrument, so refuse it
+		if( this.respondsTo(key) ) {
+			if( something.notNil ) {
+				this.prWarn("INSTRUMENT: '%' is reserved (i.% is an INSTRUMENT method). Choose another name for the instrument.".format(key, key));
+			};
+			^nil
+		};
+
 		nextKey = key;
 		putWarned = false;
 
@@ -898,17 +980,16 @@ I8TMain : Event
 				if( something.isKindOf(NodeProxy)) {
 
 					item = Proxy(something);
-					item.name = key;
-					// provisionally:
-					sequencer.registerInstrument(item);
-
-					this.setupNode( item );
+					// setupNode registers it under key (R15: replacing a synth
+					// player keeps the track and its patterns)
+					item = this.setupNode( item, key );
 				};
 
 
 
 				if( item.isNil ) {
 					// a more specific warning may already have been posted
+					this.prMissWarned(key);
 					if( putWarned != true ) {
 						if( something.isString or: { something.isKindOf(Symbol) } ) {
 							this.prWarn("INSTRUMENT: no synth or folder named '" ++ something ++ "' (i." ++ key ++ " not set)"
@@ -992,6 +1073,8 @@ I8TMain : Event
 
 				};
 
+				this.prReplaceOtherKind(key, item);
+
 				super.put(key,item);
 
 				^item;
@@ -1000,6 +1083,41 @@ I8TMain : Event
 
 	}
 
+
+	// R11: i.k = <group> where i.k was an instrument, or the other way round.
+	// Called only once the new item was built: the old one is stopped and
+	// unregistered (a group with its members), and the new item gets a fresh
+	// sequencer track (tracks are keyed by name, so it would otherwise inherit
+	// the old one's patterns). An old instrument's mixer channel is killed (R32);
+	// an old group's channels are left to the mixer.
+	prReplaceOtherKind {|key, item|
+		var old = if( item.isKindOf(InstrumentGroup), { nodes[key] }, { groups[key] });
+		if( old.isNil or: { old === item } ) { ^this };
+		this.prWarn("INSTRUMENT: i.% was % and is replaced by %; the old one is stopped and its patterns are not carried".format(
+			key, if( old.isKindOf(InstrumentGroup), "a group", "an instrument" ), if( item.isKindOf(InstrumentGroup), "a group", "an instrument" )));
+		if( old.isKindOf(InstrumentGroup), {
+			old.stop;
+			old.dictionary.values.do {|m|
+				if( m.isKindOf(Sequenceable) and: { nodes[m.name] === m } ) {
+					m.stop;
+					sequencer.unregisterInstrument(m);
+					nodes.removeAt(m.name);
+				};
+			};
+			groups.removeAt(key);
+		}, {
+			old.stop;
+			// R32: free its mixer channel (a killed channel counts as absent,
+			// so a later instrument under this name gets a new one)
+			if( old.respondsTo(\channel) and: { old.channel.isKindOf(I8TChannel) } ) {
+				old.channel.kill;
+			};
+			nodes.removeAt(key);
+		});
+		sequencer.unregisterInstrument(item);
+		sequencer.registerInstrument(item);
+		if( playing == true ) { item.play };
+	}
 
 	// true when a group dropped this node when it was re-evaluated
 	prRemovedGroupMember {|node|
@@ -1016,6 +1134,34 @@ I8TMain : Event
 		lastWarning = message;
 		putWarned = true;
 		message.warn;
+	}
+
+	// R7: i.nope (no such key) returns a do-nothing I8TMissing after one
+	// warning, so i.nope.seq(...) doesn't throw. Event's own lookup (a stored
+	// value, i.x = ... setters) is unchanged.
+	doesNotUnderstand {|selector ... args|
+		if( know and: { selector.isSetter.not } and: { this.at(selector).isNil } ) {
+			// i.k2 = "typo"; i.k2.seq(...); i.k2.amp = 1: a put or an earlier
+			// lookup already warned about this key in this same evaluation
+			// (same logical time): don't warn again
+			if( this.prMissWarned(selector) ) { ^I8TMissing(selector) };
+			^I8TMissing.lookup(selector, this.keys, "INSTRUMENT: no instrument named", { |msg| lastWarning = msg })
+		};
+		// R8: i.sequencer = x (a getter with no setter): refuse in put with
+		// one warning, instead of Event storing x under a name nobody can read
+		if( know and: { selector.isSetter } and: { this.respondsTo(selector.asGetter) } ) {
+			^this.put(selector.asGetter, args[0])
+		};
+		^this.superPerformList(\doesNotUnderstand, selector, args)
+	}
+
+	// true if key was already marked at this logical time; marks it either way
+	prMissWarned {|key|
+		var now = thisThread.seconds, seen;
+		missWarned = missWarned ?? { IdentityDictionary.new };
+		seen = missWarned[key] == now;
+		missWarned[key] = now;
+		^seen
 	}
 
 	// A synth name -> a SynthDef usable by I8TSynthPlayer, or nil (after a warning).
@@ -1392,12 +1538,16 @@ I8TMain : Event
 
 			newGroup.name = key_;
 
+			newGroup.prSetMain(this);
+
 
 		}, {
 
 			newGroup = InstrumentGroup.new;
 
 			newGroup.name = key_;
+
+			newGroup.prSetMain(this);
 
 			group_.collect({
 
@@ -1512,6 +1662,61 @@ I8TMain : Event
 		^synthdef !? { I8TSynthPlayer(synthdef, main_: this) }
 	}
 
+	// an existing member `key` of `group` switches to the synth that childItem
+	// names (synth / folder name, SynthDef, SynthPlayer, folder); used by
+	// re-evaluating the group and by i.g.<member> = ... (R12)
+	prSwitchGroupMember {|group, key, childItem|
+
+		var synthdef, member;
+
+		// only a SynthPlayer node has a synthdef (a group member does not)
+		if( childItem.isKindOf(I8TSynthPlayer) ) {
+			synthdef = childItem.synthdef;
+		};
+		if( (
+			childItem.isKindOf(SynthDef)
+			||
+			childItem.isKindOf(SynthDefVariant)
+		) ) {
+			synthdef = childItem;
+		};
+
+		if( (
+			childItem.isKindOf(I8TFolder)
+		) ) {
+			synthdef = childItem.getMainSynthDef;
+		};
+
+		if( synthLoader.validateSynthName(childItem) and: { synthLoader.validateFolderName(childItem).not } ) {
+			synthdef = this.prResolveSynthDef(childItem);
+		};
+
+		if( synthLoader.validateFolderName(childItem) ) {
+			synthdef = synthLoader.getFolderByName(childItem).getMainSynthDef;
+		};
+
+		// dictionary.at, not group.at: for an array group the keys
+		// are integers and InstrumentGroup.at(Integer) returns the group
+		// itself (pattern-key selection), so .synthdef = went to nil
+		member = group.dictionary.at(key);
+
+		// back in the group after a re-evaluation removed it
+		group.unmarkRemoved(key);
+
+		if( synthdef.isNil or: { member.isKindOf(I8TSynthPlayer).not }, {
+			this.prWarn("INSTRUMENT: group member % (%) left as it was: no synth to switch to".format(key.cs, childItem.cs.keep(60)));
+		}, {
+			member.synthdef = synthdef;
+
+			// Only restart if not already playing - avoids
+			// bar-boundary quantization delay on hot-swap
+			if( member.playing != true ) {
+				member.play;
+			};
+		});
+
+	}
+
 	updateGroup {|key_, group_|
 
 		var currentGroup = groups[key_];
@@ -1523,53 +1728,7 @@ I8TMain : Event
 			if( currentGroup.keys.includes(childItemKey) == true,
 			{
 
-				var synthdef, member;
-
-				// only a SynthPlayer node has a synthdef (a group member does not)
-				if( childItem.isKindOf(I8TSynthPlayer) ) {
-					synthdef = childItem.synthdef;
-				};
-				if( (
-					childItem.isKindOf(SynthDef)
-					||
-					childItem.isKindOf(SynthDefVariant)
-				) ) {
-					synthdef = childItem;
-				};
-
-				if( (
-					childItem.isKindOf(I8TFolder)
-				) ) {
-					synthdef = childItem.getMainSynthDef;
-				};
-
-				if( synthLoader.validateSynthName(childItem) and: { synthLoader.validateFolderName(childItem).not } ) {
-					synthdef = this.prResolveSynthDef(childItem);
-				};
-
-				if( synthLoader.validateFolderName(childItem) ) {
-					synthdef = synthLoader.getFolderByName(childItem).getMainSynthDef;
-				};
-
-				// dictionary.at, not currentGroup.at: for an array group the keys
-				// are integers and InstrumentGroup.at(Integer) returns the group
-				// itself (pattern-key selection), so .synthdef = went to nil
-				member = currentGroup.dictionary.at(childItemKey);
-
-				// back in the group after a re-evaluation removed it
-				currentGroup.unmarkRemoved(childItemKey);
-
-				if( synthdef.isNil or: { member.isKindOf(I8TSynthPlayer).not }, {
-					this.prWarn("INSTRUMENT: group member % (%) left as it was: no synth to switch to".format(childItemKey.cs, childItem.cs.keep(60)));
-				}, {
-					member.synthdef = synthdef;
-
-					// Only restart if not already playing - avoids
-					// bar-boundary quantization delay on hot-swap
-					if( member.playing != true ) {
-						member.play;
-					};
-				});
+				this.prSwitchGroupMember(currentGroup, childItemKey, childItem);
 
 			},
 			{
@@ -1599,4 +1758,50 @@ I8TMain : Event
 	}
 
 
+}
+
+
+// R7: what i.nope / i.g.zz return when there is no such instrument / member.
+// Absorbs every call and returns itself, so i.nope.seq("1").x(2),
+// i.nope.amp = 0.5 and i.nope.fm.seq("1 2") do nothing instead of throwing.
+// It holds no reference to any instrument, forwards nothing, registers
+// nothing. It is not nil: isNil / notNil / ? / ?? are inlined by the sclang
+// compiler (no method dispatch), so i.nope.isNil is false - test whether a
+// name exists with i[\k].isNil (Event.at is unchanged).
+I8TMissing {
+	classvar <lastWarning, <warnCount = 0; // warnCount: warnings posted, for tests
+	var <name;
+
+	*new {|name| ^super.newCopyArgs(name) }
+
+	// post one warning naming `name` (with the closest of `candidates`, if any
+	// is close), call onWarn with the message, return a new stand-in
+	*lookup {|name, candidates, prefix, onWarn|
+		var near = this.closest(name, candidates);
+		lastWarning = "% '%'%: ignored".format(prefix, name,
+			near !? { " (did you mean '%'?)".format(near) } ? "");
+		onWarn.value(lastWarning);
+		warnCount = warnCount + 1;
+		lastWarning.warn;
+		^this.new(name)
+	}
+
+	// the candidate nearest to name by edit distance (case-insensitive),
+	// nil unless it is within a third of the name's length (at least 1)
+	*closest {|name, candidates|
+		var s = name.asString.toLower, best, bestD = inf;
+		candidates.do {|c|
+			var d = s.editDistance(c.asString.toLower);
+			if( d < bestD ) { best = c; bestD = d };
+		};
+		^if( best.notNil and: { bestD <= max(1, s.size div: 3) } ) { best }
+	}
+
+	doesNotUnderstand { ^this }
+	// Object defines these; they do nothing here either
+	play {} stop {} pause {} reset {} clear {} free {} release {}
+	at {} put {} do {} collect {} value {} set {}
+
+	printOn {|stream| stream << "I8TMissing(" << name.cs << ")" }
+	storeOn {|stream| this.printOn(stream) }
 }

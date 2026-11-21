@@ -141,8 +141,10 @@ TestI8TApiFixes : UnitTest {
 		(this.bar * 1.5).wait;
 		main.clear;
 		main.clear;
+		(this.bar * 2).wait; // R9: clear / restore act on the next bar line
 		this.assert(main.sequencer.sequencerTracks[\a].playing != true, "cleared track stopped");
 		main.restore;
+		(this.bar * 2).wait;
 		this.assertEquals(main.sequencer.sequencerTracks[\a].playing, true, "unnamed: restore after two clears brings the track back");
 	}
 
@@ -152,7 +154,10 @@ TestI8TApiFixes : UnitTest {
 		(this.bar * 1.5).wait;
 		main.clear(\s);
 		main.clear(\s);
+		(this.bar * 2).wait; // R9: clear / restore act on the next bar line
+		this.assert(main.sequencer.sequencerTracks[\a].playing != true, "named: cleared track stopped");
 		main.restore(\s);
+		(this.bar * 2).wait;
 		this.assertEquals(main.sequencer.sequencerTracks[\a].playing, true, "named: restore after two clears brings the track back");
 	}
 
@@ -561,7 +566,7 @@ TestI8TApiFixes : UnitTest {
 		var name = this.storedDef, e, before;
 		e = try { main.g1 = [name]; nil } {|err| err };
 		this.assert(e.isNil, "group create with a stored def does not throw (%)".format(e !? { e.errorString }));
-		this.assert(main.g1.isNil or: { main.g1.dictionary.values.every {|m| m.synthdef.notNil and: { m.synthdef.name.notNil } } },
+		this.assert(main[\g1].isNil or: { main[\g1].dictionary.values.every {|m| m.synthdef.notNil and: { m.synthdef.name.notNil } } },
 			"no member with a nameless synthdef");
 		main.g2 = [\test];
 		before = main.g2.dictionary[0].synthdef;

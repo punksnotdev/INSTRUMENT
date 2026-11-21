@@ -11,7 +11,8 @@ ParameterTrack
 	var <playing;
 
 	var <>repeats;
-	var <>speed;
+	var speed;          // the speed the play routine runs at
+	var pendingSpeed;   // R16: a speed set while playing, adopted on the next bar line
 	var currentSpeed;
 	var <>beats;
 
@@ -213,10 +214,25 @@ ParameterTrack
 		};
 	}
 
-	// Take over the latest sequence data for playback.
+	// R16: a speed change while the play routine runs applies on the next bar line, from step 0
+	// (through pendingRestart, like a pattern change); otherwise at once. The getter returns the
+	// latest speed asked for, so relative changes (group speed: speed * ratio) compose.
+	speed { ^pendingSpeed ? speed }
+	speed_ {|newSpeed|
+		if( routine.notNil and: { routine.state != 6 }, {
+			pendingSpeed = newSpeed;
+			pendingRestart = true;
+		}, {
+			speed = newSpeed;
+			pendingSpeed = nil;
+		});
+	}
+
+	// Take over the latest sequence data (and a pending speed) for playback.
 	// Returns false when there is nothing playable.
 	adoptSequenceInfo {
 		pendingRestart = false;
+		if(pendingSpeed.notNil) { speed = pendingSpeed; pendingSpeed = nil };
 		if(newSequenceInfo.isNil) { ^false };
 		if(newSequenceInfo.size == 0) { ^false };
 		if(sequenceDuration.isNil) { ^false };
@@ -278,10 +294,11 @@ ParameterTrack
 		if(time.isNil) { time = 0 };
 		beats = time;
 		if(playing == true) {
-			// Restart routine at new position
+			// Restart routine at new position: now, or on the coming bar line when called
+			// from a Sequencer:atNextBar function (which runs just before the bar, R9)
 			this.stop;
 			playing = true;
-			this.play(time, 0);
+			this.play(time, if( main.sequencer.inBarLead == true, { main.sequencer.timeSignature.beats }, { 0 }));
 		};
 	}
 

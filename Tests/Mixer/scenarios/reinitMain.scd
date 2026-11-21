@@ -14,6 +14,7 @@ I8TMixerTestEnv.scenario("reinitMain", {|i1|
 	dd = i2.mixer.addFxChain(\dd, \delay1);
 	out = I8TMixerTestTrapAddr.nSets.select {|m| m[1] == a.outSynth.nodeID and: { m.includes(\outBus) } }.last;
 	out = out !? { out[out.indexOf(\outBus) + 1] };
-	"I8T-SCENARIO aOut=% currentOut=% ddIn=% collide=%".format(out, a.currentOutIndex, dd.inbus.index,
+	"I8T-SCENARIO aOut=% currentOut=% mixerBus=% toMixer=% ddIn=% collide=%".format(out, a.currentOutIndex,
+		i2.mixer.bus.index, (out == i2.mixer.bus.index) and: { a.currentOutIndex == i2.mixer.bus.index }, dd.inbus.index,
 		[out, a.currentOutIndex].includes(dd.inbus.index)).postln;
 });

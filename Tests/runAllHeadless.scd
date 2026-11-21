@@ -24,6 +24,8 @@ var classes = [
 	TestInstrumentGroupManagement,
 	// live-coding API fixes (own fake-server main per test)
 	TestI8TApiFixes,
+	// wave 1 lane L1 (API / naming)
+	TestI8TW1Api,
 ];
 // TestINSTRUMENT boots a server on the default address; TestAudio is a
 // placeholder (assert(false)) for a routing check that needs a real server.
