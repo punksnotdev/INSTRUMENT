@@ -21,7 +21,7 @@
 		setup: {|m|
 			m.a = h.inst(m, \a);
 			m.clock.schedAbs(0.5, { m.a.seq(\trigger, "1 2 3 4"); nil });
-			m.clock.schedAbs(9.5, { m.a.go(0); nil });     // now on the half beat: 9.5 10.5 ...
+			m.clock.schedAbs(9.5, { m.a.go(0, true); nil }); // immediate (R9: go(0) waits for the bar): now on the half beat: 9.5 10.5 ...
 			m.clock.schedAbs(14, { m.a.play; nil });
 		},
 		check: {|m|

@@ -38,6 +38,10 @@ I8TNode : I8TeventListener
 		nodeGraph.free( this );
 	}
 
+	// R12: the I8TMain that owns this node. InstrumentGroup.new falls back to
+	// the class-wide graph (the first main ever made), so createGroup sets it
+	prSetMain {|main_| main = main_ }
+
 	*initClass{|main_|
 		graph = main_;
 	}

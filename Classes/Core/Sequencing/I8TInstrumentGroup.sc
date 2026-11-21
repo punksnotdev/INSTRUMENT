@@ -13,6 +13,7 @@ InstrumentGroup : Sequenceable
 	var <removedKeys;
 
 	var <dictionary;
+	var missWarned; // R7: member key -> logical time of its last missing-member warning
 	var <groupSpeed;
 
 	var <groupFx;
@@ -94,10 +95,10 @@ InstrumentGroup : Sequenceable
 		});
 	}
 
-	go {|time|
+	go {|time, now = false|
 		this.collect({|item|
 			if( (item.isKindOf(I8TInstrument)) || (item.isKindOf(InstrumentGroup))) {
-				item.go(time);
+				item.go(time, now);
 			};
 		});
 	}
@@ -387,12 +388,6 @@ InstrumentGroup : Sequenceable
 
 			instrument = dictionary.at(key.asGetter);
 
-			if( instrument.isNil ) {
-				if( value.notNil, {
-					^instrument = this.put(key.asGetter,value);
-				});
-			};
-
 			if( instrument.isKindOf(I8TChannel) ) {
 				if(value.isNil, {
 					instrument.kill;
@@ -402,9 +397,37 @@ InstrumentGroup : Sequenceable
 				});
 			};
 
+			// R12: i.g.a = "test2" (a is a member): that member switches synth.
+			// i.g.a = nil is left as it was (does nothing).
+			if( instrument.notNil ) {
+				if( value.notNil and: { main.respondsTo(\prSwitchGroupMember) } ) {
+					main.prSwitchGroupMember(this, key.asGetter, value);
+				};
+				^instrument
+			};
+
+			// a node is added as a new member, as before
+			if( value.isKindOf(I8TNode) ) {
+				^this.put(key.asGetter, value);
+			};
+
+			// R12: anything else (i.g.cutoff = 500) goes to every member
+			this.collect({|item|
+				if( item.isKindOf(I8TNode) ) { item.perform(key, value) };
+			});
+			^this
+
 		}, {
 
-			^dictionary.at(key);
+			// R7: i.g.zz (no such member) -> one warning and a do-nothing
+			// stand-in, so i.g.zz.seq(...) doesn't throw
+			// (once per key per logical time, as i.nope: i.g.zz.seq(...); i.g.zz.amp = 1
+			// in one evaluation, or a loop over i.g.zz, warn once)
+			^dictionary.at(key) ?? {
+				if( this.prMissWarned(key) ) { I8TMissing(key) } {
+					I8TMissing.lookup(key, dictionary.keys, "INSTRUMENT: group '%' has no member".format(name))
+				}
+			};
 
 		});
 
@@ -414,6 +437,15 @@ InstrumentGroup : Sequenceable
 
 
 
+
+	// true if key was already marked at this logical time; marks it either way (I8TMain:prMissWarned)
+	prMissWarned {|key|
+		var now = thisThread.seconds, seen;
+		missWarned = missWarned ?? { IdentityDictionary.new };
+		seen = missWarned[key] == now;
+		missWarned[key] = now;
+		^seen
+	}
 
 	chooseInstrument {|probability=0.5|
 

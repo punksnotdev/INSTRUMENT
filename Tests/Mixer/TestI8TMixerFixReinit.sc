@@ -7,7 +7,7 @@ TestI8TMixerFixReinit : I8TMixerTestCase {
 		var r = I8TMixerTestEnv.runChild("reinitMain", 180);
 		this.assertEquals(r.exit, 0, "child exits 0 " ++ I8TMixerTestEnv.childInfo(r));
 		this.assert(r.output.contains("I8T-SCENARIO graphIsOld=true"), "graph still points at the first main");
-		this.assert(r.output.contains("aOut=0 currentOut=0"), "a re-pointed to bus 0");
+		this.assert(r.output.contains("toMixer=true"), "a re-pointed to the new mixer's bus");
 		this.assert(r.output.contains("collide=false"), "a does not write into the new fx inbus");
 	}
 }
