@@ -36,7 +36,11 @@
 //     building included); checked between beam steps, so building and the backward pass are not
 //     interrupted (both are bounded by the work bound). When it fires the beam narrows to one path
 //     and the best result so far is returned with a warning (ctx[\searchNarrowed] = \time); only
-//     then does the result depend on the host.
+//     then does the result depend on the host. Default 5 s. One deadline covers the whole solve,
+//     relaxation levels included: a level that starts after it runs narrowed from its first step.
+//     Phrase mode only: mode \live does no search (it picks each vertical as it plays), so
+//     timeBudget, the prune cap and the beam narrowing never apply there; its candidate
+//     building still goes through prReducedOptions (the maxWork share) and the refusal.
 
 I8THarmony {
 
