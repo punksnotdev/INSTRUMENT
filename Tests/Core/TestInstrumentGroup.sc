@@ -26,7 +26,7 @@ TestInstrumentGroup : I8TUnitTest
 		);
 
 
-		this.assert(main.newGroupName.isNil);
+		this.assert(main[\newGroupName].isNil); // R7: main.newGroupName is now a stand-in
 
 
 	}

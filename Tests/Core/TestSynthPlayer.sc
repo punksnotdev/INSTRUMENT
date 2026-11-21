@@ -21,11 +21,11 @@ TestSynthPlayer : I8TUnitTest
 	}
 	test_onCreation_onInvalidSynthDefNameString_returnsNilIfNameNotFound {
 		main.someName = "invalid synth name";
-		this.assert(main.someName.isNil);
+		this.assert(main[\someName].isNil); // R7: main.someName is now a stand-in
 	}
 	test_onCreation_onSynthDefNameSymbol_returnsNilIfNameNotFound {
 		main.someName = 'invalid_synth_name';
-		this.assert(main.someName.isNil);
+		this.assert(main[\someName].isNil); // R7: main.someName is now a stand-in
 	}
 
 	test_parameterGetter_returnsParameterProxyOnSequenceable {

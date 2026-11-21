@@ -6,7 +6,7 @@
 		setup: {|m|
 			m.a = h.inst(m, \a); m.b = h.inst(m, \b);
 			m.clock.schedAbs(0.5, { m.a.seq(\trigger, "1 2 3 4"); m.b.seq(\trigger, "1 2 3 4 5 6 7 8"); nil });
-			m.clock.schedAbs(10, { m.sequencer.go(6); nil });
+			m.clock.schedAbs(10, { m.sequencer.go(6, true); nil });   // immediate (R9: go alone waits for the bar)
 		},
 		check: {|m|
 			var f = List.new;

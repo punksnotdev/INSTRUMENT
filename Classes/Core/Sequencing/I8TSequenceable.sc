@@ -323,14 +323,19 @@ Sequenceable : I8TNode
 		};
 	}
 
-	go{|time|
+	// R9: i.k.go(time) jumps on the next bar line (Sequencer:atNextBar, where
+	// ParameterTrack:go restarts on the bar); now: true jumps right away
+	go{|time, now = false|
+		var jump;
 		if( time.notNil and: { time.isKindOf(Number).not } ) {
 			("go: time must be a number, got " ++ time.cs).warn;
 		};
 		if( time.isKindOf(Number)) {
-			sequencer.sequencerTracks[name].parameterTracks.collect{|track|
-				track.go(time)
+			jump = {
+				var track = sequencer.sequencerTracks[name];
+				if( track.notNil ) { track.parameterTracks.collect{|pTrack| pTrack.go(time) } };
 			};
+			if( now == true, jump, { sequencer.atNextBar(jump) });
 		};
 	}
 
