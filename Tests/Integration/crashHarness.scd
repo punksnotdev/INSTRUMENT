@@ -23,6 +23,11 @@
 //   ASYNC  a playing routine threw after the call (bar/beat/track routine dies)
 //   STALL  no error, but the witness track stopped producing events
 //   (flags after the result: bar-dead, beat-dead, witness-stalled)
+// Witness window: `bars` bars from the call. For the \go and \transport cases
+// (i.clear / i.restore / i.go / i.k.go act on the next bar line since R9) the
+// window starts at the bar line after the call instead, so a call that silences
+// everything on that bar line is a STALL, not a PASS from the events still
+// played before it (review 2b; case #117 i.clear(nil) went 0 -> 3 before the bar).
 // Column "lk" = how likely a performer is to make this mistake mid-set
 // (5 = every set, 1 = exotic). It is a judgment call, not a measurement.
 //
@@ -42,7 +47,8 @@ var skipFrames = IdentitySet[
 ];
 
 add = {|lk, area, desc, func, bars = 2, check|
-	cases.add((id: cases.size + 1, lk: lk, area: area, desc: desc, func: func, bars: bars, check: check))
+	cases.add((id: cases.size + 1, lk: lk, area: area, desc: desc, func: func, bars: bars, check: check,
+		afterBar: #[\go, \transport].includes(area)))
 };
 
 // top Method frames of a DebugFrame chain, stopping at the harness's own try
@@ -101,7 +107,7 @@ installHandlers = {|m, sink|
 };
 
 runCase = {|c|
-	var m, res, w, w0, poll, setupErr, outcome;
+	var m, res, w, w0, poll, setupErr, outcome, barBeats, now;
 	res = (id: c.id, lk: c.lk, area: c.area, desc: c.desc, async: List.new, notes: List.new, err: "", bt: "");
 	"@@ CASE % %".format(c.id, c.desc).postln;
 
@@ -133,6 +139,14 @@ runCase = {|c|
 		};
 		res.result = outcome;
 		installHandlers.(m, res.async);
+		if( c[\afterBar] == true ) {
+			// wait for the bar line after the call (+ 0.01 s), count the witness from there
+			barBeats = (m.sequencer.tryPerform(\timeSignature) !? {|t| t.tryPerform(\beats) }) ? 4;
+			now = m.clock.beats;
+			(((((now / barBeats).floor + 1) * barBeats) - now) / m.clock.tempo + 0.01).wait;
+			w0 = w.calls;
+			res.notes.add("witness counted from the bar line after the call");
+		};
 		(bar * c.bars + 0.05).wait;
 		poll.stop;
 		res.witnessEvents = w.calls - w0;
@@ -274,7 +288,10 @@ add.(3, \transport, "i.k.stop; i.k.stop; i.k.play; i.k.play", {|m| m.k.stop; m.k
 add.(3, \transport, "i.stop; i.k.seq(\"1\"); i.play", {|m| m.stop; m.k.seq("1"); m.play });
 add.(3, \transport, "i.pause; i.play", {|m| m.pause; m.play });
 add.(2, \transport, "i.kill; i.k.seq(\"1\")", {|m| m.kill; m.k.seq("1") });
-add.(2, \transport, "i.clear(nil); i.restore(\"a\")  (string name)", {|m| m.clear(nil); m.restore("a") });
+add.(2, \transport, "i.clear(nil); i.restore(\"a\")  (string name)", {|m| m.clear(nil); m.restore("a") }, 2, {|m, res|
+	var st = m.tryPerform(\data) !? {|d| d.tryPerform(\storage) };
+	res.notes.add("snapshot a stored: %".format(st.notNil and: { st.keys.any {|k| k.asString == "a" } }));
+});
 
 // groups
 add.(3, \group, "i.g = []", {|m| m.g = [] });

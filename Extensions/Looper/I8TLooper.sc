@@ -17,6 +17,16 @@ Looper : I8TSynthInstrument
 		// var }<nextLayer;
 
 		classvar constructing = false;
+		// loopRead / loopWrite live next to this file (looper/), not in Sounds/SynthDefs
+		// where I8TSynthLoader looks: load them once per process (R20)
+		classvar <>defsLoaded = false;
+
+		*loadDefs {
+			if( defsLoaded != true ) {
+				(this.filenameSymbol.asString.dirname +/+ "looper/*.scd").pathMatch.do(_.load);
+				defsLoaded = true;
+			};
+		}
 
 		*new{|bus_|
 			var looper;
@@ -30,6 +40,8 @@ Looper : I8TSynthInstrument
 		init{|main_,bus_|
 
 			if( constructing or: { main_.isNil } ) { ^this };
+
+			this.class.loadDefs;
 
 			if( bus_.isInteger, {
 				bus = bus_;

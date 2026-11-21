@@ -12,6 +12,7 @@
 			beats: beats,
 			tick: tick
 		);
+		this.prReaimPending;   // N1: a queued go lands on a bar line of the new signature
 	}
 
 	initV2 {|main|
