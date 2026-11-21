@@ -29,6 +29,7 @@ ParameterTrack
 	var activeSequenceDuration;
 
 	var <>pendingRestart;
+	var cycleOrigin;    // R31b: clock beat where the playing sequence was at step 0 (for resume)
 
 	var <>shuffle;
 	var <>shuffleGrid;
@@ -91,6 +92,7 @@ ParameterTrack
 			var restart;
 			var triggerError;
 
+			cycleOrigin = thisThread.beats - startBeat;
 			loop {
 				// Snapshot sequence data for this cycle. Hot-swapped data
 				// (pendingRestart) is only adopted on the next bar line.
@@ -137,6 +139,7 @@ ParameterTrack
 				startBeat = 0;
 
 				if(restart) {
+					cycleOrigin = thisThread.beats;
 					if(this.adoptSequenceInfo.not) {
 						routine = nil;
 						nil.alwaysYield;
@@ -215,9 +218,12 @@ ParameterTrack
 	}
 
 	// R16: a speed change while the play routine runs applies on the next bar line, from step 0
-	// (through pendingRestart, like a pattern change); otherwise at once. The getter returns the
-	// latest speed asked for, so relative changes (group speed: speed * ratio) compose.
-	speed { ^pendingSpeed ? speed }
+	// (through pendingRestart, like a pattern change); otherwise at once.
+	// R31c: speed returns the speed playing now; pendingSpeed returns the latest speed asked for
+	// (the pending one until the bar line, else the current one), so relative changes
+	// (group speed: pendingSpeed * ratio) compose within a bar.
+	speed { ^speed }
+	pendingSpeed { ^pendingSpeed ? speed }
 	speed_ {|newSpeed|
 		if( routine.notNil and: { routine.state != 6 }, {
 			pendingSpeed = newSpeed;
@@ -283,6 +289,10 @@ ParameterTrack
 			(min(target, nextBar) - now).wait;
 		};
 	}
+
+	// R31b (Sequencer:resume): the position this track would be at on clock beat `at` had it kept
+	// playing since it last started, or nil if it never played
+	positionAt {|at| ^cycleOrigin !? {|origin| at - origin } }
 
 	stop {|position|
 		playing = false;

@@ -3,16 +3,20 @@
 
 
 	setTimeSignature {|beats, tick|
+		var changed;
 		// 0 beats per bar silently froze every track (and NaN/inf cannot be a bar length)
 		if( beats.isNumber.not or: { beats.isNaN } or: { beats <= 0 } or: { beats == inf } ) {
 			("Sequencer: setTimeSignature ignored, beats must be a number > 0 (got %)".format(beats)).warn;
 			^this
 		};
+		changed = timeSignature.isNil or: { timeSignature.beats != beats };
 		timeSignature = (
 			beats: beats,
 			tick: tick
 		);
-		this.prReaimPending;   // N1: a queued go lands on a bar line of the new signature
+		// N1: a queued go lands on a bar line of the new signature (same bar length: nothing
+		// moved, so a queued go stays where it is -- review LOW 3)
+		if( changed ) { this.prReaimPending };
 	}
 
 	initV2 {|main|
