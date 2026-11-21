@@ -38,11 +38,12 @@ TestI8TScale : UnitTest {
 		^inst;
 	}
 
-	// I8TInstrument:parseNote as it was before the scale module (copied from c2d1a21), for the compatibility guard
+	// I8TInstrument:parseNote as it was before the scale module (copied from c2d1a21), for the compatibility guard.
+	// One intended change: 'Fb' and 'F#' were missing there and played C (W13, test_W13_FsharpFflatAreNotes).
 	oldParseNote {|raw|
 		var noteStrings = ['A','B','C','D','E','F','G'];
-		var notes = ('Cb': -1, 'C': 0, 'C#': 1, 'Db': 1, 'D': 2, 'D#': 3, 'Eb': 3, 'E': 4, 'E#':5, 'F': 5,
-			'Gb': 6, 'G': 7, 'G#': 8, 'Ab': 8, 'A': 9, 'A#': 10, 'Bb': 10, 'B': 11, 'B#': 12);
+		var notes = ('Cb': -1, 'C': 0, 'C#': 1, 'Db': 1, 'D': 2, 'D#': 3, 'Eb': 3, 'E': 4, 'E#':5, 'Fb': 4, 'F': 5,
+			'F#': 6, 'Gb': 6, 'G': 7, 'G#': 8, 'Ab': 8, 'A': 9, 'A#': 10, 'Bb': 10, 'B': 11, 'B#': 12);
 		var noteNumber = 4, noteName = "", note;
 		if( raw.isKindOf(String) || raw.isKindOf(Symbol), {
 			var str = raw.asString;
@@ -310,6 +311,18 @@ TestI8TScale : UnitTest {
 		this.assertEquals(a.midiNotesFor("IV7", \chord), [5, 9, 12, 15], "\"IV7\" in .chord = F7");
 		I8TScale.setGlobal('G');
 		this.assertEquals(a.midiNotesFor("IV7", \chord), [12, 16, 19, 22], "IV7 in G = C7 (the key moves, the rule stays)");
+	}
+
+	// W13 (spec V1, measured on every ref 2026-11-21): F# and Fb were missing from the note
+	// table and played C. Every other letter already had its sharp and flat.
+	test_W13_FsharpFflatAreNotes {
+		var a = this.makeInstrument(\w13);
+		a.octave = 0;
+		[["F#", 6], ["Fb", 4], ["f#", 6], ["fb", 4], ["F#3", -6], ["Fb5", 16], ["Gb", 6], ["E", 4]].do {|row|
+			this.assertEquals(I8TScale.parseNote(row[0]), row[1], "parseNote(%) = %".format(row[0], row[1]));
+		};
+		this.assertEquals(a.midiNotesFor("F#", \note), [6], "\"F#\" in .note plays F#, not C");
+		this.assertEquals(a.midiNotesFor("D,F#,A", \note), [2, 6, 9], "F# inside a comma chord");
 	}
 
 	test_chords_lazyFollowLiveKey {
