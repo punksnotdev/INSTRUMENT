@@ -477,6 +477,20 @@ I8TSynthPlayer : I8TSynthInstrument
 	}
 
 
+	// i.k.fxSet(\room, 0.9): set the control on every FX of the channel that has it, like fx.reverb.room = 0.9
+	// (a name no FX has warns once); i.k.fxSet(pattern) sequences
+	fxSet {|parameter, value|
+		var fxs = (channel !? { channel.fxChain } !? {|c| c.values } ? []).select(_.isKindOf(I8TSynth));
+		var owners = fxs.select {|fx| fx.hasControl(parameter) };
+		if( value.isNil ) { ^super.fxSet(parameter) };
+		parameter = parameter.asSymbol;
+		fx_parameters[parameter] = value;
+		if( owners.isEmpty ) {
+			if( fxs.isEmpty ) { I8TSynth.warnOnce("%.fxSet(%): no FX on this instrument".format(name, parameter)) } { fxs.first.warnUnknownControl(parameter) };
+		};
+		owners.do {|fx| fx.set(parameter, value) };
+	}
+
 	trigger {|parameter,value_|
 
 		var value;
@@ -536,9 +550,11 @@ I8TSynthPlayer : I8TSynthInstrument
 
 				},
 				\fxSet, {
+					// a step sets each key that names an FX control, e.g. fxSet([(room: 0.2), (room: 0.9)]);
+					// the event's own keys (val, dur, ...) are skipped
+					var fxs = (channel !? { channel.fxChain } !? {|c| c.values } ? []).select(_.isKindOf(I8TSynth));
 					value.keysValuesDo({|k,v|
-						fx_parameters[k]=v;
-						if( fxSynth.notNil ) { fxSynth.set(k,v) };
+						if( this.isRestValue(v).not and: { fxs.any {|fx| fx.hasControl(k) } } ) { this.fxSet(k, v) };
 					});
 				},
 				\note, { this.playPitchEvent(value, \note) },
