@@ -412,4 +412,169 @@ TestI8TW1Api : UnitTest {
 		main.restore(\a, true);
 		this.assert(main.isTrackPlaying(main.k), "i.restore(name, true) plays now");
 	}
+
+	// ------------------------------------------------------------ wave 1b (lane w1b-api)
+
+	// R31c follow-up: the group's ratio applies to each member track's pendingSpeed, so two
+	// group speed changes in one bar compose (x2 then x2 = 4 on the bar line)
+	test_w1b_groupSpeedChangesComposeInOneBar {
+		var member, p;
+		main.g = (a: 'test');
+		member = main.g.dictionary[\a];
+		member.seq("1 0 1 0");
+		(this.bar * 1.5).wait;
+		p = this.tracks[member.name].parameterTracks[\trigger];
+		main.g.speed(2);
+		main.g.speed(4);
+		this.assertEquals(p.speed, 1, "before the bar the member plays at its current speed");
+		this.assertEquals(p.pendingSpeed, 4, "x2 then x2 in one bar: pendingSpeed 4 (got %)".format(p.pendingSpeed));
+		(this.bar * 1.2).wait;
+		this.assertEquals(p.speed, 4, "on the bar line the member plays at 4 (got %)".format(p.speed));
+	}
+
+	// OSC the fake server swallowed during `bars` bars, counted from now
+	sentDuring {|bars|
+		var n0 = I8THeadless.sentCount;
+		(this.bar * bars).wait;
+		^I8THeadless.sentCount - n0
+	}
+
+	// R31d (Rodrigo 2026-11-20): while panicked, re-assigning an instrument, swapping it to or
+	// from a NodeProxy (R15), and a new instrument seq'd, all sound at once (no resume needed)
+	test_w1b_r31d_panickedAssignmentsSoundAtOnce {
+		var n = IdentityDictionary.new, p, k;
+		[
+			\control -> [false, {}],
+			\reassign -> [false, { main.k = "test" }],
+			\synthToProxy -> [false, { main.k = p }],
+			\proxyToSynth -> [true, { main.k = "test" }],
+			\newInstrument -> [false, { main.k3 = "test"; main.k3.seq("1 1 1 1") }]
+		].do {|a|
+			I8THeadless.disposeMain(main); main = I8THeadless.makeMain; main.clock.tempo = 16;
+			p = this.makeProxy;
+			if( a.value[0], { main.k = p }, { main.k = "test" });
+			main.k.seq("1 1 1 1");
+			(this.bar * 2.2).wait;
+			main.doOnCmdPeriod;
+			(this.bar * 0.5).wait;
+			a.value[1].value;
+			n[a.key] = this.sentDuring(2);
+			k = if( a.key == \newInstrument, \k3, \k );
+			("W1B R31d %: OSC in 2 bars while panicked: %; % trigger playing %".format(a.key, n[a.key], k,
+				this.tracks[k] !? { this.pt(k).playing })).postln;
+			this.assert(main.sequencer.isPanicked, "%: still panicked (no resume)".format(a.key));
+			if( a.key == \control, {
+				this.assertEquals(n[a.key], 0, "control: nothing sounds while panicked");
+			}, {
+				this.assert(n[a.key] > 0, "%: sounds at once while panicked (got % OSC messages in 2 bars)".format(a.key, n[a.key]));
+				this.assert(this.pt(k).playing == true, "%: its trigger track plays".format(a.key));
+			});
+			p.clear;
+		};
+	}
+
+	// w and kc: counting players playing "1 1 1 1" (4 triggers a bar); kc also an amp pattern if amp
+	twoPlayers {|amp = false|
+		var w, kc;
+		w = I8TCrashPlayer(I8THeadless.synthDef(main, \test), main_: main).crashOn_(inf);
+		main.put(\w, w); main.w.seq("1 1 1 1");
+		kc = I8TCrashPlayer(I8THeadless.synthDef(main, \test), main_: main).crashOn_(inf);
+		main.put(\kc, kc); main.kc.seq("1 1 1 1");
+		if( amp ) { main.kc.seq(\amp, "0.2 0.4 0.6 0.8") };
+		^[w, kc]
+	}
+
+	// review MEDIUM: a node stopped while panicked stays out of what resume and i.play restart
+	test_w1b_stopWhilePanickedIsRespected {
+		var w, kc, c0, dw, dk;
+		[
+			\playingCmdStopPlay -> { main.doOnCmdPeriod; main.kc.stop; main.play },
+			\stopCmdStopPlay -> { main.stop; main.doOnCmdPeriod; main.kc.stop; main.play },
+			\pauseCmdStopPlay -> { main.pause; main.doOnCmdPeriod; main.kc.stop; main.play },
+			\cmdCmdStopPlay -> { main.doOnCmdPeriod; main.doOnCmdPeriod; main.kc.stop; main.play }
+		].do {|a|
+			I8THeadless.disposeMain(main); main = I8THeadless.makeMain; main.clock.tempo = 16;
+			# w, kc = this.twoPlayers;
+			(this.bar * 2.2).wait;
+			c0 = [w.calls, kc.calls];
+			a.value.value;
+			(this.bar * 2.2).wait;
+			dw = w.calls - c0[0]; dk = kc.calls - c0[1];
+			("W1B stop while panicked %: w % kc %".format(a.key, dw, dk)).postln;
+			this.assertEquals(dk, 0, "%: kc (stopped while panicked) stays stopped".format(a.key));
+			this.assert(dw >= 6 and: { dw <= 9 }, "%: w plays once, 4 a bar over 2.2 bars (got %)".format(a.key, dw));
+			this.assert(main.sequencer.isPanicked.not, "%: i.play leaves the panic".format(a.key));
+		};
+	}
+
+	// kc stopped (by hand, before or while panicked) then seq'd again while panicked: the seq plays
+	// kc's trigger at once (R31d) and i.play doesn't double it; kc's other patterns (amp) stay off,
+	// as after kc.stop; kc.seq without a panic (resume brings back only what the panic stopped)
+	test_w1b_stoppedNodeSeqdWhilePanicked {
+		var w, kc, c0, dw, dk, amp;
+		[
+			\stopCmdSeqPlay -> { main.kc.stop; main.doOnCmdPeriod; main.kc.seq("1 1 1 1") },
+			\cmdStopSeqPlay -> { main.doOnCmdPeriod; main.kc.stop; main.kc.seq("1 1 1 1") }
+		].do {|a|
+			I8THeadless.disposeMain(main); main = I8THeadless.makeMain; main.clock.tempo = 16;
+			# w, kc = this.twoPlayers(true);
+			(this.bar * 2.2).wait;
+			a.value.value;
+			(this.bar * 0.5).wait;
+			c0 = [w.calls, kc.calls];
+			main.play;
+			(this.bar * 2.2).wait;
+			dw = w.calls - c0[0]; dk = kc.calls - c0[1];
+			amp = this.tracks[\kc].parameterTracks[\amp];
+			("W1B stopped node seq'd while panicked %: w % kc % amp playing %".format(a.key, dw, dk, amp.playing)).postln;
+			this.assert(dk >= 6 and: { dk <= 9 }, "%: kc's trigger plays once, not doubled (got %)".format(a.key, dk));
+			this.assert(amp.playing != true, "%: kc's amp pattern stays stopped".format(a.key));
+			this.assert(dw >= 6 and: { dw <= 9 }, "%: w resumes once (got %)".format(a.key, dw));
+		};
+	}
+
+	// ruling 4a (coordinator, ASSUMED): a group replaced by another kind of node frees its
+	// members' mixer channels (as R32-1 frees a replaced instrument's)
+	test_w1b_groupReplacedFreesItsMembersChannels {
+		var chans;
+		[\instrument -> { main.k = "test" }, \proxy -> { main.k = this.makeProxy }].do {|a|
+			I8THeadless.disposeMain(main); main = I8THeadless.makeMain; main.clock.tempo = 16;
+			main.k = (a: 'test', b: 'test');
+			chans = [\a, \b].collect {|m| main.k.dictionary[m].channel };
+			this.assert(chans.every {|ch| ch.isKindOf(I8TChannel) and: { main.mixer.liveChannels.includes(ch) } },
+				"%: (setup) each member has a live channel".format(a.key));
+			a.value.value;
+			this.assert(main.k.isKindOf(InstrumentGroup).not, "%: i.k is no longer the group".format(a.key));
+			chans.do {|ch, i|
+				this.assert(main.mixer.liveChannels.includes(ch).not and: { ch.getchannelGroup.isNil },
+					"%: member %'s channel is freed".format(a.key, [\a, \b][i]));
+			};
+			if( main.k.respondsTo(\proxy) ) { main.k.proxy.clear };
+		};
+	}
+
+	// ruling 4b (coordinator, ASSUMED): a Synth <-> Proxy type change (R15) keeps the channel
+	test_w1b_r15_typeChangeKeepsTheChannel {
+		var ch, p = this.makeProxy, live;
+		main.k = "test";
+		main.k.seq("1 0 1 0");
+		ch = main.k.channel;
+		live = main.mixer.liveChannels.size;
+		main.k = p;
+		this.assert(main.k.channel === ch, "synth -> proxy: the proxy has the old channel (got %)".format(main.k.channel));
+		this.assert(main.mixer.liveChannels.includes(ch), "the channel stays live");
+		main.k = "test";
+		this.assert(main.k.channel === ch, "proxy -> synth: the synth has the same channel again");
+		this.assertEquals(main.mixer.liveChannels.size, live, "no channel added or lost over the round trip");
+		p.clear;
+	}
+
+	// I8TMain.kill removes the main from CmdPeriod (re-inits piled up dead mains there)
+	test_w1b_killRemovesTheCmdPeriodObject {
+		var m = I8THeadless.makeMain;
+		this.assert(CmdPeriod.objects.includes(m), "(setup) a new main is registered with CmdPeriod");
+		m.kill;
+		this.assert(CmdPeriod.objects.includes(m).not, "after kill it is not");
+		I8THeadless.disposeMain(m);
+	}
 }
