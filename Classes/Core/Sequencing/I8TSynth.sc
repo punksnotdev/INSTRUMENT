@@ -1,5 +1,7 @@
 I8TSynth : Sequenceable {
 
+	classvar <warned; // warning messages already posted (warnOnce)
+
 	var <>synthdef;
 	var <>synth;
 	var <>userParams;
@@ -140,15 +142,42 @@ I8TSynth : Sequenceable {
 		^(graph.validateSynthName(synthdef) || graph.validateSynthDef(synthdef))
 	}
 
-	doesNotUnderstand {
+	// fx.room = 0.9 sets the control the way .set does; fx.room reads it back.
+	// Anything else (a typo, a control this def lacks) warns once and does nothing (R7: never throws).
+	doesNotUnderstand {|selector ... args|
+		var str = selector.asString, setter = (str.last == $_) and: { args.size == 1 };
+		var param = if(setter) { str.drop(-1).asSymbol } { selector };
+		if( this.hasControl(param) ) {
+			if( setter ) { this.set(param, args[0]); ^this };
+			if( args.isEmpty ) { ^userParams[param] ?? { parameters !? {|p| p[param] } } };
+		};
+		this.warnUnknownControl(param);
+	}
 
-		arg selector ... args;
+	controlNames {
+		if( parameters.size > 0 ) { ^parameters.keys.asArray };
+		^(SynthDescLib.global.at(synthdef.tryPerform(\name).asSymbol) !? {|d| d.controlNames.collect(_.asSymbol) } ? [])
+	}
 
-		["doesNotUnderstand: selector", selector].postln;
-		["doesNotUnderstand: args", args].postln;
+	hasControl {|param| ^this.controlNames.includes(param.asSymbol) }
 
+	// one warning per def and name, naming the closest control when one is close
+	warnUnknownControl {|param|
+		var defName = synthdef.tryPerform(\name) ? name;
+		var close = this.controlNames.reject {|c| [\inBus, \outBus].includes(c) }
+			.minItem {|c| c.asString.editDistance(param.asString) };
+		this.class.warnOnce("I8TSynth %: no control '%'%".format(defName, param,
+			if( close.notNil and: { close.asString.editDistance(param.asString) <= 2 } ) { " (did you mean '%'?)".format(close) } { "" }
+		));
+	}
 
-
+	// warns the first time it sees this message, answers whether it warned
+	*warnOnce {|message|
+		if( warned.isNil ) { warned = Set.new };
+		if( warned.includes(message) ) { ^false };
+		warned.add(message);
+		message.warn;
+		^true
 	}
 
 
