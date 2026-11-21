@@ -351,6 +351,31 @@ TestI8TW1Api : UnitTest {
 		("B1 k.stop; Cmd-.; play: witness %".format(n[\kStopCmdPlay])).postln;
 	}
 
+	// review B1': stop -> Cmd-. -> kc.seq(...) -> play. Only kc's trigger is held for resume;
+	// skipping kc in the fall-through left its amp pattern off
+	test_b1_twoPatternNodeComesBackWhole {
+		var kc, w, c0, amp, trig;
+		[\stop, \pause].do {|how|
+			I8THeadless.disposeMain(main); main = I8THeadless.makeMain; main.clock.tempo = 16;
+			w = I8TCrashPlayer(I8THeadless.synthDef(main, \test), main_: main).crashOn_(inf);
+			main.put(\w, w); main.w.seq("1 1 1 1");
+			kc = I8TCrashPlayer(I8THeadless.synthDef(main, \test), main_: main).crashOn_(inf);
+			main.put(\kc, kc); main.kc.seq("1 1 1 1"); main.kc.seq(\amp, "0.2 0.4 0.6 0.8");
+			(this.bar * 2).wait;
+			main.perform(how); main.doOnCmdPeriod; main.kc.seq("1 1 1 1");
+			(this.bar * 0.5).wait;
+			c0 = [w.calls, kc.calls];
+			main.play;
+			(this.bar * 2.2).wait;
+			amp = this.tracks[\kc].parameterTracks[\amp];
+			trig = kc.calls - c0[1];
+			("B1' %: Cmd-.; kc.seq; play: w % kc % amp playing %".format(how, w.calls - c0[0], trig, amp.playing)).postln;
+			this.assert(amp.playing == true, "%: kc's amp pattern plays again".format(how));
+			this.assert(trig >= 6 and: { trig <= 9 }, "%: kc's trigger plays once, not doubled (got %)".format(how, trig));
+			this.assert((w.calls - c0[0]) >= 6, "%: w plays (got %)".format(how, w.calls - c0[0]));
+		};
+	}
+
 	test_r9_goWiring {
 		main.k = "test";
 		main.k.seq("1 0 1 0");

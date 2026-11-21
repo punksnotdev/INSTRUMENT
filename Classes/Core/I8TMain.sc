@@ -392,7 +392,7 @@ I8TMain : Event
 	}
 
 	play {
-		var wasPlaying, idle, resumed = false, panicked = false;
+		var wasPlaying, idle, resumed = false;
 
 		if( ready == true, {
 
@@ -406,12 +406,13 @@ I8TMain : Event
 			// panic interrupted a playing session and held something: then a node
 			// stopped by hand before Cmd-. stays stopped. Otherwise (Cmd-. after
 			// or before i.stop / i.pause, or a panic that held nothing) i.play
-			// falls through and plays every node as after a plain i.stop, skipping
-			// the tracks resume (or the user, while panicked) already started, so
-			// none is started twice. "Resume started something" is read off the
-			// parameter tracks that were idle before it.
+			// falls through and plays every node as after a plain i.stop. A track
+			// resume (or the user, while panicked) already started is not doubled:
+			// ParameterTrack:play on a running track only restarts it from step 0
+			// on the next bar (review B1': skipping such a node left its other
+			// parameters, e.g. an amp pattern, off). "Resume started something" is
+			// read off the parameter tracks that were idle before it.
 			if( sequencer.isPanicked == true ) {
-				panicked = true;
 				idle = List.new;
 				sequencer.sequencerTracks.do({|t|
 					t.parameterTracks.do({|p| if( p.playing != true ) { idle.add(p) } })
@@ -438,8 +439,7 @@ I8TMain : Event
 				});
 
 				// a member its group dropped on re-evaluation stays stopped
-				if( (wasCleared == false) and: { this.prRemovedGroupMember(node).not }
-					and: { panicked.not or: { this.prTrackPlaying(node).not } } ) {
+				if( (wasCleared == false) and: { this.prRemovedGroupMember(node).not } ) {
 					node.play;
 				};
 			});
@@ -449,12 +449,6 @@ I8TMain : Event
 		}, {
 			awaitingReadyBeforePlay = true;
 		});
-	}
-
-	// the node's own sequencer track is playing (groups have none: false)
-	prTrackPlaying {|node|
-		var track = sequencer.sequencerTracks[node.tryPerform(\name)];
-		^track.notNil and: { track.playing == true }
 	}
 
 	pause {
