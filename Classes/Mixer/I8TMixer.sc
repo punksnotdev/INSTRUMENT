@@ -22,8 +22,12 @@ I8TMixer : Sequenceable
 
 	var <masterGroup;
 
-	// per server: the ServerTree function of the mixer that rebuilds there (the newest one)
-	classvar treeFuncs;
+	// per server: the ServerTree / ServerBoot functions of the mixer that rebuilds there (the newest one)
+	classvar treeFuncs, bootFuncs;
+	var treeFunc, bootFunc;
+	// the server booted after this mixer was built: its node IDs and buses belong to the old
+	// server process and the new allocators hand them out again, so it never rebuilds
+	var stale;
 
 	*new {|main_|
 		^super.new(main_);
@@ -72,14 +76,44 @@ I8TMixer : Sequenceable
 	// R10: Cmd-. frees every node on the server; the server then runs ServerTree.
 	// Only the mixer of main registers (a stand-alone I8TMixer does not), and a newer
 	// mixer on the same server replaces the older one's function.
+	// ServerTree also runs on every boot: a ServerBoot hook (run before it) marks the mixer stale.
 	registerTreeRebuild {
-		var server = main.server, func;
+		var server = main.server;
 		if( main.mixer !== this ) { ^this };
+		this.class.prUnregister(server);
+		treeFunc = { this.rebuild };
+		bootFunc = { this.markStale };
+		treeFuncs[server] = treeFunc;
+		bootFuncs[server] = bootFunc;
+		ServerTree.add(treeFunc, server);
+		ServerBoot.add(bootFunc, server);
+	}
+
+	*prUnregister {|server|
 		treeFuncs = treeFuncs ?? { IdentityDictionary.new };
-		treeFuncs[server] !? {|old| ServerTree.remove(old, server) };
-		func = { this.rebuild };
-		treeFuncs[server] = func;
-		ServerTree.add(func, server);
+		bootFuncs = bootFuncs ?? { IdentityDictionary.new };
+		treeFuncs.removeAt(server) !? {|old| ServerTree.remove(old, server) };
+		bootFuncs.removeAt(server) !? {|old| ServerBoot.remove(old, server) };
+	}
+
+	markStale {
+		if( stale != true ) {
+			stale = true;
+			"INSTRUMENT: the server (re)booted, so the mixer cannot be rebuilt there. Re-create INSTRUMENT() to get its mixer back.".warn;
+		};
+	}
+
+	isStale { ^stale == true }
+
+	// removes this mixer's server hooks (only if they are still its own: a newer mixer may have replaced them).
+	// Does not call I8TNode:free (main.free(this)): I8TMain:free is what calls this.
+	free {
+		var server = main !? { main.server };
+		if( server.notNil and: { treeFuncs.notNil } and: { treeFunc.notNil } and: { treeFuncs[server] === treeFunc } ) {
+			this.class.prUnregister(server);
+		};
+		treeFunc = nil;
+		bootFunc = nil;
 	}
 
 	// Re-creates, under their existing node IDs and in one bundle: main's parGroup,
@@ -92,7 +126,7 @@ I8TMixer : Sequenceable
 	rebuild {
 		var server = main.server, msgs = List.new, chans;
 		if( main.mixer !== this ) { ^this };
-		if( masterGroup.isNil ) { ^this };
+		if( masterGroup.isNil or: { this.isStale } ) { ^this };
 		msgs.add( main.parGroup.newMsg(server.defaultGroup, \addToHead) );
 		// same actions as setupMaster: mix, groups, fx, master
 		msgs.add( masterGroup.newMsg(main.parGroup, \addToTail) );
