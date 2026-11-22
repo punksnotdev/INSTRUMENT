@@ -1437,8 +1437,6 @@ I8TMain : Event
 
 
 	kill {
-		// a killed main's mixer must not rebuild on Cmd-. or leave ServerTree / ServerBoot entries
-		mixer !? { mixer.free };
 		if( instance.notNil ) {
 			this.stop();
 			instance = nil;

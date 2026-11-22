@@ -1,7 +1,8 @@
 // Child script for TestI8TMixerFixCreateNew (run via I8TMixerTestEnv.runChild).
 // A second main made with createNew must not take the Cmd-. rebuild from the first: both
 // mixers rebuild. Killing a main removes its ServerTree / ServerBoot entries and it no
-// longer rebuilds. Not a .scenario: it needs waits for the ServerTree runs.
+// longer rebuilds; its hooks remove themselves at the next Cmd-. (removal at kill itself is
+// DEFERRED until w1b-api lands: I8TMain is its file). Not a .scenario: it needs waits for the ServerTree runs.
 SystemClock.sched(90, { "I8T-SCENARIO createNewKill watchdog".postln; 2.exit });
 Routine({
 	var i = I8TMixerTestEnv.setup, fake = I8TMixerTestEnv.fake, m2, rebuilt, count;
@@ -21,6 +22,7 @@ Routine({
 	I8TMixerTestTrapAddr.resetLog;
 	fake.freeAll; 0.8.wait;
 	"I8T-CN afterKill first=% killed=%".format(rebuilt.(i.mixer), rebuilt.(m2.mixer)).postln;
+	"I8T-CN hooks after Cmd-. tree=% boot=%".format(count.(ServerTree), count.(ServerBoot)).postln;
 	"I8T-SCENARIO createNewKill finished".postln;
 	0.exit;
 }).play(AppClock);
