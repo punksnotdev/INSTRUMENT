@@ -391,6 +391,9 @@ I8TScale {
 	// ------------------------------------------------------------ note values -> pitches
 
 	// note name -> semitones above C4-relative octave (same as I8TInstrument:parseNote): "C3" = -12, "Eb" = 3.
+	// The octave is an integer with an optional minus sign: "C10" = 72, "c-1" = -60, "f#-1" = -54
+	// (the parser's note grammar `[a-g][b#]?-?[0-9]*`). At the default octave 4 a player adds 48,
+	// so C0 is MIDI 0 and G10 is MIDI 127, the ends the players accept.
 	// Strings that don't start with A-G fall back to asFloat; non-strings to raw.asFloat.
 	*parseNote {|raw|
 		var noteStrings = ['A','B','C','D','E','F','G'];
@@ -398,20 +401,31 @@ I8TScale {
 			'Cb': -1, 'C': 0, 'C#': 1, 'Db': 1, 'D': 2, 'D#': 3, 'Eb': 3, 'E': 4, 'E#':5, 'Fb': 4, 'F': 5,
 			'F#': 6, 'Gb': 6, 'G': 7, 'G#': 8, 'Ab': 8, 'A': 9, 'A#': 10, 'Bb': 10, 'B': 11, 'B#': 12
 		);
-		var noteNumber = 4, noteName = "", note;
+		var noteNumber = 4, noteName = "", note, run, sign = 1;
 		if( raw.isKindOf(String) || raw.isKindOf(Symbol), {
 			var str = raw.asString;
 			if( (str.size > 0) && (noteStrings.includes(str[0].asString.toUpper.asSymbol) == true), {
-				str.do({|c|
-					if(c.isDecDigit, {
-						noteNumber = c.asString.asInteger;
-					}, {
+				str.do({|c, i|
+					// a run of digits is one number (the last run is the octave, as before);
+					// a '-' right before a digit is its sign
+					case
+					{ c.isDecDigit } {
+						run = (run ? 0) * 10 + c.digit;
+						noteNumber = run * sign;
+					}
+					{ (c == $-) and: { str[i + 1].notNil and: { str[i + 1].isDecDigit } } } {
+						run = nil;
+						sign = -1;
+					}
+					{
+						run = nil;
+						sign = 1;
 						if( noteName.size == 0, {
 							noteName = noteName ++ c.asString.toUpper;
 						}, {
 							noteName = noteName ++ c.asString;
 						});
-					});
+					};
 				});
 				note = notes[noteName.asSymbol];
 				if( note.notNil, {
