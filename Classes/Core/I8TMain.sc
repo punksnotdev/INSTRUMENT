@@ -401,7 +401,7 @@ I8TMain : Event
 	}
 
 	play {
-		var wasPlaying, idle, resumed = false, handStopped;
+		var wasPlaying, idle, resumed = false, handStopped, seqd;
 
 		if( ready == true, {
 
@@ -424,13 +424,27 @@ I8TMain : Event
 			// A node stopped by hand while panicked stays out of both (review MEDIUM).
 			if( sequencer.isPanicked == true ) {
 				handStopped = sequencer.panicStoppedInstruments.copy;
+				seqd = sequencer.panicSeqdInstruments.copy;
 				idle = List.new;
 				sequencer.sequencerTracks.do({|t|
 					t.parameterTracks.do({|p| if( p.playing != true ) { idle.add(p) } })
 				});
 				sequencer.resume;
 				resumed = idle.any({|p| p.playing == true });
-				if( wasPlaying and: { resumed } ) { ^this };
+				if( wasPlaying and: { resumed } ) {
+					// R10 + R31b ("S; Cmd-.; i.play" plays as "S; i.play"): a node seq'd while
+					// panicked is a node the user asked for, so as the fall-through's node.play
+					// would, its tracks resume did not start (e.g. the amp of a node stopped by
+					// hand before Cmd-.) play too. Tracks already running keep their phase.
+					seqd.do({|node|
+						if( handStopped.includes(node).not ) {
+							sequencer.sequencerTracks[node.name] !? {|t|
+								t.parameterTracks.do({|p| if( p.playing != true ) { p.play } })
+							}
+						}
+					});
+					^this
+				};
 			};
 
 			nodes.collect({|node|

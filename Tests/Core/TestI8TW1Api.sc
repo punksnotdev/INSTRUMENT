@@ -508,11 +508,13 @@ TestI8TW1Api : UnitTest {
 	}
 
 	// kc stopped (by hand, before or while panicked) then seq'd again while panicked: the seq plays
-	// kc's trigger at once (R31d) and i.play doesn't double it; kc's other patterns (amp) stay off,
-	// as after kc.stop; kc.seq without a panic (resume brings back only what the panic stopped)
+	// kc's trigger at once (R31d) and i.play doesn't double it. R10 + R31b ("S; Cmd-.; i.play" plays
+	// as "S; i.play"): kc's other patterns (amp) play again after i.play, as after kc.stop; kc.seq;
+	// i.play without a panic (\stopSeqPlay, the control: i.play plays every node)
 	test_w1b_stoppedNodeSeqdWhilePanicked {
 		var w, kc, c0, dw, dk, amp;
 		[
+			\stopSeqPlay -> { main.kc.stop; main.kc.seq("1 1 1 1") },
 			\stopCmdSeqPlay -> { main.kc.stop; main.doOnCmdPeriod; main.kc.seq("1 1 1 1") },
 			\cmdStopSeqPlay -> { main.doOnCmdPeriod; main.kc.stop; main.kc.seq("1 1 1 1") }
 		].do {|a|
@@ -528,7 +530,7 @@ TestI8TW1Api : UnitTest {
 			amp = this.tracks[\kc].parameterTracks[\amp];
 			("W1B stopped node seq'd while panicked %: w % kc % amp playing %".format(a.key, dw, dk, amp.playing)).postln;
 			this.assert(dk >= 6 and: { dk <= 9 }, "%: kc's trigger plays once, not doubled (got %)".format(a.key, dk));
-			this.assert(amp.playing != true, "%: kc's amp pattern stays stopped".format(a.key));
+			this.assert(amp.playing == true, "%: kc's amp pattern plays again after i.play, as without Cmd-.".format(a.key));
 			this.assert(dw >= 6 and: { dw <= 9 }, "%: w resumes once (got %)".format(a.key, dw));
 		};
 	}

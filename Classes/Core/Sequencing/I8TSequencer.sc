@@ -51,6 +51,7 @@ Sequencer : I8TNode
 	var lastTick;             // R31b: clock beat of the beat routine's last tick
 	var panicNextTick;        // R31b: clock beat of the tick the beat routine would have run next at panic
 	var panicStopped;         // instruments stopped by hand while panicked: resume and i.play leave them stopped
+	var panicSeqd;            // instruments seq'd while panicked: i.play plays their idle tracks too (as without Cmd-.)
 	var barGeneration = 0;    // bumped by panic and stop: cancels atNextBar functions queued before them
 
 	// END V2
@@ -246,7 +247,7 @@ Sequencer : I8TNode
 		pendingBars = List.new;   // review LOW 4: the cancelled entries are dropped now
 		// i.stop stops every node (each through stopInstrument): that is not a hand stop of one
 		// node, so while panicked i.play still plays them all (as after a plain i.stop)
-		if( isPanicked ) { panicStopped = IdentitySet.new };
+		if( isPanicked ) { panicStopped = IdentitySet.new; panicSeqd = IdentitySet.new };
 		playing = false;
 		if(barRoutine.notNil) { barRoutine.stop; barRoutine = nil };
 		if(beatRoutine.notNil) { beatRoutine.stop; beatRoutine = nil };
@@ -376,7 +377,7 @@ Sequencer : I8TNode
 	panic {
 		barGeneration = barGeneration + 1;
 		pendingBars = List.new;   // review LOW 4: the cancelled entries are dropped now
-		if( isPanicked.not ) { panicTracks = IdentitySet.new; panicStopped = IdentitySet.new; panicRoutines = false; panicNextTick = nil };
+		if( isPanicked.not ) { panicTracks = IdentitySet.new; panicStopped = IdentitySet.new; panicSeqd = IdentitySet.new; panicRoutines = false; panicNextTick = nil };
 		if( beatRoutine.notNil ) {
 			panicNextTick = if( lastTick.notNil and: { main.clock.beats - lastTick < 1 }, { lastTick + 1 }, { main.clock.beats.ceil });
 		};
@@ -400,7 +401,7 @@ Sequencer : I8TNode
 		var held;
 		if( isPanicked.not ) { ^this };
 		isPanicked = false;
-		held = panicTracks; panicTracks = nil; panicStopped = nil;
+		held = panicTracks; panicTracks = nil; panicStopped = nil; panicSeqd = nil;
 		sequencerTracks.do({|track| track.resumeParameterTracks(held) });
 		if( panicRoutines ) {
 			// the beat routine restarts on the next beat (play, quant 1): count the ticks it missed
@@ -413,6 +414,8 @@ Sequencer : I8TNode
 
 	// review MEDIUM: instruments stopped by hand while panicked (i.play skips them); empty when not panicked
 	panicStoppedInstruments { ^panicStopped ? IdentitySet.new }
+	// instruments seq'd while panicked (and not stopped by hand since); empty when not panicked
+	panicSeqdInstruments { ^panicSeqd ? IdentitySet.new }
 
 	playInstrument {|instrument, position|
 
@@ -438,6 +441,7 @@ Sequencer : I8TNode
 			if( panicTracks.notNil and: { track.notNil } ) { track.parameterTracks.do({|p| panicTracks.remove(p) }) };
 			panicStopped = panicStopped ?? { IdentitySet.new };
 			panicStopped.add(instrument);
+			if( panicSeqd.notNil ) { panicSeqd.remove(instrument) };
 		};
 		sequencerTracks[instrument.name].stop();
 		// this.addToQueue(\stop,(
@@ -472,6 +476,8 @@ Sequencer : I8TNode
 			// seq'd while panicked (it plays, R31d): no longer a hand-stopped instrument
 			if( isPanicked and: { panicStopped.notNil } and: { test.isNil or: { test.asSymbol != \test } } ) {
 				panicStopped.remove(sequencerTrack.instrument);
+				panicSeqd = panicSeqd ?? { IdentitySet.new };
+				panicSeqd.add(sequencerTrack.instrument);
 			};
 			patternEvent = sequencerTrack.addPattern(parameter,key,pattern,parameters,test);
 
