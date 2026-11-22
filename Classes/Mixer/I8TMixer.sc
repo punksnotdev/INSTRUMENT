@@ -28,6 +28,11 @@ I8TMixer : Sequenceable
 	// the server booted after this mixer was built: its node IDs and buses belong to the old
 	// server process and the new allocators hand them out again, so it never rebuilds
 	var stale;
+	// tree epoch (plan PLAN-i8t-sequencer-core M1, I6): treeEpoch counts the rebuild bundles this
+	// mixer sent; ackedEpoch is the last one the server answered (/synced to the /sync at the end
+	// of the bundle). While one is in flight a further ServerTree run sends nothing.
+	// On the ack: this.changed(\rebuilt, epoch). X1 may switch treeEpoch to the main's.
+	var <treeEpoch = 0, <ackedEpoch = 0, syncId, syncSince, syncFunc;
 
 	*new {|main_|
 		^super.new(main_);
@@ -84,6 +89,22 @@ I8TMixer : Sequenceable
 		bootFunc = { if( this.mainKilled ) { this.free } { this.markStale } };
 		ServerTree.add(treeFunc, server);
 		ServerBoot.add(bootFunc, server);
+		// permanent: a Cmd-. while a rebuild is in flight must not lose its /synced
+		syncFunc = OSCFunc({|msg| this.synced(msg[1]) }, '/synced', server.addr).permanent_(true);
+	}
+
+	// a rebuild was sent and not answered yet. After 2 s (placeholder, not measured) it counts as
+	// lost, so a missing reply (or a fake server) cannot block the next Cmd-.
+	rebuildInFlight { ^syncId.notNil and: { (Main.elapsedTime - syncSince) < 2 } }
+
+	treeReady { ^ackedEpoch == treeEpoch }
+
+	synced {|id|
+		if( syncId.notNil and: { id == syncId } ) {
+			syncId = nil;
+			ackedEpoch = treeEpoch;
+			this.changed(\rebuilt, ackedEpoch);
+		};
 	}
 
 	markStale {
@@ -111,6 +132,9 @@ I8TMixer : Sequenceable
 		};
 		treeFunc = nil;
 		bootFunc = nil;
+		syncFunc !? { syncFunc.free };
+		syncFunc = nil;
+		syncId = nil;
 	}
 
 	// Re-creates, under their existing node IDs and in one bundle: main's parGroup,
@@ -124,8 +148,13 @@ I8TMixer : Sequenceable
 		var server = main.server, msgs = List.new, chans;
 		if( main.mixer !== this ) { ^this };
 		if( masterGroup.isNil or: { this.isStale } or: { this.mainKilled } ) { ^this };
-		// a double Cmd-. runs ServerTree twice after the second /g_freeAll: free what the first
-		// rebuild made (errors off for that one command, so a normal Cmd-. posts nothing)
+		// double Cmd-.: both ServerTree runs come after both /g_freeAll, so the first bundle is
+		// enough. A run after a later /g_freeAll comes after the server answered the first /sync
+		// (the server answers in order), so it is never skipped.
+		if( this.rebuildInFlight ) { ^this };
+		// kept as the fallback when a second run does get here (the first /synced was lost or
+		// came after 2 s): free what the first rebuild made (errors off for that one command,
+		// so a normal Cmd-. posts nothing)
 		msgs.add( ["/error", -1] );
 		msgs.add( main.parGroup.freeMsg );
 		msgs.add( ["/error", -2] );
@@ -139,6 +168,10 @@ I8TMixer : Sequenceable
 		chans.do {|ch| msgs.addAll( ch.rebuildMsgs ) };
 		// listeners sit after their source's outSynth: every channel must exist first
 		chans.do {|ch| msgs.addAll( ch.rebuildListenerMsgs ) };
+		treeEpoch = treeEpoch + 1;
+		syncId = UniqueID.next;
+		syncSince = Main.elapsedTime;
+		msgs.add( ["/sync", syncId] );
 		server.listSendBundle(nil, msgs);
 	}
 

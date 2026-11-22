@@ -4,15 +4,33 @@
 // lanes' test helpers can live in one class library.
 I8TMixerTestTrapAddr : NetAddr {
 	classvar <>log;
+	// a /sync gets its /synced back after ackDelay s on AppClock, like a server would (the
+	// mixer's rebuild waits for it). ackSync = false withholds it; *ack sends one by hand.
+	classvar <>ackSync = true, <>ackDelay = 0.05;
 	*resetLog { log = List.new }
 	sendMsg {|... args|
 		if(log.isNil) { this.class.resetLog };
 		log.add([Main.elapsedTime, nil, [args]]);
+		this.ackSyncs([args]);
 	}
 	sendBundle {|time ... msgs|
 		if(log.isNil) { this.class.resetLog };
 		log.add([Main.elapsedTime, time, msgs]);
+		this.ackSyncs(msgs);
 	}
+	ackSyncs {|msgs|
+		if( ackSync ) {
+			msgs.do {|m|
+				if( m.isArray and: { this.class.isCmd(m, 52, "/sync") } ) {
+					AppClock.sched(ackDelay, { this.class.ack(m[1], this); nil });
+				};
+			};
+		};
+	}
+	// delivers ['/synced', id] as if this address had sent it
+	*ack {|id, addr| thisProcess.recvOSCmessage(Main.elapsedTime, addr, nil, ['/synced', id]) }
+	// ids of the /sync messages logged so far
+	*syncIDs { ^this.cmds(52, "/sync").collect {|m| m[1] } }
 	sendRaw {|raw| if(log.isNil) { this.class.resetLog }; log.add([Main.elapsedTime, \raw, []]) }
 	sendClumpedBundles {|time ... msgs| this.sendBundle(time, *msgs) }
 	sendStatusMsg { }
