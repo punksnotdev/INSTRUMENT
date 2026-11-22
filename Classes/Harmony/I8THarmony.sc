@@ -46,12 +46,18 @@
 //     minCandidates is refused. If pruning left no path that keeps the hard rules, the search is
 //     re-planned once with up to twice the cap (inside the budget) before relaxing.
 //     The counts are kept per kind in ctx[\units] (unary, pair, hist) and the plan in ctx[\plan];
-//   - wall-clock safety net only: timeBudget seconds from the start of the solve (candidate
-//     building included); checked between beam steps, so building and the backward pass are not
-//     interrupted (both are bounded by the planned limit). ASSUMED (FB Q1 open): kept as on
-//     w2-parser. When it fires the beam narrows to one path and the best result so far is
-//     returned with a warning (ctx[\searchNarrowed] = \time); only then does the
-//     result depend on the host. Default 5 s. One deadline covers the whole solve, relaxation
+//   - the search as a job that pauses (plan §3.4, I8THarmonyJob): the solve runs in the job's
+//     Routine and ticks once per unit; the job reads the clock and yields between slices. run uses
+//     the blocking driver (every slice at once), so results and timing behave as a direct call.
+//     Nothing in build, plan or search reads the clock. Selection without long sorts: the build
+//     keeps the 2 * maxCandidates + 1 cheapest per step (a bounded queue; the plan and its doubling
+//     guard use at most 2 * maxCandidates), and the beam keeps its beamWidth best expansions as they come;
+//   - wall-clock safety net only: timeBudget seconds from the first slice of the solve (candidate
+//     building included), held and checked by the job (pastDeadline) between beam steps, so
+//     building and the backward pass are not cut short (both are bounded by the planned limit).
+//     ASSUMED (FB Q1 open): kept as on w2-parser. When it fires the beam narrows to one path and
+//     the best result so far is returned with a warning (ctx[\searchNarrowed] = \time); only then
+//     does the result depend on the host. Default 5 s. It covers the whole solve, relaxation
 //     levels included: a level that starts after it runs narrowed from its first step.
 //     Phrase mode only: mode \live does no search (it picks each vertical as it plays), so
 //     timeBudget, the plan and the prune cap never apply there; its candidate
@@ -538,7 +544,7 @@ I8THarmony {
 	*run {|kind, args|
 		var seed = args[\seed] ?? { 1000000.rand };
 		var rng = Routine({ loop { 1.0.rand.yield } }).randSeed_(seed);
-		var job, result;
+		var job, result, solver;
 
 		args = args.copy;
 		args[\seed] = seed;
@@ -548,7 +554,15 @@ I8THarmony {
 		if( args[\mode] == \live ) {
 			result = I8THarmonyLive.newFrom(job, args, seed, rng);
 		} {
-			result = this.prSolve(job, rng);
+			// the solve as a job that pauses (plan §3.4), run here by the blocking driver: same result
+			// as a direct call. An error inside a slice is rethrown to the caller, as before.
+			solver = I8THarmonyJob({ this.prSolve(job, rng) }, timeBudget);
+			job[\ctx][\solver] = solver;
+			solver.block;
+			job[\ctx][\solver] = nil;
+			job[\ctx][\slices] = solver.slices;
+			if( solver.state == \failed ) { solver.error.throw };
+			result = solver.result;
 			// refused (R14): prSolve warned; nothing is built or sent
 			result !? { result = I8THarmonyResult.newFrom(job, result, args, seed) };
 		};
@@ -785,7 +799,6 @@ I8THarmony {
 	*prSolve {|job, rng|
 		var ctx = job[\ctx], strict = ctx[\modes].copy, relaxed = List.new, found, cands, levels, opts, stop = false;
 		levels = [[], tiers[2], tiers[1], tiers[0], strict.keys.asArray];
-		ctx[\deadline] = Main.elapsedTime + timeBudget;
 		ctx[\refusal] = nil;
 		levels.do {|level, li|
 			if( found.isNil and: { stop.not } ) {
@@ -797,7 +810,9 @@ I8THarmony {
 					stop = true;
 					if( li == 0 ) { ^this.prRefuse(ctx) };
 				} {
-					cands = this.prBuild(ctx, opts);
+					// 2 * maxCandidates is the most the plan and its doubling guard can ask for; one more,
+					// so that a pruned step stays larger than any cap and prPrune still orders it by cost
+					cands = this.prBuild(ctx, opts, (2 * maxCandidates.max(minCandidates)) + 1);
 					if( cands.every(_.notEmpty) ) {
 						found = this.prSearch(ctx, cands, rng);
 						// the work budget left cannot cover the smallest search of these candidates
@@ -896,12 +911,43 @@ I8THarmony {
 
 	// build the candidates of every step: each raw vertical once, kept when it passes the hard
 	// single-step rules (prUnary), as [notes, meta, one-step cost]
-	*prBuild {|ctx, opts|
-		var ordered = ctx[\modes][\crossing] == \hard;
-		^opts.collect {|sets, t|
+	// `keep` (phrase mode: 2 * maxCandidates + 1; the plan and its doubling guard use at most 2 * maxCandidates):
+	// only the `keep` cheapest candidates of a step are kept (prSelectCheapest), in their original
+	// order, and ctx[\candCounts] holds the full count per step (what prPlan reads). nil keeps all
+	// (live mode chooses among all of them at play time).
+	*prBuild {|ctx, opts, keep|
+		var ordered = ctx[\modes][\crossing] == \hard, counts = Array.newClear(opts.size), cands;
+		cands = opts.collect {|sets, t|
 			var list = List.new;
 			sets.do {|set| list.addAll(this.prTuples(ctx, set[0], t, set[1], ordered)) };
-			list.asArray
+			counts[t] = list.size;
+			keep.isNil.if({ list.asArray }, { this.prSelectCheapest(ctx, list.asArray, keep) })
+		};
+		ctx[\candCounts] = counts;
+		^cands
+	}
+
+	// the `n` cheapest candidates by (one-step cost, then position), in their original order: the same
+	// set prPrune keeps, so prPrune(prSelectCheapest(c, n), k) == prPrune(c, k) for every k < n
+	// (at k == n prPrune returns a list of size k unsorted, so the build keeps one more than any cap).
+	// A bounded PriorityQueue (one put, at most one pop per candidate) finds the n-th smallest cost
+	// without sorting; a pass in order then keeps the cheaper ones and the earliest ties at that cost.
+	*prSelectCheapest {|ctx, cands, n|
+		var pq, size = 0, edge, below, room, solver = ctx !? { ctx[\solver] };
+		if( cands.size <= n ) { ^cands };
+		pq = PriorityQueue.new;
+		cands.do {|c|
+			pq.put(c[2].neg, c);
+			size = size + 1;
+			if( size > n ) { pq.pop; size = size - 1 };
+			solver !? { solver.tick };
+		};
+		edge = pq.topPriority.neg; // the largest cost kept
+		below = cands.count {|c| c[2] < edge };
+		room = n - below;
+		solver !? { solver.tick(true) }; // count and select below are one pass each
+		^cands.select {|c|
+			(c[2] < edge) or: { (c[2] == edge) and: { room > 0 } and: { room = room - 1; true } }
 		};
 	}
 
@@ -929,10 +975,12 @@ I8THarmony {
 	}
 
 	*prTuples {|ctx, options, t, meta, ordered|
-		var out = List.new;
-		options.allTuples.do {|notes|
+		var out = List.new, solver = ctx[\solver], tuples = options.allTuples;
+		solver !? { solver.tick(true) }; // allTuples cannot be interrupted
+		tuples.do {|notes|
 			var u;
 			ctx[\units][\unary] = ctx[\units][\unary] + 1; // every raw vertical is one unit (sum = n)
+			solver !? { solver.tick };
 			if( ordered.not or: { notes == notes.copy.sort } ) {
 				u = this.prUnary(ctx, [notes, meta, 0], t);
 				if( u.notNil ) { out.add([notes, meta, u]) };
@@ -1015,7 +1063,7 @@ I8THarmony {
 	// cover the smallest search.
 	*prSearch {|ctx, cands, rng|
 		var units = ctx[\units], used = units[\pair] + units[\hist], plan, found, retry;
-		var sizes = cands.collect(_.size);
+		var sizes = ctx[\candCounts] ?? { cands.collect(_.size) }; // the full counts (prBuild keeps fewer)
 		plan = this.prPlan(sizes, maxWork - used, minCandidates, maxCandidates, beamWidth);
 		ctx[\plan] = plan;
 		if( plan[\fits].not ) { ctx[\refusal] = (rule: \plan, plan: plan); ^nil };
@@ -1037,16 +1085,19 @@ I8THarmony {
 	// the beam over the candidates pruned to `cap`
 	*prBeam {|ctx, cands, rng, cap|
 		var steps, cache, feas, beam, best, bestCost = inf, gumbel, narrowed = false, units = ctx[\units];
+		var solver = ctx[\solver];
 		var pair = {|t, i, j|
 			var d = cache[t], key = (i * 100000) + j, r = d[key];
 			if( r.isNil ) {
 				r = this.prPair(ctx, cands[t - 1][i], cands[t][j], t) ? false;
 				d[key] = r;
 				units[\pair] = units[\pair] + 1;
+				solver !? { solver.tick };
 			};
 			if( r == false ) { nil } { r }
 		};
 		cands = cands.collect {|c| this.prPrune(c, cap) };
+		solver !? { solver.tick(true) }; // the prune sorts (at most 2 * maxCandidates per step)
 		ctx[\searchCap] = cap;
 		steps = cands.size;
 		cache = Array.fill(steps, { Dictionary.new });
@@ -1070,31 +1121,52 @@ I8THarmony {
 		};
 		beam = this.prKeep(beam, beamWidth);
 		(steps - 1).do {|k|
-			var t = k + 1, next = List.new, width;
+			var t = k + 1, next = List.new, width, worst;
 			// outer safety net only (depends on the host): the wall-clock budget. ASSUMED (FB Q1
 			// open): kept as on w2-parser, best result so far with a warning.
-			if( (narrowed == false) and: { Main.elapsedTime > (ctx[\deadline] ? inf) } ) {
+			// (the job reads the clock and posts the warning; no job: no net)
+			if( (narrowed == false) and: { solver.notNil and: { solver.pastDeadline(t, steps) } } ) {
 				narrowed = \time;
-				"I8THarmony: time budget (% s) used up at step % of %; finishing greedily (best result so far). This result depends on the host load.".format(timeBudget, t, steps).warn;
 			};
 			width = (narrowed != false).if(1, beamWidth);
 			if( narrowed != false ) { beam = this.prKeep(beam, 1, 2) };
 			beam.do {|st|
 				cands[t].do {|cand, j|
-					var pc, c;
+					var pc, c, key;
 					if( feas[t][j] ) {
 						pc = pair.(t, st[1], j);
 						if( pc.notNil ) {
 							units[\hist] = units[\hist] + 1; // one history check per expansion
+							solver !? { solver.tick };
 							c = st[2] + cand[2] + pc + this.prHist(ctx, st[0], cand, t);
-							next.add([st[0].copy.add(cand), j, c, c - gumbel.value]);
+							key = c - gumbel.value;
+							if( narrowed != false ) {
+								next.add([st[0].copy.add(cand), j, c, key]);
+							} {
+								// bounded selection (plan §3.4): keep the beamWidth smallest keys as
+								// they come; a path is copied only for a state that is kept
+								if( next.size < width ) {
+									next.add([st[0], j, c, key, cand]);
+									if( next.size == width ) { worst = this.prWorst(next) };
+								} {
+									if( key < next[worst][3] ) {
+										next[worst] = [st[0], j, c, key, cand];
+										worst = this.prWorst(next);
+									};
+								};
+							};
 						};
 					};
 				};
 			};
 			// cannot happen with the backward pass, but never leave the beam empty
 			if( next.isEmpty ) { ^nil };
-			beam = this.prKeep(next, width, (narrowed != false).if(2, 3));
+			if( narrowed != false ) {
+				beam = this.prKeep(next, width, 2);
+			} {
+				beam = this.prKeep(next.collect {|x| [x[0].copy.add(x[4]), x[1], x[2], x[3]] }, width);
+			};
+			solver !? { solver.tick(true) }; // prKeep sorts (at most beamWidth states)
 		};
 		beam.do {|st|
 			var total = st[2] + this.prPhrase(ctx, st[0]);
@@ -1102,6 +1174,13 @@ I8THarmony {
 		};
 		ctx[\searchNarrowed] = narrowed; // false, or \time (the safety net)
 		^[best, bestCost];
+	}
+
+	// the index of the state with the largest noisy key (the first one on ties)
+	*prWorst {|states|
+		var w = 0;
+		states.do {|x, i| if( x[3] > states[w][3] ) { w = i } };
+		^w
 	}
 
 	// the `n` beam states with the lowest value at `key` (3: noisy key, 2: true cost)

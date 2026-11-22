@@ -682,4 +682,131 @@ TestI8THarmony : UnitTest {
 			};
 		};
 	}
+
+	// ------------------------------------------------------------ R14 the search as a job that pauses (plan §3.4)
+
+	// limits of I8THarmonyJob for one test: set, run, restore
+	withJobLimits {|limits, func|
+		var old = limits.keys.collect {|k| [k, I8THarmonyJob.perform(k)] };
+		var res, err;
+		limits.keysValuesDo {|k, v| I8THarmonyJob.perform(k.asSetter, v) };
+		#res, err = I8TGuard.run(func);
+		old.do {|kv| I8THarmonyJob.perform(kv[0].asSetter, kv[1]) };
+		err !? { err.throw };
+		^res
+	}
+
+	// T1: the clock decides when a slice ends, never what is computed. Blocking (default slices),
+	// sliced at every clock read (sliceTime 0) and sliced with a stall injector (0-5 ms of busy
+	// wall time on every 50th unit; every 500th on the larger request, to keep the test short) give
+	// the same voices, cost and unit counts.
+	test_R14_slicedSearchGivesTheSameResult {
+		[
+			["fux 4", { I8THarmony.counterpoint(fux, 4, seed: 3) }, 50],
+			["major 4 strictness 0", { I8THarmony.counterpoint(major, 4, strictness: 0, seed: 3) }, 500]
+		].do {|x|
+			var every = x[2], burn = {|n|
+				var t;
+				if( (n % every) == 0 ) {
+					t = Main.elapsedTime + (((n div: every) % 6) / 1000);
+					while { Main.elapsedTime < t } { };
+				};
+			};
+			var get = {|r| [r.voices, r.cost, r.ctx[\units].atAll([\unary, \pair, \hist]), r.ctx[\plan][\cap]] };
+			var runs = this.withLimits((timeBudget: 1e6), {
+				var blocking = x[1].value, sliced, stalled;
+				sliced = this.withJobLimits((sliceTime: 0), x[1]);
+				stalled = this.withJobLimits((sliceTime: 0.004, onTick: burn), x[1]);
+				this.assert(sliced.ctx[\slices] > 10, "%: sliceTime 0 pauses often (% slices)".format(x[0], sliced.ctx[\slices]));
+				this.assert(stalled.ctx[\slices] > 1, "%: the stalled run pauses (% slices)".format(x[0], stalled.ctx[\slices]));
+				[blocking, sliced, stalled].collect(get)
+			});
+			this.assertEquals(runs[1], runs[0], "%: sliced == blocking".format(x[0]));
+			this.assertEquals(runs[2], runs[0], "%: stalled == blocking".format(x[0]));
+		};
+	}
+
+	// an error thrown inside a slice comes back through I8TGuard: the job is \failed, keeps the
+	// error, and the interpreter carries on. Through the engine call it is rethrown, as before.
+	test_R14_errorInsideASliceFailsTheJob {
+		var job, res, err;
+		this.withJobLimits((sliceTime: 0), {
+			job = I8THarmonyJob({|j| 100.do { j.tick(true) }; Error("boom inside a slice").throw; \never });
+			job.resume;
+			this.assertEquals(job.state, \paused, "first slice paused");
+			job.block;
+		});
+		this.assertEquals(job.state, \failed, "the job failed");
+		this.assert(job.error.notNil and: { job.error.errorString.contains("boom inside a slice") }, "it keeps the error (%)".format(job.error !? { job.error.errorString }));
+		this.assertEquals(job.done, true, "done");
+		this.assertEquals(1 + 1, 2, "the interpreter carries on");
+		#res, err = I8TGuard.run({ this.withJobLimits((onTick: {|k| if( k == 500 ) { Error("boom at unit 500").throw } }), { I8THarmony.counterpoint(fux, 3, seed: 1) }) });
+		this.assert(res.isNil and: { err.notNil and: { err.errorString.contains("boom at unit 500") } }, "the engine call rethrows it (%)".format(err !? { err.errorString }));
+		this.assertEquals(I8THarmony.counterpoint(fux, 3, seed: 1).voices.size, 3, "the next call works");
+	}
+
+	// cancel stops a paused job; a job never yields the caller's thread (tick outside its routine)
+	test_R14_jobCancelAndTickOutsideItsRoutine {
+		var job;
+		this.withJobLimits((sliceTime: 0), {
+			job = I8THarmonyJob({|j| 1000.do { j.tick(true) }; \finished });
+			job.resume;
+		});
+		this.assertEquals(job.state, \paused, "paused after one slice");
+		job.cancel;
+		this.assertEquals(job.state, \cancelled, "cancelled");
+		job.resume;
+		this.assertEquals(job.state, \cancelled, "resume after cancel does nothing");
+		this.withJobLimits((sliceTime: 0), { 20.do { job.tick(true) } });
+		this.assert(true, "tick from outside the routine returns");
+		this.withJobLimits((sliceTime: 0), {
+			job = I8THarmonyJob({|j| 1000.do { j.tick(true) }; \finished });
+			job.block;
+		});
+		this.assertEquals([job.state, job.result], [\done, \finished], "the blocking driver finishes");
+		this.assert(job.slices > 100, "in many slices (%)".format(job.slices));
+	}
+
+	// T1 source invariant: no clock in I8THarmony.sc (build, plan, search). The deadline lives in
+	// I8THarmonyJob; timeBudget is only declared and handed to the job.
+	test_R14_noClockReadsInI8THarmony {
+		var code = File.readAllString(I8THarmony.filenameSymbol.asString).split($\n).collect {|l|
+			var i = l.find("//"); i.notNil.if({ l.keep(i) }, { l })
+		};
+		var lines = {|word| code.selectIndices {|l| l.contains(word) } };
+		this.assertEquals(lines.("Main.elapsedTime"), [], "no Main.elapsedTime");
+		this.assertEquals(lines.("elapsedTime"), [], "no elapsedTime");
+		this.assertEquals(lines.("deadline"), [], "no deadline");
+		this.assertEquals(lines.("timeBudget").size, 2, "timeBudget only declared and handed to the job (lines %)".format(lines.("timeBudget") + 1));
+	}
+
+	// T2: the queue selection in the build keeps the same set as sort + keep (prPrune), on a cost
+	// list with many ties, in the original order
+	test_R14_buildSelectionKeepsThePruneSet {
+		var rnd = Routine({ loop { 1.0.rand.yield } }).randSeed_(7);
+		var c = 1452.collect {|i| [i, nil, (rnd.next * 60).round(0.5)] };
+		[1, 8, 64, 128, 500].do {|n|
+			var sel = I8THarmony.prSelectCheapest(nil, c, n), byPrune = I8THarmony.prPrune(c, n);
+			this.assertEquals(sel.size, n, "n %: n kept".format(n));
+			this.assertEquals(sel.collect(_[0]), byPrune.collect(_[0]).sort, "n %: the prune set, in original order".format(n));
+			// k < n: the build keeps 2 * maxCandidates + 1 so that every cap is below its size
+			[1, 7, 8, 63, 64, n - 1].select {|k| (k < n) and: { k >= 1 } }.asSet.do {|k|
+				this.assertEquals(I8THarmony.prPrune(sel, k), I8THarmony.prPrune(c, k), "n %: prune to % after selecting".format(n, k));
+			};
+		};
+		this.assertEquals(I8THarmony.prSelectCheapest(nil, c.keep(10), 64), c.keep(10), "fewer than n: unchanged");
+	}
+
+	// the doubling guard can ask for 2 * maxCandidates; the build keeps one more, so that pruning the
+	// kept list orders it by cost exactly as pruning the full list did. Values: the same request on
+	// plan commit 2 (3102ae3, before selection in the build), measured 2026-11-22 (c3/guard-base.log).
+	// Keeping exactly 2 * maxCandidates changed 18 of the 108 guard-probe results (c3/guard-nofix.log),
+	// this one among them (pair 125, hist 396, a different upper voice).
+	test_R14_doublingGuardSeesTheFullPruneOrder {
+		var r = this.withLimits((timeBudget: 1e6, minCandidates: 1, maxCandidates: 2), { I8THarmony.counterpoint(aeolian, 2, seed: 0) });
+		this.assertEquals(r.ctx[\plan][\retried], true, "re-planned");
+		this.assertEquals(r.ctx[\plan][\cap], 4, "at twice the cap = 2 * maxCandidates");
+		this.assertEquals(r.voices, [[9, 0, 11, 2, 0, 4, 5, 4, 2, 0, 11, 9], [9, 16, 14, 11, 12, 11, 9, 7, 11, 12, 20, 21]], "the commit-2 voices");
+		this.assertEquals(r.ctx[\units].atAll([\unary, \pair, \hist]), [122, 123, 401], "the commit-2 unit counts");
+	}
 }
