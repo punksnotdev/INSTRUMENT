@@ -8,7 +8,7 @@
 Routine({
 	var errors = List.new, t = Main.elapsedTime;
 	var filter = "I8T_TEST".getenv;
-	var classes = [TestI8TSynthPlayerFixes];
+	var classes = [TestI8TSynthPlayerFixes, TestI8TVoices];
 	UnitTest.reset;
 	UnitTest.reportPasses = false;
 	classes.do {|cls|
