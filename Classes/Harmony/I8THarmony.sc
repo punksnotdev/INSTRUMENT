@@ -17,38 +17,54 @@
 // (see extSequenceableHarmony.sc).
 //
 // Search (R14, beam search): candidate verticals per step are filtered by the hard single-step
-// rules and, when a step has too many of them, pruned to the cheapest by their single-step cost.
+// rules and, when a step has more than the planned cap K, pruned to the K cheapest by their
+// single-step cost (ties: the earlier candidate).
 // A backward pass marks which verticals can still reach the end without breaking a hard two-step
 // rule, then a beam of beamWidth partial paths moves forward step by step (selection perturbed by
 // seeded Gumbel noise, so seeds still vary the result); the cheapest complete path is kept. Every
 // hard rule is a one- or two-step rule, so when no step is pruned (all strict requests measured so
 // far) a strict solution is always found if one exists. If none exists, hard rules are relaxed
 // into heavy penalties tier by tier (with a warning) and the best attempt is returned.
-// Bounds (R14 / R34):
+// Bounds (R14 / R34; plan PLAN-i8t-harmony-bounded-2026-11-21 §3.1):
 //   - refusal: a request with more than maxTuples raw verticals at a step is refused before they
 //     are built, with a warning, and returns nil (phrase and live mode; it never throws);
-//   - deterministic work bound, maxWork rule evaluations, so the same seed gives the same result
-//     under any load: candidate building drops the soft range / scale extensions of a step whose
-//     raw verticals exceed its share (prReducedOptions), the per-step pruning cap is lowered until
-//     the backward pass fits half of maxWork, and past maxWork evaluations (pair rules plus beam
-//     expansions) the beam narrows to one path (ctx[\searchNarrowed] = \work);
+//   - planned work limit, so the same seed gives the same result under any load. Candidate
+//     building drops the soft range / scale extensions of a step whose raw verticals exceed
+//     softShare / steps (prReducedOptions). Before the search starts, prPlan picks the cap K
+//     (minCandidates..maxCandidates) from the candidate counts C[t] alone, the largest K with
+//       bound(K) = sum_t min(C[t],K) * min(C[t+1],K)  +  beamWidth * sum_{t>=1} min(C[t],K)
+//     inside what is left of maxWork. bound(K) is the most pair-rule plus history-rule
+//     evaluations the search can make (the beam only asks for pairs inside the pruned sets), so
+//     the search runs with that K and the full beam to the end: nothing narrows mid-search and
+//     nothing in build, plan or search reads the clock. maxWork is a budget for the whole request:
+//     a relaxation level plans with what the earlier levels left, and a level that cannot fit even
+//     minCandidates is refused. If pruning left no path that keeps the hard rules, the search is
+//     re-planned once with up to twice the cap (inside the budget) before relaxing.
+//     The counts are kept per kind in ctx[\units] (unary, pair, hist) and the plan in ctx[\plan];
 //   - wall-clock safety net only: timeBudget seconds from the start of the solve (candidate
 //     building included); checked between beam steps, so building and the backward pass are not
-//     interrupted (both are bounded by the work bound). When it fires the beam narrows to one path
-//     and the best result so far is returned with a warning (ctx[\searchNarrowed] = \time); only
-//     then does the result depend on the host. Default 5 s. One deadline covers the whole solve,
-//     relaxation levels included: a level that starts after it runs narrowed from its first step.
+//     interrupted (both are bounded by the planned limit). ASSUMED (FB Q1 open): kept as on
+//     w2-parser. When it fires the beam narrows to one path and the best result so far is
+//     returned with a warning (ctx[\searchNarrowed] = \time); only then does the
+//     result depend on the host. Default 5 s. One deadline covers the whole solve, relaxation
+//     levels included: a level that starts after it runs narrowed from its first step.
 //     Phrase mode only: mode \live does no search (it picks each vertical as it plays), so
-//     timeBudget, the prune cap and the beam narrowing never apply there; its candidate
-//     building still goes through prReducedOptions (the maxWork share) and the refusal.
+//     timeBudget, the plan and the prune cap never apply there; its candidate
+//     building still goes through prReducedOptions (softShare) and the refusal.
 
 I8THarmony {
 
 	classvar <ruleInfo, <tiers, <kindDefaults, <progressionCosts, <fuxModes;
 	classvar <histories, <>historySize = 20, <>post = true;
 	classvar <>demotedWeight = 20, <>samples = 16; // samples: unused since R14 (kept for old code that sets it)
-	classvar <>beamWidth = 24, <>maxCandidates = 512, <>maxTuples = 50000, <>timeBudget = 5; // R14 defaults, see docs in prSearch (timeBudget in seconds)
-	classvar <>maxWork = 200000; // R14 deterministic bound: rule evaluations per search, see the header
+	classvar <>beamWidth = 24, <>maxTuples = 50000, <>timeBudget = 5; // R14 defaults (timeBudget in seconds)
+	// planned work limit (see the header). ASSUMED (FB Q3 open): the plan's option A, maxCandidates 64,
+	// maxWork 200000 pair + history evaluations per request. Basis (quoted, plan §4): K <= 64 matched the
+	// uncapped quality inside seed noise for 60% of the work.
+	classvar <>maxCandidates = 64, <>minCandidates = 8, <>maxWork = 200000;
+	// raw verticals per request above which prReducedOptions drops soft extensions (divided by the steps).
+	// Its own constant so that changing maxWork never changes which candidates exist (= maxWork / 4 before).
+	classvar <>softShare = 50000;
 	classvar idCounter = 0;
 
 	*initClass {
@@ -700,6 +716,8 @@ I8THarmony {
 		};
 		ctx[\leadingPc] = final !? { (final - 1) % 12 };
 		ctx[\modes] = this.prModes(kind, rules, strictness, ficta);
+		// rule evaluations by kind, for the whole request (all relaxation levels): see the header
+		ctx[\units] = (unary: 0, pair: 0, hist: 0);
 		^ctx;
 	}
 
@@ -749,6 +767,7 @@ I8THarmony {
 		levels = [[], tiers[2], tiers[1], tiers[0], strict.keys.asArray];
 		ctx[\deadline] = Main.elapsedTime + timeBudget;
 		ctx[\oversized] = nil;
+		ctx[\overWork] = nil;
 		levels.do {|level, li|
 			if( found.isNil and: { stop.not } ) {
 				relaxed.addAll(this.prDemote(ctx[\modes], level));
@@ -761,11 +780,17 @@ I8THarmony {
 				}
 				{ cands.every(_.notEmpty) } {
 					found = this.prSearch(ctx, cands, rng);
+					// the work budget left cannot cover even the smallest search of this level
+					if( ctx[\overWork].notNil ) {
+						stop = true;
+						if( li == 0 ) { ^this.prRefuseWork(ctx) };
+					};
 				};
 			};
 		};
 		if( found.isNil ) {
 			if( ctx[\oversized].notNil ) { ^this.prRefuse(ctx, "no strict result, and relaxing the rules further") };
+			if( ctx[\overWork].notNil ) { ^this.prRefuseWork(ctx, "no strict result, and relaxing the rules further") };
 			Error("I8THarmony: no candidates at some step (check ranges / chords)").throw;
 		};
 		if( relaxed.notEmpty ) {
@@ -828,14 +853,14 @@ I8THarmony {
 	// R14 deterministic bound on candidate building: the voice options as the rules ask for them
 	// (`make.(widen, inSet)`: widen = ranges +-7 when range is soft, inSet = only scale or chord
 	// tones when that rule is hard). The request as given is what maxTuples refuses (see prTuples).
-	// When it fits but has more raw verticals than this step's share of maxWork (a quarter of it,
-	// spread over the steps), the soft extensions are dropped, first the widened ranges, then the
+	// When it fits but has more raw verticals than its share of softShare (spread over the
+	// steps), the soft extensions are dropped, first the widened ranges, then the
 	// notes outside the scale / chord: they only carry penalties, and building every one of them
 	// (prUnary each) is what made strictness 0 with 4 voices take seconds. A reduction that would
 	// leave a voice without notes is skipped. Depends only on the request, never on the clock.
 	*prReducedOptions {|ctx, make, softRange, softSet|
 		var count = {|o| o.inject(1) {|acc, x| acc * x.size } };
-		var opts = make.(softRange, softSet.not), share = (maxWork / 4 / ctx[\steps].max(1)).floor, next;
+		var opts = make.(softRange, softSet.not), share = (softShare / ctx[\steps].max(1)).floor, next;
 		if( count.(opts) > maxTuples ) { ^opts };
 		[[false, softSet.not], [false, true]].do {|f|
 			if( count.(opts) > share ) {
@@ -852,9 +877,9 @@ I8THarmony {
 		var out = List.new, n = options.inject(1) {|acc, o| acc * o.size };
 		// R14: refuse before building them (allTuples + prUnary on each is what took minutes)
 		if( n > maxTuples ) { ctx[\oversized] = max(ctx[\oversized] ? 0, n); ^[] };
-		ctx[\work] = (ctx[\work] ? 0) + n;
 		options.allTuples.do {|notes|
 			var u;
+			ctx[\units][\unary] = ctx[\units][\unary] + 1; // every raw vertical is one unit (sum = n)
 			if( ordered.not or: { notes == notes.copy.sort } ) {
 				u = this.prUnary(ctx, [notes, meta, 0], t);
 				if( u.notNil ) { out.add([notes, meta, u]) };
@@ -904,28 +929,71 @@ I8THarmony {
 		^nil
 	}
 
-	// R14 beam search. Returns [path (Array of candidates), cost] or nil if no path keeps all hard rules.
+	// the work budget left cannot cover the smallest search (ctx[\overWork] holds the plan)
+	*prRefuseWork {|ctx, what = "the request"|
+		var p = ctx[\overWork];
+		"I8THarmony: % is too large: % steps need at least % rule evaluations, % are left of the limit (I8THarmony.maxWork = %). Use fewer notes or voices, or a higher strictness. Nothing was changed.".format(
+			what, p[\sizes].size, p[\bound], p[\budget], maxWork).warn;
+		^nil
+	}
+
+	// the planned cap (header, plan §3.1): the largest K in [minK, maxK] whose worst case fits
+	// `budget` pair + history evaluations. Depends only on the candidate counts and the limits.
+	*prPlan {|sizes, budget, minK, maxK, beam|
+		var pairB = {|k| (sizes.size - 1).max(0).collect {|t| sizes[t].min(k) * sizes[t + 1].min(k) }.sum };
+		var beamB = {|k| beam * sizes.drop(1).collect {|c| c.min(k) }.sum };
+		var k = maxK.min(sizes.maxItem ? 1).max(minK);
+		while { (k > minK) and: { (pairB.(k) + beamB.(k)) > budget } } { k = k - 1 };
+		^(cap: k, pairBound: pairB.(k), beamBound: beamB.(k), bound: pairB.(k) + beamB.(k),
+			budget: budget, sizes: sizes, fits: (pairB.(k) + beamB.(k)) <= budget)
+	}
+
+	// the `cap` cheapest candidates (single-step cost; ties: the earlier one), in that order.
+	// A pure function of its input, so the kept set never depends on the sort algorithm.
+	*prPrune {|cands, cap|
+		if( cands.size <= cap ) { ^cands };
+		^(0..(cands.size - 1)).sort {|a, b|
+			(cands[a][2] < cands[b][2]) or: { (cands[a][2] == cands[b][2]) and: { a < b } }
+		}.keep(cap).collect {|i| cands[i] };
+	}
+
+	// R14 beam search with the planned cap. Returns [path (Array of candidates), cost], or nil if no
+	// path keeps all hard rules, or nil with ctx[\overWork] set when the work budget left cannot
+	// cover the smallest search.
 	*prSearch {|ctx, cands, rng|
-		var steps, cache, feas, beam, best, bestCost = inf, gumbel, narrowed = false, work = 0, cap, pairWork;
+		var units = ctx[\units], used = units[\pair] + units[\hist], plan, found, retry;
+		var sizes = cands.collect(_.size);
+		plan = this.prPlan(sizes, maxWork - used, minCandidates, maxCandidates, beamWidth);
+		ctx[\plan] = plan;
+		if( plan[\fits].not ) { ctx[\overWork] = plan; ^nil };
+		found = this.prBeam(ctx, cands, rng, plan[\cap]);
+		// guard: pruning may have dropped the only paths that keep the hard rules. Re-plan once with
+		// a cap up to twice as large, inside what is left of the budget (counts only: deterministic).
+		if( found.isNil and: { sizes.maxItem > plan[\cap] } ) {
+			retry = this.prPlan(sizes, maxWork - (units[\pair] + units[\hist]), plan[\cap] + 1, plan[\cap] * 2, beamWidth);
+			if( retry[\fits] ) {
+				retry[\retried] = true;
+				ctx[\plan] = retry;
+				found = this.prBeam(ctx, cands, rng, retry[\cap]);
+			};
+		};
+		ctx[\searchWork] = (units[\pair] + units[\hist]) - used;
+		^found
+	}
+
+	// the beam over the candidates pruned to `cap`
+	*prBeam {|ctx, cands, rng, cap|
+		var steps, cache, feas, beam, best, bestCost = inf, gumbel, narrowed = false, units = ctx[\units];
 		var pair = {|t, i, j|
 			var d = cache[t], key = (i * 100000) + j, r = d[key];
 			if( r.isNil ) {
 				r = this.prPair(ctx, cands[t - 1][i], cands[t][j], t) ? false;
 				d[key] = r;
-				work = work + 1;
+				units[\pair] = units[\pair] + 1;
 			};
 			if( r == false ) { nil } { r }
 		};
-		// prune a step to its `cap` cheapest verticals (single-step cost). cap is maxCandidates,
-		// lowered (deterministically, from the candidate counts alone) until the backward pass can
-		// cost at most half of maxWork pair evaluations. Keeps every vertical of the steps that fit,
-		// so strict requests search exactly what they did before.
-		cap = maxCandidates;
-		pairWork = {|k| (cands.size - 1).max(0).collect {|t| cands[t].size.min(k) * cands[t + 1].size.min(k) }.sum };
-		while { (cap > 8) and: { pairWork.(cap) > (maxWork / 2) } } { cap = (cap * 0.9).floor.asInteger };
-		cands = cands.collect {|c|
-			if( c.size > cap, { c.copy.sort {|a, b| a[2] < b[2] }.keep(cap) }, { c })
-		};
+		cands = cands.collect {|c| this.prPrune(c, cap) };
 		ctx[\searchCap] = cap;
 		steps = cands.size;
 		cache = Array.fill(steps, { Dictionary.new });
@@ -950,13 +1018,8 @@ I8THarmony {
 		beam = this.prKeep(beam, beamWidth);
 		(steps - 1).do {|k|
 			var t = k + 1, next = List.new, width;
-			// deterministic bound: past maxWork evaluations (pair rules not yet cached, plus beam
-			// expansions) the beam narrows to one path
-			if( (narrowed == false) and: { work > maxWork } ) {
-				narrowed = \work;
-				"I8THarmony: work bound (I8THarmony.maxWork = %) reached at step % of %; finishing greedily".format(maxWork, t, steps).warn;
-			};
-			// outer safety net only (depends on the host): the wall-clock budget
+			// outer safety net only (depends on the host): the wall-clock budget. ASSUMED (FB Q1
+			// open): kept as on w2-parser, best result so far with a warning.
 			if( (narrowed == false) and: { Main.elapsedTime > (ctx[\deadline] ? inf) } ) {
 				narrowed = \time;
 				"I8THarmony: time budget (% s) used up at step % of %; finishing greedily (best result so far). This result depends on the host load.".format(timeBudget, t, steps).warn;
@@ -967,9 +1030,9 @@ I8THarmony {
 				cands[t].do {|cand, j|
 					var pc, c;
 					if( feas[t][j] ) {
-						work = work + 1; // a beam expansion
 						pc = pair.(t, st[1], j);
 						if( pc.notNil ) {
+							units[\hist] = units[\hist] + 1; // one history check per expansion
 							c = st[2] + cand[2] + pc + this.prHist(ctx, st[0], cand, t);
 							next.add([st[0].copy.add(cand), j, c, c - gumbel.value]);
 						};
@@ -984,8 +1047,7 @@ I8THarmony {
 			var total = st[2] + this.prPhrase(ctx, st[0]);
 			if( total < bestCost ) { bestCost = total; best = st[0].asArray };
 		};
-		ctx[\searchNarrowed] = narrowed; // false, \work (deterministic) or \time (safety net)
-		ctx[\searchWork] = work;
+		ctx[\searchNarrowed] = narrowed; // false, or \time (the safety net)
 		^[best, bestCost];
 	}
 

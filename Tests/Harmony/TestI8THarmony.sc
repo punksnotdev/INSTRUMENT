@@ -438,30 +438,115 @@ TestI8THarmony : UnitTest {
 		};
 	}
 
-	// R14 (R34): the search is bounded by a count of rule evaluations (maxWork), not by the clock,
-	// so the same seed gives the same result on any host and under any load. Past the bound the
-	// beam narrows deterministically.
-	test_R14_workBoundIsDeterministic {
-		var oldW = I8THarmony.maxWork, oldT = I8THarmony.timeBudget, runs;
-		I8THarmony.timeBudget = 1e6; // only the work bound can act
-		I8THarmony.maxWork = 1000;
-		runs = 3.collect { var r = I8THarmony.counterpoint(fux, 3, seed: 5); [r.voices, r.cost, r.ctx[\searchNarrowed], r.ctx[\searchWork]] };
-		I8THarmony.maxWork = oldW; I8THarmony.timeBudget = oldT;
-		this.assertEquals(runs[0][2], \work, "the work bound narrowed the search");
-		this.assertEquals(runs.asSet.size, 1, "3 runs, one result (%)".format(runs.collect(_.drop(1))));
-		this.assertEquals(runs[0][0].size, 3, "a complete result");
+	// ------------------------------------------------------------ R14 planned work limit (plan §3.1)
+
+	// limits for one test: set, run, restore (also when an assertion inside fails)
+	withLimits {|limits, func|
+		var old = limits.keys.collect {|k| [k, I8THarmony.perform(k)] };
+		var res, err;
+		limits.keysValuesDo {|k, v| I8THarmony.perform(k.asSetter, v) };
+		#res, err = I8TGuard.run(func);
+		old.do {|kv| I8THarmony.perform(kv[0].asSetter, kv[1]) };
+		err !? { err.throw };
+		^res
 	}
 
-	// R14 (R34): the default bound finishes the large strictness-0 4-voice request without the
-	// wall-clock net, so its result does not depend on load
+	// the plan holds: pair + history evaluations <= the planned bound <= maxWork, the beam is never
+	// narrowed, and the plan is a pure function of the candidate counts (re-planning gives the same)
+	assertInsidePlan {|r, label, maxWork|
+		var u = r.ctx[\units], p = r.ctx[\plan];
+		this.assert(u.notNil and: { p.notNil }, "%: units and plan are recorded".format(label));
+		if( u.notNil and: { p.notNil } ) {
+			this.assert((u[\pair] + u[\hist]) <= p[\bound], "%: pair + hist % <= bound %".format(label, u[\pair] + u[\hist], p[\bound]));
+			this.assert(p[\bound] <= (maxWork ? I8THarmony.maxWork), "%: bound % <= maxWork %".format(label, p[\bound], maxWork ? I8THarmony.maxWork));
+			this.assertEquals(r.ctx[\searchNarrowed], false, "%: the beam was never narrowed".format(label));
+			this.assertEquals(I8THarmony.prPlan(p[\sizes], p[\budget], I8THarmony.minCandidates, I8THarmony.maxCandidates, I8THarmony.beamWidth)[\cap],
+				p[\cap], "%: the cap follows from the counts alone".format(label));
+		};
+	}
+
+	// R14 (R34): at the default limits every request shape stays inside its planned bound
+	test_R14_plannedBoundHolds {
+		this.withLimits((timeBudget: 1e6), {
+			[
+				["fux 3", { I8THarmony.counterpoint(fux, 3, seed: 2) }],
+				["fux 4 middle", { I8THarmony.counterpoint(fux, 4, cantus: \middle, seed: 2) }],
+				["major 4 s0.5", { I8THarmony.counterpoint(major, 4, strictness: 0.5, seed: 2) }],
+				["voicelead 4", { I8THarmony.voicelead([C(0, \m), C(5, \m), C(7, \M7), C(8, \M), C(2, \dim), C(7, \M), C(0, \m)], 4, seed: 2) }],
+				["harmonize 4", { I8THarmony.harmonize("E D C D E E E D D E G G E D C", 4, seed: 2) }]
+			].do {|x| this.assertInsidePlan(x[1].value, x[0]) };
+		});
+	}
+
+	// R14 (R34): a small maxWork lowers the planned cap instead of narrowing the search mid-way
+	// (w2-parser narrowed the beam to one path once the count passed maxWork). Same seed, same
+	// result and the same counts every time.
+	test_R14_smallWorkBoundPlansTheCap {
+		var runs = this.withLimits((timeBudget: 1e6, maxWork: 20000), {
+			3.collect {
+				var r = I8THarmony.counterpoint(fux, 4, seed: 5);
+				this.assertInsidePlan(r, "maxWork 20000", 20000);
+				[r.voices, r.cost, r.ctx[\units].atAll([\unary, \pair, \hist]), r.ctx[\plan][\cap]]
+			}
+		});
+		this.assertEquals(runs.asSet.size, 1, "3 runs, one result (%)".format(runs.collect(_.drop(1))));
+		this.assert(runs[0][3] < I8THarmony.maxCandidates, "the cap was planned below maxCandidates (%)".format(runs[0][3]));
+		this.assertEquals(runs[0][0].size, 4, "a complete result");
+	}
+
+	// R14 (R34): the default limits finish the large strictness-0 4-voice request inside the plan,
+	// without the wall-clock net, so its result does not depend on load
 	test_R14_largeRequestStaysInsideTheWorkBound {
-		var oldT = I8THarmony.timeBudget, r;
-		I8THarmony.timeBudget = 1e6;
-		r = I8THarmony.counterpoint(fux, 4, strictness: 0, seed: 1);
-		I8THarmony.timeBudget = oldT;
+		var r = this.withLimits((timeBudget: 1e6), { I8THarmony.counterpoint(fux, 4, strictness: 0, seed: 1) });
 		this.assert(r.notNil and: { r.voices.size == 4 }, "a result");
-		this.assert(r.ctx[\searchNarrowed] != \time, "not cut by the clock (%)".format(r.ctx[\searchNarrowed]));
-		this.assert(r.ctx[\searchWork] <= (I8THarmony.maxWork + (I8THarmony.beamWidth * r.ctx[\searchCap])), "work within the bound (%)".format(r.ctx[\searchWork]));
+		r !? { this.assertInsidePlan(r, "fux 4 strictness 0") };
+	}
+
+	// pruning keeps the `cap` cheapest by single-step cost; ties go to the earlier candidate
+	test_R14_pruneOrderIsCostThenPosition {
+		var c = [[\a, nil, 2], [\b, nil, 1], [\c, nil, 2], [\d, nil, 1], [\e, nil, 0], [\f, nil, 1]];
+		this.assertEquals(I8THarmony.prPrune(c, 3).collect(_[0]), [\e, \b, \d], "cap 3");
+		this.assertEquals(I8THarmony.prPrune(c, 5).collect(_[0]), [\e, \b, \d, \f, \a], "cap 5");
+		this.assertEquals(I8THarmony.prPrune(c, 6), c, "nothing pruned at the size");
+	}
+
+	// the soft-extension share is its own constant: changing maxWork never changes the candidates
+	test_R14_softShareIsIndependentOfMaxWork {
+		var counts = [200000, 100000].collect {|w|
+			this.withLimits((timeBudget: 1e6, maxWork: w), {
+				var r = I8THarmony.counterpoint(fux, 4, strictness: 0, seed: 1);
+				[r.ctx[\units][\unary], r.ctx[\plan][\sizes], r.ctx[\reduced]]
+			})
+		};
+		this.assertEquals(counts[0], counts[1], "same raw verticals and candidates at maxWork 200000 and 100000");
+	}
+
+	// maxWork is a budget for the whole request: relaxation levels share it. The impossible request
+	// below searches at several levels; under any maxWork, all levels together stay inside it, and
+	// a level the budget left cannot cover is refused (a warning, nil, no error).
+	test_R14_relaxationLevelsShareTheWorkBudget {
+		var full = this.withLimits((timeBudget: 1e6), { I8THarmony.counterpoint(fux, 2, ranges: [[9, 9]], seed: 1) });
+		var total = full.ctx[\units][\pair] + full.ctx[\units][\hist];
+		this.assert(full.relaxed.notEmpty, "the request needs relaxing");
+		this.assert(total <= I8THarmony.maxWork, "all levels together inside maxWork (%)".format(total));
+		[total - 1, (total / 2).floor, 1000].do {|w|
+			var r, err;
+			#r, err = I8TGuard.run({ this.withLimits((timeBudget: 1e6, maxWork: w), { I8THarmony.counterpoint(fux, 2, ranges: [[9, 9]], seed: 1) }) });
+			this.assert(err.isNil, "maxWork %: no error thrown (%)".format(w, err !? { err.errorString }));
+			r !? {
+				this.assert((r.ctx[\units][\pair] + r.ctx[\units][\hist]) <= w, "maxWork %: all levels together inside it (%)".format(w, r.ctx[\units][\pair] + r.ctx[\units][\hist]));
+			};
+		};
+	}
+
+	// guard: when pruning drops every path that keeps the hard rules, the search is re-planned once
+	// with up to twice the cap before relaxing. Measured 2026-11-21 (probe1): with the cap forced to
+	// 2, fux below with 2 voices finds no strict path at K = 2 and a strict one at K = 4.
+	test_R14_prunedDeadEndRetriesWithTwiceTheCap {
+		var r = this.withLimits((timeBudget: 1e6, minCandidates: 1, maxCandidates: 2), { I8THarmony.counterpoint(fux, 2, seed: 0) });
+		this.assertEquals(r.ctx[\plan][\retried], true, "re-planned");
+		this.assertEquals(r.ctx[\plan][\cap], 4, "with twice the cap");
+		this.assert(r.relaxed.isEmpty, "a strict result, nothing relaxed (%)".format(r.relaxed));
 	}
 
 	// R14: past the time budget the beam narrows and the best result so far is returned
