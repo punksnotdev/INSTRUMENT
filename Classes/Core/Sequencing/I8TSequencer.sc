@@ -124,7 +124,8 @@ Sequencer : I8TNode
 		// Beat callback — fires every beat for functions and beat counting
 		beatRoutine = Routine({
 			loop {
-				lastTick = thisThread.beats;
+				// B1: the beat routine ticks on whole beats (quant 1, 1.wait): store the beat itself
+				lastTick = thisThread.beats.round;
 				this.processSingleFunctions;
 				this.processRepeatFunctions;
 

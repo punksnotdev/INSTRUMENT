@@ -28,5 +28,20 @@ var resumeCase = {|name, pattern, speed, want|
 	resumeCase.("S22c resume plays step 1 of the triplet '1:1/3 2:1/3 3:1/3' on 16",
 		"1:1/3 2:1/3 3:1/3", nil, [[16, 1]]),
 	resumeCase.("S22d control: resume plays step 1 of '1 2 3 4'.speed(4) on 16",
-		"1 2 3 4", 4, [[16, 1]])
+		"1 2 3 4", 4, [[16, 1]]),
+	// the audit's F3-2: the same start-offset rule serves go(n)
+	(
+		name: "S22e (F3-2) go(8) queued at 9.5 on '1 2 3 4 5 6'.speed(6) plays step 1 on the bar line it lands on (12)",
+		beats: 16,
+		setup: {|m|
+			m.a = h.inst(m, \a);
+			m.clock.schedAbs(0.5, { m.a.seq(\trigger, "1 2 3 4 5 6").speed(6); nil });
+			m.clock.schedAbs(9.5, { m.a.go(8); nil });
+		},
+		check: {|m|
+			var f = List.new, got = m.a.vals(11.9, 12.1);
+			h.expect(f, h.sameEvents(got, [[12, 1]]), "events 11.9..12.1 = " ++ got.asCompileString);
+			f
+		}
+	)
 ] }

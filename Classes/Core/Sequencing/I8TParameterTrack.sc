@@ -92,7 +92,11 @@ ParameterTrack
 			var restart;
 			var triggerError;
 
-			cycleOrigin = thisThread.beats - startBeat;
+			// B1 (review 11-21): an origin is the grid beat it stands for, never a float clock
+			// read. Started on the bar grid (quantize > 0: play, resume, go at a bar line), the
+			// start is that bar: whole bars x quantize. go(t, now: true) (quantize 0) has no grid:
+			// its origin is the caller's logical beat. Then, as the seq-core plan, anchor = B - t.
+			cycleOrigin = this.gridBeat(thisThread.beats, quantize) - startBeat;
 			loop {
 				// Snapshot sequence data for this cycle. Hot-swapped data
 				// (pendingRestart) is only adopted on the next bar line.
@@ -121,9 +125,11 @@ ParameterTrack
 						waitBeats = (shuffledPos - previousShuffledPos) / speed;
 
 						// events before the start position (go/position) are skipped
-						// without moving the reference point
-						if(waitBeats >= 0) {
-							if(this.waitOrRestart(waitBeats)) { restart = true; break.value };
+						// without moving the reference point. Defence in depth (B1): a wait in
+						// [-eps, 0) is float error, not an earlier event: it plays now, with
+						// eps = 1e-9 x max(1, |beat|) relative to the clock beat's size
+						if(waitBeats >= this.waitTolerance.neg) {
+							if(this.waitOrRestart(waitBeats.max(0))) { restart = true; break.value };
 							triggerError = this.triggerBundled(event);
 							if(triggerError.notNil) { this.reportTriggerError(triggerError) };
 							// the trigger ran on the guard's routine: if it replaced (go, play)
@@ -143,7 +149,10 @@ ParameterTrack
 				startBeat = 0;
 
 				if(restart) {
-					cycleOrigin = thisThread.beats;
+					// waitOrRestart returned true on a bar line: the origin is that bar beat
+					// (bar count x bar length), not thisThread.beats, which after 1/3- or
+					// 1/speed-steps is ~1e-14 early and put resume a hair past a step (B1)
+					cycleOrigin = this.gridBeat(thisThread.beats, main.sequencer.timeSignature.beats);
 					if(this.adoptSequenceInfo.not) {
 						routine = nil;
 						nil.alwaysYield;
@@ -293,6 +302,19 @@ ParameterTrack
 			(min(target, nextBar) - now).wait;
 		};
 	}
+
+	// B1: the grid beat `beats` stands for: the nearest multiple of `grid` (whole grid steps x grid)
+	// when within 1e-6 of it (the bar-line tolerance of waitOrRestart), else `beats` unchanged
+	// (grid 0 = no grid: go(t, now: true) from an arbitrary function)
+	gridBeat {|beats, grid|
+		var n;
+		if(grid.isNil or: { grid <= 0 }) { ^beats };
+		n = (beats / grid).round;
+		^if((n * grid - beats).abs < 1e-6, { n * grid }, { beats })
+	}
+
+	// B1: a computed wait in [-eps, 0) is float error and counts as 0; eps relative to the beat size
+	waitTolerance { ^1e-9 * max(1, thisThread.beats.abs) }
 
 	// R31b (Sequencer:resume): the position this track would be at on clock beat `at` had it kept
 	// playing since it last started, or nil if it never played
