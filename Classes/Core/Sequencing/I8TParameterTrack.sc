@@ -122,22 +122,25 @@ ParameterTrack
 				block {|break|
 					cycleSequenceInfo.do {|event, beatPosition|
 						shuffledPos = this.applyShuffle(beatPosition);
-						waitBeats = (shuffledPos - previousShuffledPos) / speed;
 
 						// events before the start position (go/position) are skipped
-						// without moving the reference point. Defence in depth (B1): a wait in
-						// [-eps, 0) is float error, not an earlier event: it plays now, with
-						// eps = 1e-9 x max(1, |beat|) relative to the clock beat's size
-						if(waitBeats >= this.waitTolerance.neg) {
-							if(this.waitOrRestart(waitBeats.max(0))) { restart = true; break.value };
+						// without moving the reference point. Defence in depth (B1): a step whose
+						// position is less than positionWindow before the start is float error,
+						// not an earlier step: it plays now. The window compares positions (it is
+						// not applied to the wait, which / speed would rescale it)
+						if((shuffledPos - previousShuffledPos) >= this.positionWindow.neg) {
+							waitBeats = (shuffledPos - previousShuffledPos).max(0) / speed;
+							if(this.waitOrRestart(waitBeats)) { restart = true; break.value };
 							triggerError = this.triggerBundled(event);
 							if(triggerError.notNil) { this.reportTriggerError(triggerError) };
 							// the trigger ran on the guard's routine: if it replaced (go, play)
 							// or stopped this track's routine, this one is no longer the
 							// track's play routine and ends here
 							if(routine !== thisThread) { nil.alwaysYield };
-							previousBeatPos = beatPosition;
-							previousShuffledPos = shuffledPos;
+							// a step played inside the window played at the start position: the
+							// reference stays there, so the next steps keep the cycle's grid
+							previousBeatPos = max(previousBeatPos, beatPosition);
+							previousShuffledPos = max(previousShuffledPos, shuffledPos);
 						};
 					};
 
@@ -313,8 +316,16 @@ ParameterTrack
 		^if((n * grid - beats).abs < 1e-6, { n * grid }, { beats })
 	}
 
-	// B1: a computed wait in [-eps, 0) is float error and counts as 0; eps relative to the beat size
-	waitTolerance { ^1e-9 * max(1, thisThread.beats.abs) }
+	// B1 / review 11-21: the float window, in beats, for a value computed from clock beat `beats`.
+	// The origins are on the grid (gridBeat; go(t, now) is the caller's logical beat), so what is
+	// left is rounding: a few ulps of the beat (one ulp is 2.2e-16 x |beat|) plus the rounding of
+	// a cycle's float sum of step durations. 1e-14 x |beat| is ~45 ulps: it covers that and stays
+	// a rounding error at any beat (2e-9 at beat 2e5). It was 1e-9 x |beat| (2e-4 at beat 2e5),
+	// wide enough to replay a real step 1e-4 beats in the past (S24 E1/E4).
+	*beatEpsilon {|beats| ^1e-14 * max(1, beats.abs) }
+
+	// the window in cycle positions (beats x speed): a beat error grows by speed in positions
+	positionWindow { ^this.class.beatEpsilon(thisThread.beats) * max(1, speed) }
 
 	// R31b (Sequencer:resume): the position this track would be at on clock beat `at` had it kept
 	// playing since it last started, or nil if it never played
