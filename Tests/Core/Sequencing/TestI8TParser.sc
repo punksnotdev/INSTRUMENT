@@ -442,7 +442,8 @@ TestI8TParser : UnitTest {
 	}
 
 	// Interim default (reviewer rec on fddf9e8, pending Rodrigo): a word ending in a doubled dynamic
-	// or a dynamic with a count stays one name (R39) and gets one warning suggesting the bracket.
+	// stays one name (R39) and gets one warning suggesting the bracket. A p or f + count at the end
+	// is quiet: real sound names end that way (clap1, clap2; review of 8951070).
 	test_R39_wordDynamicWarns {
 		var look = {|str| I8TParser.parse(str)[0].collect {|e| [e.val.asString, e.amplitude.asFloat.round(0.001)] } };
 		var n0 = I8TParser.wordDynamicWarnCount;
@@ -451,13 +452,35 @@ TestI8TParser : UnitTest {
 		this.assertEquals(I8TParser.lastWordDynamicWarning,
 			"INSTRUMENT: \"kickff\" in \"kickff r39\" is one name, not a dynamic: a dynamic on a word is written (kick)ff",
 			"the warning suggests (kick)ff");
-		I8TParser.parse("snarepp 1 kickp2 hatfff");
+		I8TParser.parse("snarepp 1 hatfff");
 		this.assertEquals(I8TParser.wordDynamicWarnCount, n0 + 2, "one warning per pattern");
 		this.assertEquals(I8TParser.lastWordDynamicWarning,
-			"INSTRUMENT: \"snarepp\", \"kickp2\", \"hatfff\" in \"snarepp 1 kickp2 hatfff\" are one name, not a dynamic: a dynamic on a word is written (snare)pp, (kick)p2, (hat)fff",
+			"INSTRUMENT: \"snarepp\", \"hatfff\" in \"snarepp 1 hatfff\" are one name, not a dynamic: a dynamic on a word is written (snare)pp, (hat)fff",
 			"every word named once, with its bracket form");
+		n0 = I8TParser.wordDynamicWarnCount;
+		this.assertEquals(this.vals("clap1 clap2 kickp2 r39c"), ["clap1", "clap2", "kickp2", "r39c"], "clap1, clap2, kickp2 parse whole");
+		this.assertEquals(I8TParser.wordDynamicWarnCount, n0, "clap1, clap2, kickp2: no warning (p or f + count is a name)");
 		n0 = I8TParser.wordDynamicWarnCount;
 		I8TParser.parse("clap lpf hpf kick perc snap (kick)ff Dff iiff 3ff -3bff clapx2 r39b");
 		this.assertEquals(I8TParser.wordDynamicWarnCount, n0, "words with a single p or f, brackets and musical values stay quiet");
+	}
+
+	// Review of 8951070: every sound name in the tree (the SynthDef files under Sounds/SynthDefs,
+	// globbed at test time so new sounds are covered) parses whole, alone and between steps, with
+	// no R39 and no R40 warning. The failure message lists the names that break.
+	test_R39_R40_soundNamesStayQuiet {
+		var root = this.class.filenameSymbol.asString.dirname.dirname.dirname.dirname;
+		var names = (0..4).collect {|d| var pat = "*.scd"; d.do { pat = "*/" ++ pat }; (root ++ "/Sounds/SynthDefs/" ++ pat).pathMatch }.flatten(1)
+			.collect {|p| PathName(p).fileNameWithoutExtension }.asSet.asArray.sort;
+		var broken = List.new, warned = List.new;
+		this.assert(names.size > 50, "found % sound names under Sounds/SynthDefs".format(names.size));
+		names.do {|n|
+			var r39 = I8TParser.wordDynamicWarnCount, r40 = I8TParser.wordRepeatWarnCount;
+			if( this.vals(n) != [n] or: { this.vals("0 % 4 sweep".format(n)) != ["0", n, "4", "sweep"] } ) { broken.add(n) };
+			if( I8TParser.wordDynamicWarnCount != r39 ) { warned.add(n ++ " (R39)") };
+			if( I8TParser.wordRepeatWarnCount != r40 ) { warned.add(n ++ " (R40)") };
+		};
+		this.assertEquals(broken.asArray, [], "every sound name parses whole (% names)".format(names.size));
+		this.assertEquals(warned.asArray, [], "no sound name warns (% names)".format(names.size));
 	}
 }

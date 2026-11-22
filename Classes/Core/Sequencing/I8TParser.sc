@@ -66,10 +66,10 @@ I8TParser {
 		};
 	}
 
-	// Interim default (reviewer rec, pending Rodrigo; R39): a word that ends in a doubled dynamic or
-	// a dynamic with a count ("kickff", "snarepp", "kickp2") stays one name, as R39 rules, and gets
-	// one warning suggesting (kick)ff. A word with a single p or f inside or at the end ("clap",
-	// "lpf", "hpf") is quiet. Same clock and dedup as R40.
+	// Interim default (reviewer rec, pending Rodrigo; R39): a word that ends in a doubled dynamic
+	// ("kickff", "snarepp", "hatfff") stays one name, as R39 rules, and gets one warning suggesting
+	// (kick)ff. A single p or f inside or at the end ("clap", "lpf", "hpf"), with or without a count
+	// ("clap1", "clap2", "kickp2": real sound names), is quiet. Same clock and dedup as R40.
 	*prWarnWordDynamic {|input, words|
 		var key = "R39 " ++ input.asString, now = thisThread.seconds;
 		if( now != bareWarnTime ) { bareWarnTime = now; bareWarned = Set.new };
@@ -562,9 +562,9 @@ I8TParser {
 					if( (c == $x) and: { afterBracket.not } and: { prefix.notEmpty } and: { "^x[0-9]+([pf:*<>?|%].*)?$".matchRegexp(tail) } ) {
 						wordRepeats = (wordRepeats ?? { List.new }).add([prefix ++ tail, prefix, tail]);
 					};
-					// R39 interim: a word ending in a doubled dynamic or a dynamic with a count
+					// R39 interim: a word ending in a doubled dynamic (not p/f + count: clap2 is a name)
 					if( "pf".includes(c) and: { afterBracket.not } and: { prefix.notEmpty } and: { prev != c }
-						and: { "^(p{2,}|f{2,}|[pf][0-9]+)$".matchRegexp(tail) } ) {
+						and: { "^(p{2,}|f{2,})$".matchRegexp(tail) } ) {
 						wordDynamics = (wordDynamics ?? { List.new }).add([prefix ++ tail, prefix, tail]);
 					};
 				};
