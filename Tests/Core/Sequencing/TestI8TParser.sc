@@ -313,4 +313,42 @@ TestI8TParser : UnitTest {
 		this.assertEquals(I8TParser.bareWarnCount, n0, "no bare-step warning for the note F");
 		this.assertEquals(I8TScale.parseNote("f"), 5, "the value layer plays f as F");
 	}
+
+	// R40 (Rodrigo, 2026-11-21): "clapx2" is the unknown name clapx2: one warning (R7 style) that
+	// suggests (clap)x2. A repeat on a word is written (clap)x2; note names still repeat (Dx2).
+	test_R40_wordRepeatIsOneNameAndWarns {
+		var n0;
+		// strings no other test parses: the warning is deduplicated per string and logical time
+		n0 = I8TParser.wordRepeatWarnCount;
+		this.assertEquals(this.vals("clapx2 r40"), ["clapx2", "r40"], "clapx2 is one name");
+		this.assertEquals(I8TParser.wordRepeatWarnCount, n0 + 1, "one warning");
+		this.assertEquals(I8TParser.lastWordRepeatWarning,
+			"INSTRUMENT: \"clapx2\" in \"clapx2 r40\" is one name, not a repeat: a repeat on a word is written (clap)x2",
+			"the warning suggests (clap)x2");
+		I8TParser.parse("clapx2 r40");
+		this.assertEquals(I8TParser.wordRepeatWarnCount, n0 + 1, "not repeated for the same string at the same logical time");
+		I8TParser.parse("rimx2 1 hatx3");
+		this.assertEquals(I8TParser.wordRepeatWarnCount, n0 + 2, "one warning per pattern");
+		this.assertEquals(I8TParser.lastWordRepeatWarning,
+			"INSTRUMENT: \"rimx2\", \"hatx3\" in \"rimx2 1 hatx3\" are one name, not a repeat: a repeat on a word is written (rim)x2, (hat)x3",
+			"every word named, with its bracket form");
+		this.assertEquals(this.vals("(clap)x2"), ["clap", "clap"], "(clap)x2 repeats the word");
+		n0 = I8TParser.wordRepeatWarnCount;
+		[["Dx2", ["D", "D"]], ["dx2", ["d", "d"]], ["Ebx3", ["Eb", "Eb", "Eb"]], ["iix2", ["ii", "ii"]], ["rx2", ["r", "r"]],
+			["1x2", ["1", "1"]], ["(Dx2 Gx2)x2", ["D", "D", "G", "G", "D", "D", "G", "G"]], ["clap kickDeep 4x4kick", ["clap", "kickDeep", "4x4kick"]]].do {|row|
+			this.assertEquals(this.vals(row[0]), row[1], "% as before".format(row[0]));
+		};
+		this.assertEquals(I8TParser.wordRepeatWarnCount, n0, "no R40 warning for note names, numbers or plain words");
+	}
+
+	// R39 (Rodrigo, 2026-11-21): a word stays whole; a dynamic on a name is written (kick)ff
+	test_R39_dynamicOnANameIsBracketed {
+		var look = {|str| I8TParser.parse(str)[0].collect {|e| [e.val.asString, e.amplitude.asFloat.round(0.001)] } };
+		this.assertEquals(look.("kickff"), [["kickff", 0.5]], "kickff is one word, no dynamic");
+		this.assertEquals(look.("(kick)ff"), [["kick", 0.9]], "(kick)ff = kick, forte");
+		this.assertEquals(look.("(kick)p"), [["kick", 0.1]], "(kick)p = kick, piano");
+		this.assertEquals(look.("(kick)ff snare"), [["kick", 0.9], ["snare", 0.5]], "only the bracket gets the dynamic");
+		this.assertEquals(look.("(kick snare)pp"), [["kick", 0.1], ["snare", 0.1]], "a dynamic on a group of names");
+		this.assertEquals(look.("(kick)ffx2"), [["kick", 0.9], ["kick", 0.9]], "(kick)ffx2 = kick forte twice");
+	}
 }

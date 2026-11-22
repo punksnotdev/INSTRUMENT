@@ -3,6 +3,8 @@ I8TParser {
 	// bare operators met by the current parse (see prMaskValueLetters), and the warnings already
 	// posted at the current logical time
 	classvar bareOps, bareWarned, bareWarnTime, <lastBareWarning, <bareWarnCount = 0;
+	// R40: words ending in x + count met by the current parse ("clapx2"), and the warning posted
+	classvar wordRepeats, <lastWordRepeatWarning, <wordRepeatWarnCount = 0;
 	// tests only: true = the 605d930 step rule (no R13 masking), the oracle for the musical-value
 	// cells of the step matrix (TestI8TParser:test_W10_stepMatrixMusicalValuesAsBase)
 	classvar <>baseStepRule = false;
@@ -27,9 +29,10 @@ I8TParser {
 	// for bare operator steps ("x2" in "0 2 x2 4"), which are ignored as on 605d930.
 	*parse {|input, initialDuration|
 		var res;
-		bareOps = nil;
+		bareOps = nil; wordRepeats = nil;
 		res = this.prParse(input, initialDuration);
 		if( bareOps.notNil ) { this.prWarnBare(input, bareOps); bareOps = nil };
+		if( wordRepeats.notNil ) { this.prWarnWordRepeat(input, wordRepeats); wordRepeats = nil };
 		^res
 	}
 
@@ -42,6 +45,22 @@ I8TParser {
 				ops.asArray.collect {|o| "'" ++ o ++ "'" }.join(", "), key.asCompileString);
 			bareWarnCount = bareWarnCount + 1;
 			lastBareWarning.warn;
+		};
+	}
+
+	// R40 (Rodrigo, 2026-11-21): "clapx2" is the unknown name clapx2, not clap twice. R7-style:
+	// warn (never throw), once per pattern string and logical time (shares the bare-step clock),
+	// and suggest the bracket form. Note names still repeat ("Dx2"), so they never get here.
+	*prWarnWordRepeat {|input, words|
+		var key = "R40 " ++ input.asString, now = thisThread.seconds;
+		if( now != bareWarnTime ) { bareWarnTime = now; bareWarned = Set.new };
+		if( bareWarned.includes(key).not ) {
+			bareWarned.add(key);
+			lastWordRepeatWarning = "INSTRUMENT: % in % % one name, not a repeat: a repeat on a word is written %".format(
+				words.collect {|w| w[0].quote }.join(", "), input.asString.asCompileString,
+				if( words.size == 1, "is", "are"), words.collect {|w| "(%)x%".format(w[1], w[2]) }.join(", "));
+			wordRepeatWarnCount = wordRepeatWarnCount + 1;
+			lastWordRepeatWarning.warn;
 		};
 	}
 
@@ -518,7 +537,13 @@ I8TParser {
 				// ("clapx2") is part of the word (R40); write (clap)x2.
 				{ "^[-pfx0-9:*<>?|%/.+]*$".matchRegexp(tail).not } { false }
 				{ prev.isDecDigit or: { this.prIsOperatorValue(prefix) } };
-				if( isOp.not ) { out = out ++ (16 + "pfx".indexOf(c)).asAscii };
+				if( isOp.not ) {
+					out = out ++ (16 + "pfx".indexOf(c)).asAscii;
+					// R40: a word followed by x + count to the end of the step ("clapx2")
+					if( (c == $x) and: { afterBracket.not } and: { prefix.notEmpty } and: { "^x[0-9]+$".matchRegexp(tail) } ) {
+						wordRepeats = (wordRepeats ?? { List.new }).add([prefix ++ tail, prefix, tail.drop(1)]);
+					};
+				};
 			};
 			if( isOp or: { "pfx".includes(c).not } ) {
 				if( (c.ascii >= 16) and: { c.ascii <= 19 }, {
