@@ -107,8 +107,12 @@ ParameterTrack
 					nil.alwaysYield;
 				};
 
-				// a start position beyond the cycle wraps around it
+				// a start position beyond the cycle wraps around it. The cycle length is a float
+				// sum of step durations (6 x 1/6 = 0.99999999999999989) and a resume position
+				// (positionAt) carries clock drift, so a position within 1e-9 of a cycle
+				// boundary is the boundary: snap it to step 0 (audit 2026-11-21 M1, S22)
 				previousBeatPos = (startBeat * speed) % cycleDuration;
+				if((previousBeatPos < 1e-9) or: { (cycleDuration - previousBeatPos) < 1e-9 }) { previousBeatPos = 0 };
 				previousShuffledPos = this.applyShuffle(previousBeatPos);
 
 				block {|break|
