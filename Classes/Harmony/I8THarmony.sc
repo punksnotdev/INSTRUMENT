@@ -401,23 +401,13 @@ I8THarmony {
 		};
 	}
 
-	// note name or number -> semitones, as I8TInstrument:parseNote does ("D" = 2, "D5" = 14, "Bb3" = -2)
+	// note name or number -> semitones ("D" = 2, "D5" = 14, "Bb3" = -2, "c-1" = -60). Note strings go
+	// to I8TScale.parseNote, the one note table (I8TInstrument:parseNote uses it too); numbers pass
+	// through unchanged and any other value is read as a number.
 	*parseNote {|raw|
-		var names = ('Cb': -1, 'C': 0, 'C#': 1, 'Db': 1, 'D': 2, 'D#': 3, 'Eb': 3, 'E': 4, 'E#': 5, 'Fb': 4,
-			'F': 5, 'F#': 6, 'Gb': 6, 'G': 7, 'G#': 8, 'Ab': 8, 'A': 9, 'A#': 10, 'Bb': 10, 'B': 11, 'B#': 12);
-		var str, octave = 4, name = "", note;
 		if( raw.isNumber ) { ^raw };
-		str = raw.asString;
-		if( (str.size > 0) and: { "ABCDEFGabcdefg".includes(str[0]) } ) {
-			str.do {|ch|
-				if( ch.isDecDigit ) { octave = ch.digit } {
-					name = name ++ (name.isEmpty.if({ ch.toUpper }, { ch })).asString;
-				};
-			};
-			note = names[name.asSymbol];
-			^note.notNil.if({ note + ((octave - 4) * 12) }, { 0 });
-		};
-		^str.asFloat;
+		if( raw.isString or: { raw.isKindOf(Symbol) } ) { ^I8TScale.parseNote(raw) };
+		^raw.asString.asFloat;
 	}
 
 	// one melody value -> semitones (top note of a chord) or \r

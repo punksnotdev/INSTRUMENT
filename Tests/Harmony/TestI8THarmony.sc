@@ -438,6 +438,32 @@ TestI8THarmony : UnitTest {
 		};
 	}
 
+	// ------------------------------------------------------------ note names: one source of truth
+
+	// I8THarmony reads note strings exactly as I8TScale.parseNote (the instruments' parser) does: every
+	// name, upper and lower case, no octave and octaves -1..10, in melodies and in comma chords.
+	// Before, harmony had its own table with one-digit octaves: c-1 was 0 and C10 was -48.
+	test_noteNamesAgreeWithI8TScale {
+		var names = ["Cb", "C", "C#", "Db", "D", "D#", "Eb", "E", "E#", "Fb", "F", "F#", "Gb", "G", "G#", "Ab", "A", "A#", "Bb", "B", "B#"];
+		var strs = List.new, bad, chord, melody;
+		names.do {|n|
+			[n, n[0].toLower.asString ++ n.drop(1)].do {|nn|
+				strs.add(nn);
+				(-1..10).do {|o| strs.add(nn ++ o.asString) };
+			};
+		};
+		bad = strs.reject {|x| I8THarmony.parseNote(x) == I8TScale.parseNote(x) };
+		this.assertEquals(bad.size, 0, "% names agree, differ: %".format(strs.size,
+			bad.keep(8).collect {|x| "% harmony % scale %".format(x, I8THarmony.parseNote(x), I8TScale.parseNote(x)) }));
+		this.assertEquals(I8THarmony.parseNote(\Eb3), I8TScale.parseNote(\Eb3), "a Symbol");
+		this.assertEquals(I8THarmony.parseNote(3.5), 3.5, "a number passes through");
+		chord = "c-1,f#-1,G10,bb3";
+		this.assertEquals(I8THarmony.prChordNotes(chord), chord.split($,).collect {|x| I8TScale.parseNote(x) }, "a comma chord");
+		this.assertEquals(I8THarmony.prNoteValue(chord, nil), chord.split($,).collect {|x| I8TScale.parseNote(x) }.maxItem, "a comma chord in a melody: its top note");
+		melody = I8THarmony.parseMelody(["c-1", "C10", "f#-1"]).collect(_[\val]);
+		this.assertEquals(melody, ["c-1", "C10", "f#-1"].collect {|x| I8TScale.parseNote(x) }, "melody notes");
+	}
+
 	// ------------------------------------------------------------ R14 planned work limit (plan §3.1)
 
 	// limits for one test: set, run, restore (also when an assertion inside fails)
