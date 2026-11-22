@@ -491,9 +491,13 @@ I8TParser {
 		var out = "", prevOp = false, start = 0;
 		if( baseStepRule ) { ^group };
 		// a bare operator step: no value before it, only operator text (x, x2, p, pp, ff, and mixed
-		// runs: px2, ppx3, x2p, xp, pf, pfx, fx2, f, f2, "f?0.5"). Kept as on 605d930 (the step is
+		// runs: px2, ppx3, x2p, xp, pf, pfx, ff, ffx3). Kept as on 605d930 (the step is
 		// dropped) and reported once by `parse` (W2, coordinator ruling 2026-11-21).
-		if( afterBracket.not and: { "^[pfx][-pfx0-9./%:*?<>|+]*$".matchRegexp(group) } ) {
+		// R38 (Rodrigo, 2026-11-21): a step that reads as the note f (f, f2, f#, plus operators: fp,
+		// fx2, "f?0.5") is the note F, not a bare forte; ff and fff stay bare dynamics. Revert this
+		// clause to drop a lone f again (W1).
+		if( afterBracket.not and: { "^[pfx][-pfx0-9./%:*?<>|+]*$".matchRegexp(group) }
+			and: { "^f[#b]?[0-9]*([pfx:*<>?|%].*)?$".matchRegexp(group).not or: { group.beginsWith("ff") } } ) {
 			bareOps = (bareOps ?? { List.new }).add(group);
 			^group
 		};

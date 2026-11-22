@@ -49,7 +49,7 @@ TestI8TParser : UnitTest {
 		this.assertEquals(this.vals("mixolydian"), ["mixolydian"], "x inside a word is a letter");
 		this.assertEquals(this.vals("kickDeep lpf"), ["kickDeep", "lpf"], "p/f/x inside names are letters");
 		this.assertEquals(amps.("kickDeep").first, 0.5, "no piano/forte read from a name (default amp)");
-		this.assertEquals(this.vals("fx2 x2 1"), ["1"], "fx2 and x2 are bare operator steps, dropped (W2, see test_W2_mixedBareStepsDropped)");
+		this.assertEquals(this.vals("fx2 x2"), ["f", "f"], "fx2 is the note f twice (R38); a bare x2 is dropped (see test_bareOperatorStep)");
 		this.assertEquals(this.vals("1x2 3"), ["1", "1", "3"], "x after a digit repeats");
 		this.assertEquals(this.vals("(1 2)x2"), ["1", "2", "1", "2"], "x after ) repeats the group");
 		this.assertEquals(this.vals("1xx"), ["1", "1"], "a run started after a digit");
@@ -103,7 +103,7 @@ TestI8TParser : UnitTest {
 			["1 x 1 x", ["1", "1"]], ["x x x", []], ["% x%", []], ["1 p 2 pp 3 ff", ["1", "2", "3"]]].do {|row|
 			this.assertEquals(this.vals(row[0]), row[1], "% as on 605d930".format(row[0]));
 		};
-		this.assertEquals(this.vals("c f g"), ["c", "g"], "a lone f is a bare forte, dropped as on 605d930 (W2)");
+		this.assertEquals(this.vals("c f g"), ["c", "f", "g"], "a lone f is the note F (R38)");
 		n0 = I8TParser.bareWarnCount;
 		I8TParser.parse("0 2 x2 4 p");
 		this.assertEquals(I8TParser.bareWarnCount, n0 + 1, "one warning for the pattern");
@@ -216,12 +216,12 @@ TestI8TParser : UnitTest {
 	// for the pattern. On 5ddace2 "0 px2 4" played 0 p p 4.
 	test_W2_mixedBareStepsDropped {
 		var n0;
-		["px2", "ppx3", "x2p", "xp", "pf", "pfx", "fx2", "f", "f2", "fp", "x2ff", "ffx3", "pxx", "ff", "x2"].do {|b|
+		["px2", "ppx3", "x2p", "xp", "pf", "pfx", "x2ff", "ffx3", "pxx", "ff", "fff", "ffp", "x2"].do {|b|
 			this.assertEquals(this.vals("0 % 4".format(b)), ["0", "4"], "\"0 % 4\" = 0 4 (bare step dropped)".format(b));
 			this.assertEquals(this.vals(b), [], "\"%\" alone = nothing".format(b));
 			this.assertEquals(this.vals("(0 % 4)".format(b)), ["0", "4"], "inside a group too (%)".format(b));
 		};
-		["f?0.5", "0 f?0.5 4", "p|2", "x2?0.5"].do {|str|
+		["p|2", "x2?0.5"].do {|str|
 			this.assertEquals(this.canon(I8TParser.parse(str)[0]), this.canon(this.baseParse(str)[0]), "% as on 605d930".format(str));
 		};
 		n0 = I8TParser.bareWarnCount;
@@ -264,7 +264,7 @@ TestI8TParser : UnitTest {
 
 	// W10 / spec T2: the step matrix (spec 6.1, matrix.py) restricted to the musical value classes.
 	// Every cell must parse exactly as under the 605d930 step rule: values x tails x contexts.
-	// (Words, and steps starting with a lone f, are the intended R13 / R38 classes, not here.)
+	// (Words, and steps reading as the note f, are the intended R13 / R38 classes, not here.)
 	test_W10_stepMatrixMusicalValuesAsBase {
 		var values = ["1", "10", "1.5", "-3", "0", "2b", "3#", "6bb", "r", "C", "Eb", "F#", "C4", "F", "D", "A",
 			"c", "eb", "c4", "d", "a", "e", "g", "b", "bb", "Am", "Cmaj7", "C#m7", "Dsus4", "F#m", "am", "cm", "c#m7", "dm",
@@ -275,7 +275,8 @@ TestI8TParser : UnitTest {
 			"|2", "|f", "x2|2", "<", "<<", ">", "p<", "%3/8", "%3/8+2", "p%3/8", "*0.5", "p*0.5"];
 		var ctx = ["%", "0 % 4", "(0 % 4)", "(0 4)x2 % 4"], n = 0, bad = List.new;
 		values.do {|v|
-			tails.do {|t|
+			// a bare tail that reads as the note f (f, f2, fx2, fp, "f?0.5") is R38's class, not the base
+			tails.reject {|t| v.isEmpty and: { "^f[#b]?[0-9]*([pfx:*<>?|%].*)?$".matchRegexp(t) } and: { t.beginsWith("ff").not } }.do {|t|
 				ctx.do {|c|
 					var str = c.format(v ++ t), a, b, ea, eb;
 					#a, ea = I8TGuard.run({ this.canon(I8TParser.parse(str)[0]) });
@@ -288,5 +289,28 @@ TestI8TParser : UnitTest {
 			};
 		};
 		this.assertEquals(bad.size, 0, "% matrix strings parse as under the base step rule (first differing: %)".format(n, bad.keep(8)));
+	}
+
+	// R38 (Rodrigo, 2026-11-21): "3f" = step 3 played stronger; "3 f" = step 3, then the note F.
+	// A spaced step that reads as the note f is F: f, f2 (F in octave 2, like c2), fx2 (F twice),
+	// fp (F piano), "f?0.5" (F maybe). ff and fff stay bare dynamics (dropped, one warning).
+	test_R38_loneFIsTheNoteF {
+		var evs = {|str| I8TParser.parse(str)[0] };
+		var look = {|str| evs.(str).collect {|e| [e.val.asString, e.amplitude.asFloat.round(0.001)] } };
+		var n0;
+		this.assertEquals(look.("3f"), [["3", 0.9]], "3f = 3, stronger");
+		this.assertEquals(look.("3 f"), [["3", 0.5], ["f", 0.5]], "3 f = 3 then the note F");
+		this.assertEquals(this.vals("0 f 4"), ["0", "f", "4"], "a spaced lone f is a step");
+		this.assertEquals(this.vals("f2 c2"), ["f2", "c2"], "f2 is the note F2, like c2");
+		this.assertEquals(this.vals("fx2"), ["f", "f"], "fx2 = F twice");
+		this.assertEquals(look.("fp"), [["f", 0.1]], "fp = F piano");
+		this.assertEquals(look.("fpp 1p"), [["f", 0.1], ["1", 0.3]], "fpp = F pianissimo");
+		this.assertEquals(look.("f#p"), [["f#", 0.1]], "f#p = F# piano");
+		this.assertEquals(evs.("f?0.5").collect {|e| [e.val[\val].asString, e.val[\probability].asString] }, [["f", "0.5"]], "f?0.5 = maybe F");
+		this.assertEquals(this.vals("0 ff 4 fff"), ["0", "4"], "ff and fff stay bare dynamics, dropped");
+		n0 = I8TParser.bareWarnCount;
+		I8TParser.parse("c f g f2");
+		this.assertEquals(I8TParser.bareWarnCount, n0, "no bare-step warning for the note F");
+		this.assertEquals(I8TScale.parseNote("f"), 5, "the value layer plays f as F");
 	}
 }
