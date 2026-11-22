@@ -742,9 +742,10 @@ I8TChannel : Sequenceable
 		})
 	}
 
+	// the chain holds I8TSynths (their set also keeps the value for the Cmd-. rebuild); a plain Synth still works
 	fxSet {|name,parameter,value|
 
-		if(fxChain[name].isKindOf(Synth)){
+		if(fxChain[name].isKindOf(Synth) or: { fxChain[name].isKindOf(I8TSynth) }){
 			if( (parameter.isKindOf(Symbol)&&value.isKindOf(Number)) ) {
 
 				fxChain[name].set(parameter.asSymbol,value);
