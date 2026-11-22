@@ -147,15 +147,19 @@ I8TSynthPlayer : I8TSynthInstrument
 			this.prVoiceWarn("%.voices: only an instrument of the session (i.% = ...) can have voices".format(name, name));
 			^this
 		};
+		// re-evaluating the same line changes nothing
+		if( n == count ) { ^this };
 		if( n < count ) {
 			// removing voices is not built yet
 			this.prVoiceWarn("%.voices = %: can't remove voices yet, % still has %".format(name, n, name, count));
 			^this
 		};
-		(count..(n - 1)).do({|k|
+		// n > count here. Never (count..(n - 1)): an SC range counts DOWN when the bounds cross
+		count.for(n - 1, {|k|
 			var v = I8TSynthVoice(this, k, main);
 			if( v.isNil ) {
-				this.prVoiceWarn("%.voices: could not make voice % (synth %)".format(name, k, synthdef.cs));
+				this.prVoiceWarn("%.voices: could not make voice % (synth %)".format(name, k,
+					(synthdef.tryPerform(\name) ? synthdef).cs));
 				^this
 			};
 			if( voiceList.isNil ) { voiceList = List[this] };

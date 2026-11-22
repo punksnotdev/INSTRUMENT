@@ -15,7 +15,11 @@ I8TSynthVoice : I8TSynthPlayer {
 	// main_: the parent's session. Pass it in: on a synth player the `main` getter
 	// (I8TInstrument's) is nil, since I8TSynthPlayer keeps its own `main` var.
 	*new {|parent_, index_, main_|
-		var voice = super.new(parent_.synthdef, nil, main_);
+		// a sequenced \synthdef step leaves the parent a SynthDesc (SynthDescLib.at); *new takes
+		// only a SynthDef or SynthDefVariant, so use the def the desc keeps (nil: read from disk)
+		var def = parent_.synthdef, voice;
+		if( def.isKindOf(SynthDesc) ) { def = def.def };
+		voice = super.new(def, nil, main_);
 		^voice !? { voice.prInitVoice(parent_, index_) }
 	}
 
