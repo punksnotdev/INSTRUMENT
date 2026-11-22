@@ -100,7 +100,10 @@ PatternEvent : SequencerEvent
 
 
 
+	// numbers, and Strings or Symbols that read as a number (W5 (d): base 25e98a1 moved Symbols
+	// such as '5'; a String-only check left them). '3b', note names and rests are not numeric.
 	prIsNumeric {|v|
+		if( v.isKindOf(Symbol) ) { v = v.asString };
 		^v.isNumber or: { v.isString and: { "^ *[-+]?([0-9]+[.]?[0-9]*|[.][0-9]+) *$".matchRegexp(v) } }
 	}
 

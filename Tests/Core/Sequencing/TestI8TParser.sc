@@ -178,6 +178,18 @@ TestI8TParser : UnitTest {
 		this.assertEquals(vals.copyRange(6, 7), [2.0, 2.5], "0 and 0.5 move (7aaa052)");
 	}
 
+	// W5 (d): base 25e98a1 moved a Symbol whose asInteger != 0 ('5', '3'); 7aaa052's numeric
+	// check took Strings only, so Symbol values stopped moving. Symbols move by their string,
+	// with the same rule as Strings: '0' and '0.5' move, '3b', note names and rests stay.
+	test_W5_transportMovesNumericSymbols {
+		var pe = PatternEvent(I8TPattern([\5, \3, \0, '0.5', '3b', \C, \r, "5"]), (), \w5Transport), vals;
+		pe.transport(2, \note);
+		vals = pe.pattern.pattern.collect {|e| e[\val] };
+		this.assertEquals(vals.keep(4), [7.0, 5.0, 2.0, 2.5], "'5' '3' '0' '0.5' move by 2 ('5','3' as on 25e98a1)");
+		this.assertEquals(vals.copyRange(4, 6), ['3b', \C, \r], "'3b', note names and rests stay (7aaa052)");
+		this.assertEquals(vals[7], 7.0, "a numeric String still moves");
+	}
+
 	// Phase 0 spike (measured 2026-11-20): transport compared vals with === "0" (identity), so
 	// a parsed "0" (and "0.5": asInteger 0) was never moved.
 	test_spike_transportMovesZero {
