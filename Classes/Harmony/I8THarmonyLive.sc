@@ -35,8 +35,9 @@ I8THarmonyLive : I8THarmonyResult {
 			if( ctx[\refusal].isNil and: { cands.isNil or: { cands.any(_.isEmpty) } } ) {
 				relaxedList.addAll(I8THarmony.prDemote(ctx[\modes], level));
 				opts = job[\options].value(ctx);
-				// R14: the same three refusal rules as the phrase mode, from the option sizes (plan §3.2)
-				ctx[\refusal] = I8THarmony.prCheckSizes(ctx, opts);
+				// R14: refusal rules 1 and 2 of the phrase mode, from the option sizes (plan §3.2). Rule 3
+				// bounds the search, and live mode runs none, so it does not apply here.
+				ctx[\refusal] = I8THarmony.prCheckSizes(ctx, opts, false);
 				if( ctx[\refusal].isNil ) { cands = I8THarmony.prBuild(ctx, opts) };
 			};
 		};

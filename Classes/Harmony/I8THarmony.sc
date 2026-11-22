@@ -55,10 +55,11 @@
 //   - wall-clock safety net only: timeBudget seconds from the first slice of the solve (candidate
 //     building included), held and checked by the job (pastDeadline) between beam steps, so
 //     building and the backward pass are not cut short (both are bounded by the planned limit).
-//     ASSUMED (FB Q1 open): kept as on w2-parser. When it fires the beam narrows to one path and
-//     the best result so far is returned with a warning (ctx[\searchNarrowed] = \time); only then
-//     does the result depend on the host. Default 5 s. It covers the whole solve, relaxation
-//     levels included: a level that starts after it runs narrowed from its first step.
+//     ASSUMED (FB Q1 open): it behaves as on w2-parser, but fires at 30 s instead of 5 s
+//     (safetyNetSeconds; plan §6, the minimal safe version). When it fires the beam narrows to one
+//     path and the best result so far is returned with a warning (ctx[\searchNarrowed] = \time);
+//     only then does the result depend on the host. It covers the whole solve, relaxation levels
+//     included: a level that starts after it runs narrowed from its first step.
 //     Phrase mode only: mode \live does no search (it picks each vertical as it plays), so
 //     timeBudget, the plan and the prune cap never apply there; its candidate
 //     building still goes through prReducedOptions (softShare) and the refusal.
@@ -68,7 +69,13 @@ I8THarmony {
 	classvar <ruleInfo, <tiers, <kindDefaults, <progressionCosts, <fuxModes;
 	classvar <histories, <>historySize = 20, <>post = true;
 	classvar <>demotedWeight = 20, <>samples = 16; // samples: unused since R14 (kept for old code that sets it)
-	classvar <>beamWidth = 24, <>maxTuples = 50000, <>timeBudget = 5; // R14 defaults (timeBudget in seconds)
+	classvar <>beamWidth = 24, <>maxTuples = 50000; // R14 defaults
+	// the wall-clock safety net, in seconds. ASSUMED (FB Q1 open): the plan's minimal safe version
+	// (PLAN-i8t-harmony-bounded-2026-11-21 §6), 30 s so that it cannot fire before the planned work
+	// limit on the loads measured: a 5 s net changed results under load (measured by i8t-review
+	// 2026-11-22, 15 busy loops on sclang's core: 12 of 24 requests, fux 4 voices strictness 0 seed 0
+	// cost 27.5 -> 54.5; with the net off all 24 equalled idle at 5.4-10.6 s per request).
+	classvar <safetyNetSeconds = 30, <>timeBudget;
 	// planned work limit (see the header). ASSUMED (FB Q3 open): the plan's option A, maxCandidates 64,
 	// maxWork 200000 pair + history evaluations per request. Basis (quoted, plan §4): K <= 64 matched the
 	// uncapped quality inside seed noise for 60% of the work.
@@ -84,6 +91,7 @@ I8THarmony {
 	*initClass {
 
 		histories = IdentityDictionary.new;
+		timeBudget = safetyNetSeconds;
 
 		ruleInfo = (
 			// single-step (vertical) rules
@@ -420,6 +428,8 @@ I8THarmony {
 	// through unchanged and any other value is read as a number.
 	*parseNote {|raw|
 		if( raw.isNumber ) { ^raw };
+		// a purely numeric string ("200", "-3.5") is a number, uncapped, as before 59bd026
+		if( "^-?[0-9]+(\\.[0-9]+)?$".matchRegexp(raw.asString.stripWhiteSpace) ) { ^raw.asString.asFloat };
 		if( raw.isString or: { raw.isKindOf(Symbol) } ) { ^I8TScale.parseNote(raw) };
 		^raw.asString.asFloat;
 	}
@@ -896,7 +906,8 @@ I8THarmony {
 	//   1. one step has more than maxTuples raw verticals;
 	//   2. all steps together have more than what is left of maxBuild;
 	//   3. even the smallest search (minCandidates per step) needs more than what is left of maxWork.
-	*prCheckSizes {|ctx, opts|
+	// `search` false (live mode, which runs no search): rule 3 is not applied.
+	*prCheckSizes {|ctx, opts, search = true|
 		var sizes = this.prSizes(opts), units = ctx[\units], big = sizes.maxItem ? 0;
 		var u = sizes.sum, buildLeft = maxBuild - units[\unary], workLeft = maxWork - (units[\pair] + units[\hist]);
 		var minWork = (sizes.size - 1).max(0) * (minCandidates.squared + (beamWidth * minCandidates));
@@ -905,7 +916,7 @@ I8THarmony {
 		^case
 		{ big > maxTuples } { info.put(\rule, 1) }
 		{ u > buildLeft } { info.put(\rule, 2) }
-		{ minWork > workLeft } { info.put(\rule, 3) }
+		{ search and: { minWork > workLeft } } { info.put(\rule, 3) }
 		{ nil };
 	}
 
@@ -1122,8 +1133,8 @@ I8THarmony {
 		beam = this.prKeep(beam, beamWidth);
 		(steps - 1).do {|k|
 			var t = k + 1, next = List.new, width, worst;
-			// outer safety net only (depends on the host): the wall-clock budget. ASSUMED (FB Q1
-			// open): kept as on w2-parser, best result so far with a warning.
+			// outer safety net only (depends on the host): the wall-clock budget, 30 s by default.
+			// ASSUMED (FB Q1 open): as on w2-parser, best result so far with a warning.
 			// (the job reads the clock and posts the warning; no job: no net)
 			if( (narrowed == false) and: { solver.notNil and: { solver.pastDeadline(t, steps) } } ) {
 				narrowed = \time;

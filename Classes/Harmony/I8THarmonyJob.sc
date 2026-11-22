@@ -8,7 +8,8 @@
 //   a background driver (resume one slice, wait, repeat) is plan commit 5 (FB Q2), not here.
 // The clock decides when a slice ends, never what the search computes: build, plan and search in
 // I8THarmony.sc read no clock. The only other clock read is the wall-clock net (pastDeadline),
-// whose behaviour is unchanged (ASSUMED, FB Q1 open: the beam narrows, best result so far).
+// whose behaviour is unchanged (ASSUMED, FB Q1 open: the beam narrows, best result so far), at
+// I8THarmony.timeBudget = safetyNetSeconds = 30 s instead of w2-parser's 5 s.
 //
 // Each slice is resumed through I8TGuard.run({ routine.next }), never try/protect. The guard's own
 // body does not yield: the yield happens inside the job's routine and comes back to the guard's
@@ -81,7 +82,7 @@ I8THarmonyJob {
 		};
 	}
 
-	// the wall-clock net (ASSUMED, FB Q1 open: unchanged from w2-parser). True once the budget is
+	// the wall-clock net (ASSUMED, FB Q1 open: as on w2-parser, at 30 s). True once the budget is
 	// used up, posting the warning; the caller narrows the beam.
 	pastDeadline {|step, steps|
 		if( Main.elapsedTime > (deadline ? inf) ) {

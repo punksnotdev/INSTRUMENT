@@ -768,7 +768,7 @@ TestI8THarmony : UnitTest {
 	}
 
 	// T1 source invariant: no clock in I8THarmony.sc (build, plan, search). The deadline lives in
-	// I8THarmonyJob; timeBudget is only declared and handed to the job.
+	// I8THarmonyJob; timeBudget is only declared, set to safetyNetSeconds and handed to the job.
 	test_R14_noClockReadsInI8THarmony {
 		var code = File.readAllString(I8THarmony.filenameSymbol.asString).split($\n).collect {|l|
 			var i = l.find("//"); i.notNil.if({ l.keep(i) }, { l })
@@ -777,7 +777,7 @@ TestI8THarmony : UnitTest {
 		this.assertEquals(lines.("Main.elapsedTime"), [], "no Main.elapsedTime");
 		this.assertEquals(lines.("elapsedTime"), [], "no elapsedTime");
 		this.assertEquals(lines.("deadline"), [], "no deadline");
-		this.assertEquals(lines.("timeBudget").size, 2, "timeBudget only declared and handed to the job (lines %)".format(lines.("timeBudget") + 1));
+		this.assertEquals(lines.("timeBudget").size, 3, "timeBudget only declared, initialised and handed to the job (lines %)".format(lines.("timeBudget") + 1));
 	}
 
 	// T2: the queue selection in the build keeps the same set as sort + keep (prPrune), on a cost
@@ -808,5 +808,50 @@ TestI8THarmony : UnitTest {
 		this.assertEquals(r.ctx[\plan][\cap], 4, "at twice the cap = 2 * maxCandidates");
 		this.assertEquals(r.voices, [[9, 0, 11, 2, 0, 4, 5, 4, 2, 0, 11, 9], [9, 16, 14, 11, 12, 11, 9, 7, 11, 12, 20, 21]], "the commit-2 voices");
 		this.assertEquals(r.ctx[\units].atAll([\unary, \pair, \hist]), [122, 123, 401], "the commit-2 unit counts");
+	}
+
+	// ------------------------------------------------------------ review of da680a8 (i8t-review 2026-11-22)
+
+	// the wall-clock net is 30 s by default (ASSUMED, FB Q1 open: plan §6's minimal safe version), a
+	// named class variable. At 5 s it changed results under load (12 of 24 requests, i8t-review).
+	test_R14_safetyNetIs30Seconds {
+		this.assertEquals(I8THarmony.safetyNetSeconds, 30, "safetyNetSeconds");
+		this.assertEquals(I8THarmony.timeBudget, I8THarmony.safetyNetSeconds, "timeBudget defaults to it");
+	}
+
+	// rule 3 bounds the search; live mode runs none, so it does not refuse there. 803 steps with 2
+	// voices: (803 - 1) * 256 = 205312 > maxWork 200000, so phrase mode refuses it by rule 3.
+	test_R14_rule3DoesNotApplyInLiveMode {
+		var long = (fux ++ " ").dup(73).join.stripWhiteSpace, live, phrase, err;
+		this.assertEquals(I8THarmony.parseMelody(long).size, 803, "803 steps");
+		this.assertEquals(I8THarmony.plan(\counterpoint, (melody: long, voices: 2, seed: 1))[\rule], 3, "phrase plan: rule 3");
+		#phrase, err = I8TGuard.run({ I8THarmony.counterpoint(long, 2, seed: 1) });
+		this.assert(err.isNil and: { phrase.isNil }, "phrase mode refuses it quietly (% %)".format(phrase.class, err !? { err.errorString }));
+		#live, err = I8TGuard.run({ I8THarmony.counterpoint(long, 2, seed: 1, mode: \live) });
+		this.assert(err.isNil, "live: no error (%)".format(err !? { err.errorString }));
+		this.assert(live.isKindOf(I8THarmonyLive), "live mode accepts it (%)".format(live.class));
+		live !? { this.assertEquals(live.cands.size, 803, "candidates for every step") };
+	}
+
+	// purely numeric strings are numbers, uncapped, as before 59bd026; note names still go to I8TScale
+	test_R14_numericStringsAreNumbers {
+		this.assertEquals(I8THarmony.parseNote("200"), 200.0, "\"200\"");
+		this.assertEquals(I8THarmony.parseNote("-3.5"), -3.5, "\"-3.5\"");
+		this.assertEquals(I8THarmony.parseNote("7"), 7.0, "\"7\"");
+		this.assertEquals(I8THarmony.parseMelody("200 7").collect(_[\val]), [200.0, 7.0], "in a melody");
+		this.assertEquals(I8THarmony.parseNote("C44"), I8TScale.parseNote("C44"), "a note name: I8TScale");
+		this.assertEquals(I8THarmony.parseNote(\Eb3), I8TScale.parseNote(\Eb3), "a Symbol note name: I8TScale");
+	}
+
+	// prPlan keeps inside the budget it is given: 11 steps of 100 candidates, beam 24, budget 20000.
+	// bound(K) = 10 K^2 + 240 K: K = 34 gives 19720 <= 20000, K = 35 gives 20650.
+	test_R14_planStaysInsideTheBudgetItIsGiven {
+		var sizes = 100 ! 11, p = I8THarmony.prPlan(sizes, 20000, 8, 64, 24), q = I8THarmony.prPlan(sizes, 1e6, 8, 64, 24);
+		this.assertEquals(p[\cap], 34, "the largest K inside the budget");
+		this.assertEquals(p[\bound], 19720, "its bound");
+		this.assert(p[\bound] <= 20000, "bound <= budget");
+		this.assertEquals(p[\fits], true, "fits");
+		this.assertEquals(q[\cap], 64, "a large budget: maxK");
+		this.assertEquals(I8THarmony.prPlan(sizes, 1000, 8, 64, 24)[\fits], false, "below the smallest search: does not fit");
 	}
 }
