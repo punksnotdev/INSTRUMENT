@@ -9,6 +9,7 @@ I8THarmonyLive : I8THarmonyResult {
 	var <cands, rng, <played, <>maxPlayed = 2048;
 	var curStep, curBeats, current, path, keep, strictModes;
 
+	// nil when the request is refused as too large (R14, already warned)
 	*newFrom {|job, args, seed, rng|
 		^super.new.initLive(job, args, seed, rng);
 	}
@@ -28,12 +29,15 @@ I8THarmonyLive : I8THarmonyResult {
 		// every step needs at least one candidate: relax single-step rules if needed
 		levels = [[], I8THarmony.tiers[2], I8THarmony.tiers[1], I8THarmony.tiers[0]];
 		strictModes = ctx[\modes].copy;
+		ctx[\oversized] = nil;
 		levels.do {|level|
-			if( cands.isNil or: { cands.any(_.isEmpty) } ) {
+			if( ctx[\oversized].isNil and: { cands.isNil or: { cands.any(_.isEmpty) } } ) {
 				relaxedList.addAll(I8THarmony.prDemote(ctx[\modes], level));
 				cands = job[\generator].value(ctx);
 			};
 		};
+		// R14: refused up front like the phrase mode (a step would have no candidates): warn, build nothing
+		if( ctx[\oversized].notNil ) { ^I8THarmony.prRefuse(ctx) };
 		ctx[\searchModes] = ctx[\modes];
 		relaxed = relaxedList.asArray;
 		if( relaxed.notEmpty ) { "I8THarmony live: relaxed %".format(relaxed).warn };

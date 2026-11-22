@@ -1,4 +1,14 @@
 I8TParser {
+
+	// bare operators met by the current parse (see prMaskValueLetters), and the warnings already
+	// posted at the current logical time
+	classvar bareOps, bareWarned, bareWarnTime, <lastBareWarning, <bareWarnCount = 0;
+	// R40: words ending in x + count met by the current parse ("clapx2"), and the warning posted
+	classvar wordRepeats, <lastWordRepeatWarning, <wordRepeatWarnCount = 0;
+	classvar wordDynamics, <lastWordDynamicWarning, <wordDynamicWarnCount = 0;
+	// tests only: true = the 605d930 step rule (no R13 masking), the oracle for the musical-value
+	// cells of the step matrix (TestI8TParser:test_W10_stepMatrixMusicalValuesAsBase)
+	classvar <>baseStepRule = false;
 /*
 
 - [ ] implementar reset
@@ -16,7 +26,64 @@ I8TParser {
 	init {
 	}
 
+	// Public entry. Parses `input` and posts one warning per pattern string and logical time
+	// for bare operator steps ("x2" in "0 2 x2 4"), which are ignored as on 605d930.
 	*parse {|input, initialDuration|
+		var res;
+		bareOps = nil; wordRepeats = nil; wordDynamics = nil;
+		res = this.prParse(input, initialDuration);
+		if( bareOps.notNil ) { this.prWarnBare(input, bareOps); bareOps = nil };
+		if( wordRepeats.notNil ) { this.prWarnWordRepeat(input, wordRepeats); wordRepeats = nil };
+		if( wordDynamics.notNil ) { this.prWarnWordDynamic(input, wordDynamics); wordDynamics = nil };
+		^res
+	}
+
+	*prWarnBare {|input, ops|
+		var key = input.asString, now = thisThread.seconds;
+		if( now != bareWarnTime ) { bareWarnTime = now; bareWarned = Set.new };
+		if( bareWarned.includes(key).not ) {
+			bareWarned.add(key);
+			lastBareWarning = "INSTRUMENT: % in % is not a step (an operator needs a value before it): ignored".format(
+				ops.asArray.collect {|o| "'" ++ o ++ "'" }.join(", "), key.asCompileString);
+			bareWarnCount = bareWarnCount + 1;
+			lastBareWarning.warn;
+		};
+	}
+
+	// R40 (Rodrigo, 2026-11-21): "clapx2" is the unknown name clapx2, not clap twice. R7-style:
+	// warn (never throw), once per pattern string and logical time (shares the bare-step clock),
+	// and suggest the bracket form. Note names still repeat ("Dx2"), so they never get here.
+	*prWarnWordRepeat {|input, words|
+		var key = "R40 " ++ input.asString, now = thisThread.seconds;
+		if( now != bareWarnTime ) { bareWarnTime = now; bareWarned = Set.new };
+		if( bareWarned.includes(key).not ) {
+			bareWarned.add(key);
+			lastWordRepeatWarning = "INSTRUMENT: % in % % one name, not a repeat: a repeat on a word is written %".format(
+				words.collect {|w| w[0].quote }.join(", "), input.asString.asCompileString,
+				if( words.size == 1, "is", "are"), words.collect {|w| "(%)%".format(w[1], w[2]) }.join(", "));
+			wordRepeatWarnCount = wordRepeatWarnCount + 1;
+			lastWordRepeatWarning.warn;
+		};
+	}
+
+	// Interim default (reviewer rec, pending Rodrigo; R39): a word that ends in a doubled dynamic
+	// ("kickff", "snarepp", "hatfff") stays one name, as R39 rules, and gets one warning suggesting
+	// (kick)ff. A single p or f inside or at the end ("clap", "lpf", "hpf"), with or without a count
+	// ("clap1", "clap2", "kickp2": real sound names), is quiet. Same clock and dedup as R40.
+	*prWarnWordDynamic {|input, words|
+		var key = "R39 " ++ input.asString, now = thisThread.seconds;
+		if( now != bareWarnTime ) { bareWarnTime = now; bareWarned = Set.new };
+		if( bareWarned.includes(key).not ) {
+			bareWarned.add(key);
+			lastWordDynamicWarning = "INSTRUMENT: % in % % one name, not a dynamic: a dynamic on a word is written %".format(
+				words.collect {|w| w[0].quote }.join(", "), input.asString.asCompileString,
+				if( words.size == 1, "is", "are"), words.collect {|w| "(%)%".format(w[1], w[2]) }.join(", "));
+			wordDynamicWarnCount = wordDynamicWarnCount + 1;
+			lastWordDynamicWarning.warn;
+		};
+	}
+
+	*prParse {|input, initialDuration|
 		if( input.notNil ) {
 
 			var lastChar;
@@ -210,7 +277,7 @@ I8TParser {
 
 				if(I8TParser.validateMatching(subsequence.pattern)) {
 					// recursive: pattern contains nested brackets
-					result = this.parse(subsequence.pattern, lastDuration);
+					result = this.prParse(subsequence.pattern, lastDuration);
 					subsequencesEventsList = result[0];
 					lastDuration = result[1];
 				} {
@@ -227,7 +294,7 @@ I8TParser {
 
 						subsequencesEventsList = I8TParser.applyOperators(
 							subsequencesEventsList,
-							this.extractParameters(subsequence.operators)
+							this.extractParameters(subsequence.operators, true)
 						);
 
 					};
@@ -277,8 +344,10 @@ I8TParser {
 
 
 
-	*extractParameters {|group|
+	*extractParameters {|group_, afterBracket = false|
 
+		// R13: letters that are part of a value are hidden from the operator search, see prMaskValueLetters
+		var group = this.prMaskValueLetters(group_.asString, afterBracket);
 
 		var repeatableOperators = [Char.space,$p,$f,$x,$<,$>];
 
@@ -437,10 +506,122 @@ I8TParser {
 
 			parameters['val']=group;
 
-		}
+		};
+
+		parameters.keysValuesChange {|k, v| if( v.isString, { this.prUnmaskValueLetters(v) }, { v }) };
 
 		^parameters;
 
+	}
+
+	// R13 / spec 7.2 (Rodrigo R13, R38-R40; W2, W3, W10): a p, f or x is an operator when
+	//   L1 it follows ")" (afterBracket: `group` is the operator text after a ")", "x2" in "(1 2)x2");
+	//   L2 it follows another operator ("1px2", "1?x2");
+	//   L3 the rest of the step is operator text and (a) a digit precedes it ("3f", "1x2"), or
+	//      (b) the text before it is a complete musical value (prIsOperatorValue: "Dp", "iip",
+	//      "V7/Vp", "C,E,Gp", "6bbp", "C#px2", "Dx2").
+	//   L0 a step of operator text only (x2, px2, xp, pf, ff) is a bare step: dropped, one warning.
+	// Anywhere else the letter belongs to the value: words stay whole ("clap", "kickff", "clapx2",
+	// "lpf", "kickDeep", "mixolydian"); a dynamic on a name is written (kick)ff.
+	// Masked letters become \x10-\x12, which no operator matches. A raw \x10-\x13 already in
+	// the input is escaped as \x13 followed by the char + 4, so unmasking gives it back unchanged.
+	*prMaskValueLetters {|group, afterBracket = false|
+		var out = "", prevOp = false, start = 0;
+		if( baseStepRule ) { ^group };
+		// a bare operator step: no value before it, only operator text (x, x2, p, pp, ff, and mixed
+		// runs: px2, ppx3, x2p, xp, pf, pfx, ff, ffx3). Kept as on 605d930 (the step is
+		// dropped) and reported once by `parse` (W2, coordinator ruling 2026-11-21).
+		// R38 (Rodrigo, 2026-11-21): a step that reads as the note f (f, f2, f#, plus operators: fp,
+		// fx2, "f?0.5") is the note F, not a bare forte; ff and fff stay bare dynamics. Revert this
+		// clause to drop a lone f again (W1).
+		if( afterBracket.not and: { "^[pfx][-pfx0-9./%:*?<>|+]*$".matchRegexp(group) } and: { this.prIsNoteFStep(group).not } ) {
+			bareOps = (bareOps ?? { List.new }).add(group);
+			^group
+		};
+		group.do {|c, i|
+			var isOp = false, prev, prefix, tail;
+			if( ":*?|%<> ".includes(c) ) { start = i + 1 };
+			if( "pfx".includes(c) ) {
+				prev = if( i > 0, { group[i - 1] }, { nil });
+				prefix = group.copyRange(start, i - 1);
+				tail = group.copyToEnd(i);
+				// after ")", the operator text ends at the next space (A13), as in the spec model
+				if( afterBracket ) { tail = tail.copyFromStart((tail.detectIndex {|t| (t == $ ) or: { t == $( } } ? tail.size) - 1) };
+				isOp = case
+				{ prev.isNil } { afterBracket }                                   // L1 (after ")")
+				{ prev == $) or: { prevOp } or: { ":*?|%<>".includes(prev) } } { true } // L1, L2
+				// L3: the rest of the step is operator text, and (a) a digit precedes it or (b) the
+				// text before it is a complete musical value. No L3c: a counted repeat on a word
+				// ("clapx2") is part of the word (R40); write (clap)x2.
+				{ "^[-pfx0-9:*<>?|%/.+]*$".matchRegexp(tail).not } { false }
+				{ prev.isDecDigit or: { this.prIsOperatorValue(prefix) } };
+				if( isOp.not ) {
+					out = out ++ (16 + "pfx".indexOf(c)).asAscii;
+					// R40: a word followed by x + count, then only operator text, to the end of the
+					// step ("clapx2", "kickx2p"); suggested as (clap)x2, (kick)x2p
+					if( (c == $x) and: { afterBracket.not } and: { prefix.notEmpty } and: { "^x[0-9]+([pf:*<>?|%].*)?$".matchRegexp(tail) } ) {
+						wordRepeats = (wordRepeats ?? { List.new }).add([prefix ++ tail, prefix, tail]);
+					};
+					// R39 interim: a word ending in a doubled dynamic (not p/f + count: clap2 is a name)
+					if( "pf".includes(c) and: { afterBracket.not } and: { prefix.notEmpty } and: { prev != c }
+						and: { "^(p{2,}|f{2,})$".matchRegexp(tail) } ) {
+						wordDynamics = (wordDynamics ?? { List.new }).add([prefix ++ tail, prefix, tail]);
+					};
+				};
+			};
+			if( isOp or: { "pfx".includes(c).not } ) {
+				if( (c.ascii >= 16) and: { c.ascii <= 19 }, {
+					out = out ++ 19.asAscii ++ (c.ascii + 4).asAscii
+				}, {
+					out = out ++ c
+				});
+			};
+			prevOp = isOp;
+		};
+		^out
+	}
+
+	// (String:matchRegexp: the receiver is the pattern)
+	// a complete musical value, which takes p/f/x without a count as on 605d930 (W3/W10: the
+	// whole class, not only upper case): a rest; a number; an altered degree with one or more
+	// accidentals (2b, 6bb); a note or chord symbol in either case (C, eb, C#4, Am, cm, Cmaj7);
+	// a roman numeral in either case with the full I8TScale.parseRoman grammar (iv, viio, V+,
+	// V7/V, bbVII, I^1); or a comma list of those (C,E,G). "iip" = ii piano, "V7/Vp" = V7/V piano.
+	*prIsOperatorValue {|v|
+		if( v.includes($,) ) {
+			^v.split($,).every {|e| e.notEmpty and: { this.prIsOperatorValue(e) } }
+		};
+		^(v == "r")
+		// numbers and degrees (sign, decimal, accidentals: 3, -3, 1.5, 2b, -3b, +2#, 0.5#, 6bb) use the
+		// value layer's own grammar, so the lexer and I8TScale cannot drift (spec 7.2 L3b; review of fddf9e8)
+		or: { I8TScale.parseDegree(v).notNil }
+		or: { "^[A-G][b#]?(m|M|maj|min|dim|aug|sus)?-?[0-9]*$".matchRegexp(v) }
+		or: { "^[a-g][b#]?-?[0-9]*$".matchRegexp(v) }
+		// lower-case chord symbol: "cmp" = cm piano and "amp" = am piano, as on the base (ASSUMED,
+		// flagged to Rodrigo as a possible flip: delete this line to keep "amp" whole)
+		or: { "^[a-g][b#]?(m|M|maj|min|dim|aug|sus)-?[0-9]*$".matchRegexp(v) }
+		or: { "^[b#]?[IV]+(m|M|maj|dim|aug)?[0-9]*$".matchRegexp(v) }
+		or: { I8TScale.isRoman(v) }
+	}
+
+	// R38: a step that reads as the note f, with the octave grammar of the other lower-case notes
+	// ("c-1", "c4"; line `[a-g][b#]?-?[0-9]*` above): f, f2, f-1, f#, fb-1, plus operators (fp, fx2,
+	// "f?0.5"). ff and fff stay bare dynamics. Used by the L0 bare-step test and by test_W10.
+	*prIsNoteFStep {|step|
+		^"^f[#b]?-?[0-9]*([pfx:*<>?|%].*)?$".matchRegexp(step) and: { step.beginsWith("ff").not }
+	}
+
+	*prUnmaskValueLetters {|str|
+		var out = "", esc = false;
+		str.do {|c|
+			var k = c.ascii;
+			case
+			{ esc } { out = out ++ (k - 4).asAscii; esc = false }
+			{ k == 19 } { esc = true }
+			{ (k >= 16) and: { k <= 18 } } { out = out ++ "pfx"[k - 16] }
+			{ out = out ++ c };
+		};
+		^out
 	}
 
 
@@ -659,11 +840,11 @@ I8TParser {
 		// expand euclidean patterns:
 		eventsPost = eventsPost.collect({|event|
 			if(event.euclidean.notNil) {
-				var parts = event.euclidean.asString.split($/);
-				if(parts.size >= 2) {
-					var hits = parts[0].asInteger;
-					var steps = parts[1].asInteger;
-					var pattern = I8TParser.euclidean(hits, steps);
+				var parts = I8TParser.euclideanSpec(event.euclidean);
+				if(parts.notNil) {
+					var hits = parts[0];
+					var steps = parts[1];
+					var pattern = I8TParser.euclidean(hits, steps, parts[2]);
 					var eventDuration = event.duration.asFloat / steps;
 					pattern.collect({|hit|
 						if(hit == 1) {
@@ -909,11 +1090,11 @@ I8TParser {
 		if( operators.isKindOf(IdentityDictionary) ) {
 
 			if( operators[$%].notNil ) {
-				var euclideanSpec = operators[$%].asString.split($/);
-				if(euclideanSpec.size >= 2) {
-					var hits = euclideanSpec[0].asInteger;
-					var steps = euclideanSpec[1].asInteger;
-					var pattern = I8TParser.euclidean(hits, steps);
+				var euclideanSpec = I8TParser.euclideanSpec(operators[$%]);
+				if(euclideanSpec.notNil) {
+					var hits = euclideanSpec[0];
+					var steps = euclideanSpec[1];
+					var pattern = I8TParser.euclidean(hits, steps, euclideanSpec[2]);
 					var totalDuration = events.collect({|e| e.duration.asFloat}).sum;
 					var slotDuration = totalDuration / steps;
 					var newEvents = List.new;
@@ -994,7 +1175,27 @@ I8TParser {
 
 	}
 
-	*euclidean { |hits, steps|
+	// "3/8" -> [3, 8, 0]; "3/8+2" -> [3, 8, 2] (rotation); nil when there is no "/".
+	// R24 (P7): "+n" used to be dropped silently (asInteger stops at the "+").
+	*euclideanSpec {|spec|
+		var str = spec.asString, parts, plus, rot = 0;
+		plus = str.indexOf($+);
+		if( plus.notNil ) {
+			rot = str.copyToEnd(plus + 1).asInteger;
+			str = str.copyFromStart(plus - 1);
+		};
+		parts = str.split($/);
+		if( parts.size < 2 ) { ^nil };
+		^[parts[0].asInteger, parts[1].asInteger, rot]
+	}
+
+	// Bjorklund: `hits` spread over `steps`; rotation r starts the cycle r steps later
+	// (rotates left, as Tidal's euclidOff and Strudel's third euclid argument): 3/8+2 = .x..x.x.
+	*euclidean { |hits, steps, rotation = 0|
+		^this.prBjorklund(hits, steps).rotate((rotation ? 0).asInteger.neg)
+	}
+
+	*prBjorklund { |hits, steps|
 		var front, back, bjorklund;
 
 		if(hits <= 0) { ^Array.fill(steps, 0) };

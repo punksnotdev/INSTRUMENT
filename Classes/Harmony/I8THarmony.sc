@@ -16,18 +16,39 @@
 // Live-coding front end: Sequenceable:counterpoint / voicelead / harmonize / harmony
 // (see extSequenceableHarmony.sc).
 //
-// Search: candidate verticals per step are filtered by the hard single-step rules, a backward
-// pass marks which verticals can still reach the end without breaking a hard two-step rule,
-// then several seeded random forward walks (weighted by the soft rules) are compared and the
-// cheapest is kept. Every hard rule is a one- or two-step rule, so if a strict solution exists
-// one is always found. If none exists, hard rules are relaxed into heavy penalties tier by tier
-// (with a warning) and the best attempt is returned.
+// Search (R14, beam search): candidate verticals per step are filtered by the hard single-step
+// rules and, when a step has too many of them, pruned to the cheapest by their single-step cost.
+// A backward pass marks which verticals can still reach the end without breaking a hard two-step
+// rule, then a beam of beamWidth partial paths moves forward step by step (selection perturbed by
+// seeded Gumbel noise, so seeds still vary the result); the cheapest complete path is kept. Every
+// hard rule is a one- or two-step rule, so when no step is pruned (all strict requests measured so
+// far) a strict solution is always found if one exists. If none exists, hard rules are relaxed
+// into heavy penalties tier by tier (with a warning) and the best attempt is returned.
+// Bounds (R14 / R34):
+//   - refusal: a request with more than maxTuples raw verticals at a step is refused before they
+//     are built, with a warning, and returns nil (phrase and live mode; it never throws);
+//   - deterministic work bound, maxWork rule evaluations, so the same seed gives the same result
+//     under any load: candidate building drops the soft range / scale extensions of a step whose
+//     raw verticals exceed its share (prReducedOptions), the per-step pruning cap is lowered until
+//     the backward pass fits half of maxWork, and past maxWork evaluations (pair rules plus beam
+//     expansions) the beam narrows to one path (ctx[\searchNarrowed] = \work);
+//   - wall-clock safety net only: timeBudget seconds from the start of the solve (candidate
+//     building included); checked between beam steps, so building and the backward pass are not
+//     interrupted (both are bounded by the work bound). When it fires the beam narrows to one path
+//     and the best result so far is returned with a warning (ctx[\searchNarrowed] = \time); only
+//     then does the result depend on the host. Default 5 s. One deadline covers the whole solve,
+//     relaxation levels included: a level that starts after it runs narrowed from its first step.
+//     Phrase mode only: mode \live does no search (it picks each vertical as it plays), so
+//     timeBudget, the prune cap and the beam narrowing never apply there; its candidate
+//     building still goes through prReducedOptions (the maxWork share) and the refusal.
 
 I8THarmony {
 
 	classvar <ruleInfo, <tiers, <kindDefaults, <progressionCosts, <fuxModes;
 	classvar <histories, <>historySize = 20, <>post = true;
-	classvar <>demotedWeight = 20, <>samples = 16;
+	classvar <>demotedWeight = 20, <>samples = 16; // samples: unused since R14 (kept for old code that sets it)
+	classvar <>beamWidth = 24, <>maxCandidates = 512, <>maxTuples = 50000, <>timeBudget = 5; // R14 defaults, see docs in prSearch (timeBudget in seconds)
+	classvar <>maxWork = 200000; // R14 deterministic bound: rule evaluations per search, see the header
 	classvar idCounter = 0;
 
 	*initClass {
@@ -513,7 +534,8 @@ I8THarmony {
 			result = I8THarmonyLive.newFrom(job, args, seed, rng);
 		} {
 			result = this.prSolve(job, rng);
-			result = I8THarmonyResult.newFrom(job, result, args, seed);
+			// refused (R14): prSolve warned; nothing is built or sent
+			result !? { result = I8THarmonyResult.newFrom(job, result, args, seed) };
 		};
 		^result;
 	}
@@ -720,20 +742,30 @@ I8THarmony {
 		^demoted;
 	}
 
-	// solve with relaxation. Returns (path:, cost:, relaxed:, strictModes:)
+	// solve with relaxation. Returns (path:, cost:, relaxed:, strictModes:), or nil when the
+	// request is refused as too large (R14: a warning, never an error in the live session)
 	*prSolve {|job, rng|
-		var ctx = job[\ctx], strict = ctx[\modes].copy, relaxed = List.new, found, cands, levels;
+		var ctx = job[\ctx], strict = ctx[\modes].copy, relaxed = List.new, found, cands, levels, stop = false;
 		levels = [[], tiers[2], tiers[1], tiers[0], strict.keys.asArray];
-		levels.do {|level|
-			if( found.isNil ) {
+		ctx[\deadline] = Main.elapsedTime + timeBudget;
+		ctx[\oversized] = nil;
+		levels.do {|level, li|
+			if( found.isNil and: { stop.not } ) {
 				relaxed.addAll(this.prDemote(ctx[\modes], level));
 				cands = job[\generator].value(ctx);
-				if( cands.every(_.notEmpty) ) {
+				case
+				{ ctx[\oversized].notNil } {
+					// refuse up front: the request as given (li == 0), or a relaxation that would be
+					stop = true;
+					if( li == 0 ) { ^this.prRefuse(ctx) };
+				}
+				{ cands.every(_.notEmpty) } {
 					found = this.prSearch(ctx, cands, rng);
 				};
 			};
 		};
 		if( found.isNil ) {
+			if( ctx[\oversized].notNil ) { ^this.prRefuse(ctx, "no strict result, and relaxing the rules further") };
 			Error("I8THarmony: no candidates at some step (check ranges / chords)").throw;
 		};
 		if( relaxed.notEmpty ) {
@@ -753,16 +785,18 @@ I8THarmony {
 		var hardRange = modes[\range] == \hard, hardDiatonic = modes[\diatonic] == \hard;
 		var hardCrossing = modes[\crossing] == \hard;
 		^ctx[\steps].collect {|t|
-			var options = nv.collect {|v|
-				var r = ctx[\ranges][v], lo = r[0], hi = r[1];
-				if( v == c ) { [melody[t]] } {
-					if( hardRange.not ) { lo = lo - 7; hi = hi + 7 };
-					(lo..hi).select {|p|
-						hardDiatonic.not or: { ctx[\pcs].includes(p % 12) }
-						or: { (p % 12 == ctx[\fictaPc]) and: { t == (last - 1) } }
+			var options = this.prReducedOptions(ctx, {|widen, inScale|
+				nv.collect {|v|
+					var r = ctx[\ranges][v], lo = r[0], hi = r[1];
+					if( v == c ) { [melody[t]] } {
+						if( widen ) { lo = lo - 7; hi = hi + 7 };
+						(lo..hi).select {|p|
+							inScale.not or: { ctx[\pcs].includes(p % 12) }
+							or: { (p % 12 == ctx[\fictaPc]) and: { t == (last - 1) } }
+						}
 					}
 				}
-			};
+			}, hardRange.not, hardDiatonic.not);
 			this.prTuples(ctx, options, t, nil, hardCrossing);
 		};
 	}
@@ -776,21 +810,49 @@ I8THarmony {
 			var list = List.new;
 			var options = metas.notNil.if({ [metas[t]] }, { triadsFor.value(t) });
 			options.do {|meta|
-				var voiceOptions = nv.collect {|v|
-					var r = ctx[\ranges][v], lo = r[0], hi = r[1];
-					if( v == c ) { [ctx[\melody][t]] } {
-						if( hardRange.not ) { lo = lo - 7; hi = hi + 7 };
-						(lo..hi).select {|p| hardChord.not or: { meta[\pcs].includes(p % 12) } }
+				var voiceOptions = this.prReducedOptions(ctx, {|widen, inChord|
+					nv.collect {|v|
+						var r = ctx[\ranges][v], lo = r[0], hi = r[1];
+						if( v == c ) { [ctx[\melody][t]] } {
+							if( widen ) { lo = lo - 7; hi = hi + 7 };
+							(lo..hi).select {|p| inChord.not or: { meta[\pcs].includes(p % 12) } }
+						}
 					}
-				};
+				}, hardRange.not, hardChord.not);
 				list.addAll(this.prTuples(ctx, voiceOptions, t, meta, hardCrossing));
 			};
 			list.asArray;
 		};
 	}
 
+	// R14 deterministic bound on candidate building: the voice options as the rules ask for them
+	// (`make.(widen, inSet)`: widen = ranges +-7 when range is soft, inSet = only scale or chord
+	// tones when that rule is hard). The request as given is what maxTuples refuses (see prTuples).
+	// When it fits but has more raw verticals than this step's share of maxWork (a quarter of it,
+	// spread over the steps), the soft extensions are dropped, first the widened ranges, then the
+	// notes outside the scale / chord: they only carry penalties, and building every one of them
+	// (prUnary each) is what made strictness 0 with 4 voices take seconds. A reduction that would
+	// leave a voice without notes is skipped. Depends only on the request, never on the clock.
+	*prReducedOptions {|ctx, make, softRange, softSet|
+		var count = {|o| o.inject(1) {|acc, x| acc * x.size } };
+		var opts = make.(softRange, softSet.not), share = (maxWork / 4 / ctx[\steps].max(1)).floor, next;
+		if( count.(opts) > maxTuples ) { ^opts };
+		[[false, softSet.not], [false, true]].do {|f|
+			if( count.(opts) > share ) {
+				next = make.(f[0], f[1]);
+				if( next.every(_.notEmpty) and: { count.(next) < count.(opts) } ) {
+					opts = next; ctx[\reduced] = true;
+				};
+			};
+		};
+		^opts;
+	}
+
 	*prTuples {|ctx, options, t, meta, ordered|
-		var out = List.new;
+		var out = List.new, n = options.inject(1) {|acc, o| acc * o.size };
+		// R14: refuse before building them (allTuples + prUnary on each is what took minutes)
+		if( n > maxTuples ) { ctx[\oversized] = max(ctx[\oversized] ? 0, n); ^[] };
+		ctx[\work] = (ctx[\work] ? 0) + n;
 		options.allTuples.do {|notes|
 			var u;
 			if( ordered.not or: { notes == notes.copy.sort } ) {
@@ -834,17 +896,38 @@ I8THarmony {
 
 	// ---------------------------------------------------------------- search
 
-	// returns [path (Array of candidates), cost] or nil if no path keeps all hard rules
+	// refuse an oversized request (R14): fewer voices, narrower ranges or a higher strictness.
+	// Warns and returns nil (crash-proofing: a refusal never throws into the live session).
+	*prRefuse {|ctx, what = "the request"|
+		"I8THarmony: % is too large: % candidate verticals at one step (limit I8THarmony.maxTuples = %). Use fewer voices, narrower ranges or a higher strictness. Nothing was changed.".format(
+			what, ctx[\oversized], maxTuples).warn;
+		^nil
+	}
+
+	// R14 beam search. Returns [path (Array of candidates), cost] or nil if no path keeps all hard rules.
 	*prSearch {|ctx, cands, rng|
-		var steps = cands.size, cache, feas, best, bestCost = inf;
+		var steps, cache, feas, beam, best, bestCost = inf, gumbel, narrowed = false, work = 0, cap, pairWork;
 		var pair = {|t, i, j|
 			var d = cache[t], key = (i * 100000) + j, r = d[key];
 			if( r.isNil ) {
 				r = this.prPair(ctx, cands[t - 1][i], cands[t][j], t) ? false;
 				d[key] = r;
+				work = work + 1;
 			};
 			if( r == false ) { nil } { r }
 		};
+		// prune a step to its `cap` cheapest verticals (single-step cost). cap is maxCandidates,
+		// lowered (deterministically, from the candidate counts alone) until the backward pass can
+		// cost at most half of maxWork pair evaluations. Keeps every vertical of the steps that fit,
+		// so strict requests search exactly what they did before.
+		cap = maxCandidates;
+		pairWork = {|k| (cands.size - 1).max(0).collect {|t| cands[t].size.min(k) * cands[t + 1].size.min(k) }.sum };
+		while { (cap > 8) and: { pairWork.(cap) > (maxWork / 2) } } { cap = (cap * 0.9).floor.asInteger };
+		cands = cands.collect {|c|
+			if( c.size > cap, { c.copy.sort {|a, b| a[2] < b[2] }.keep(cap) }, { c })
+		};
+		ctx[\searchCap] = cap;
+		steps = cands.size;
 		cache = Array.fill(steps, { Dictionary.new });
 		feas = Array.newClear(steps);
 		feas[steps - 1] = Array.fill(cands[steps - 1].size, true);
@@ -856,29 +939,59 @@ I8THarmony {
 		};
 		if( feas[0].includes(true).not ) { ^nil };
 
-		samples.do {
-			var path = List.new, idx = List.new, total = 0, opts, costs, k;
-			steps.do {|t|
-				opts = List.new; costs = List.new;
+		// seeded Gumbel noise on the selection key: the beam keeps the cheapest paths, but which
+		// of the near-equal ones survive depends on the seed (as the weighted walks did)
+		gumbel = { (rng.next.clip(1e-12, 1 - 1e-12).log.neg).log.neg };
+		// a beam state: [path (List of candidates), last index, cost]
+		beam = List.new;
+		cands[0].do {|cand, j|
+			if( feas[0][j] ) { beam.add([List[cand], j, cand[2], cand[2] - gumbel.value]) };
+		};
+		beam = this.prKeep(beam, beamWidth);
+		(steps - 1).do {|k|
+			var t = k + 1, next = List.new, width;
+			// deterministic bound: past maxWork evaluations (pair rules not yet cached, plus beam
+			// expansions) the beam narrows to one path
+			if( (narrowed == false) and: { work > maxWork } ) {
+				narrowed = \work;
+				"I8THarmony: work bound (I8THarmony.maxWork = %) reached at step % of %; finishing greedily".format(maxWork, t, steps).warn;
+			};
+			// outer safety net only (depends on the host): the wall-clock budget
+			if( (narrowed == false) and: { Main.elapsedTime > (ctx[\deadline] ? inf) } ) {
+				narrowed = \time;
+				"I8THarmony: time budget (% s) used up at step % of %; finishing greedily (best result so far). This result depends on the host load.".format(timeBudget, t, steps).warn;
+			};
+			width = (narrowed != false).if(1, beamWidth);
+			if( narrowed != false ) { beam = this.prKeep(beam, 1, 2) };
+			beam.do {|st|
 				cands[t].do {|cand, j|
-					var pc;
+					var pc, c;
 					if( feas[t][j] ) {
-						pc = (t == 0).if({ 0 }, { pair.(t, idx.last, j) });
+						work = work + 1; // a beam expansion
+						pc = pair.(t, st[1], j);
 						if( pc.notNil ) {
-							opts.add(j);
-							costs.add(cand[2] + pc + this.prHist(ctx, path, cand, t));
+							c = st[2] + cand[2] + pc + this.prHist(ctx, st[0], cand, t);
+							next.add([st[0].copy.add(cand), j, c, c - gumbel.value]);
 						};
 					};
 				};
-				k = this.prPick(costs, rng);
-				idx.add(opts[k]);
-				path.add(cands[t][opts[k]]);
-				total = total + costs[k];
 			};
-			total = total + this.prPhrase(ctx, path);
-			if( total < bestCost ) { bestCost = total; best = path.asArray };
+			// cannot happen with the backward pass, but never leave the beam empty
+			if( next.isEmpty ) { ^nil };
+			beam = this.prKeep(next, width, (narrowed != false).if(2, 3));
 		};
+		beam.do {|st|
+			var total = st[2] + this.prPhrase(ctx, st[0]);
+			if( total < bestCost ) { bestCost = total; best = st[0].asArray };
+		};
+		ctx[\searchNarrowed] = narrowed; // false, \work (deterministic) or \time (safety net)
+		ctx[\searchWork] = work;
 		^[best, bestCost];
+	}
+
+	// the `n` beam states with the lowest value at `key` (3: noisy key, 2: true cost)
+	*prKeep {|states, n, key = 3|
+		^states.asArray.sort {|a, b| a[key] < b[key] }.keep(n).as(List);
 	}
 
 	// pick an index with probability ~ exp(-cost)
@@ -1242,6 +1355,7 @@ I8THarmony {
 		args[\voices] = nv;
 		args[\context] = args[\context] ?? { receiver };
 		result = this.run(kind, args);
+		if( result.isNil ) { ^nil }; // refused (R14), already warned; the receiver keeps its notes
 
 		// voices are absolute (semitones above C): compensate the octave difference to the source track
 		// and the target's key root (which `.note` adds to numbers)

@@ -3,6 +3,7 @@ I8TPattern
 
 	var <>parameters;
 	var <>pattern;
+	var <source; // the pattern string as written (nil for arrays); events carry idx into the expanded list
 
 	var <hasDurations;
 	var <totalDuration;
@@ -28,6 +29,8 @@ I8TPattern
 			// var values = List.new;
 			var patternEvents = List.new;
 
+			source = pattern_;
+
 
 			events.collect{|e|
 				if( e.amplitude.isNil, { e.amplitude=0.5; });
@@ -50,6 +53,7 @@ I8TPattern
 				var newPatternEvent = ();
 
 				newPatternEvent.val = e.val;
+				newPatternEvent.idx = i; // position in the expanded list (highlight module, B1)
 				// newPatternEvent.val = ( val: e.val );
 				if( e.duration.notNil, {
 					newPatternEvent.duration = e.duration.asFloat;
