@@ -22,8 +22,8 @@ I8TMixer : Sequenceable
 
 	var <masterGroup;
 
-	// per server: the ServerTree / ServerBoot functions of the mixer that rebuilds there (the newest one)
-	classvar treeFuncs, bootFuncs;
+	// this mixer's own ServerTree / ServerBoot functions. Each live main's mixer has its own
+	// (a createNew main no longer replaces the first one's); I8TMain:kill and free remove them.
 	var treeFunc, bootFunc;
 	// the server booted after this mixer was built: its node IDs and buses belong to the old
 	// server process and the new allocators hand them out again, so it never rebuilds
@@ -74,26 +74,16 @@ I8TMixer : Sequenceable
 	}
 
 	// R10: Cmd-. frees every node on the server; the server then runs ServerTree.
-	// Only the mixer of main registers (a stand-alone I8TMixer does not), and a newer
-	// mixer on the same server replaces the older one's function.
+	// Only the mixer of main registers (a stand-alone I8TMixer does not).
 	// ServerTree also runs on every boot: a ServerBoot hook (run before it) marks the mixer stale.
 	registerTreeRebuild {
 		var server = main.server;
 		if( main.mixer !== this ) { ^this };
-		this.class.prUnregister(server);
+		this.free;
 		treeFunc = { this.rebuild };
 		bootFunc = { this.markStale };
-		treeFuncs[server] = treeFunc;
-		bootFuncs[server] = bootFunc;
 		ServerTree.add(treeFunc, server);
 		ServerBoot.add(bootFunc, server);
-	}
-
-	*prUnregister {|server|
-		treeFuncs = treeFuncs ?? { IdentityDictionary.new };
-		bootFuncs = bootFuncs ?? { IdentityDictionary.new };
-		treeFuncs.removeAt(server) !? {|old| ServerTree.remove(old, server) };
-		bootFuncs.removeAt(server) !? {|old| ServerBoot.remove(old, server) };
 	}
 
 	markStale {
@@ -105,12 +95,13 @@ I8TMixer : Sequenceable
 
 	isStale { ^stale == true }
 
-	// removes this mixer's server hooks (only if they are still its own: a newer mixer may have replaced them).
+	// removes this mixer's server hooks (I8TMain:free and kill call it).
 	// Does not call I8TNode:free (main.free(this)): I8TMain:free is what calls this.
 	free {
 		var server = main !? { main.server };
-		if( server.notNil and: { treeFuncs.notNil } and: { treeFunc.notNil } and: { treeFuncs[server] === treeFunc } ) {
-			this.class.prUnregister(server);
+		if( server.notNil ) {
+			treeFunc !? { ServerTree.remove(treeFunc, server) };
+			bootFunc !? { ServerBoot.remove(bootFunc, server) };
 		};
 		treeFunc = nil;
 		bootFunc = nil;
