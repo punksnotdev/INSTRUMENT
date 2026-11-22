@@ -83,7 +83,9 @@ ParameterTrack
 		// Don't start if no sequence data
 		if(this.adoptSequenceInfo.not) { ^playing };
 
-		startBeat = position ? 0;
+		// review 11-21 (R9a/Q12): every start position is snapped to the track's step grid, so
+		// an origin from a drifted caller (go from another track's trigger) is grid-derived too
+		startBeat = this.snapToStep(position ? 0);
 
 		routine = Routine({
 			var previousBeatPos, previousShuffledPos, waitBeats, remainingBeats;
@@ -95,7 +97,8 @@ ParameterTrack
 			// B1 (review 11-21): an origin is the grid beat it stands for, never a float clock
 			// read. Started on the bar grid (quantize > 0: play, resume, go at a bar line), the
 			// start is that bar: whole bars x quantize. go(t, now: true) (quantize 0) has no grid:
-			// its origin is the caller's logical beat. Then, as the seq-core plan, anchor = B - t.
+			// its origin is the caller's beat minus a start already snapped to a step (snapToStep).
+			// Then, as the seq-core plan, anchor = B - t.
 			cycleOrigin = this.gridBeat(thisThread.beats, quantize) - startBeat;
 			loop {
 				// Snapshot sequence data for this cycle. Hot-swapped data
@@ -113,10 +116,10 @@ ParameterTrack
 
 				// a start position beyond the cycle wraps around it. The cycle length is a float
 				// sum of step durations (6 x 1/6 = 0.99999999999999989) and a resume position
-				// (positionAt) carries clock drift, so a position within 1e-9 of a cycle
-				// boundary is the boundary: snap it to step 0 (audit 2026-11-21 M1, S22)
-				previousBeatPos = (startBeat * speed) % cycleDuration;
-				if((previousBeatPos < 1e-9) or: { (cycleDuration - previousBeatPos) < 1e-9 }) { previousBeatPos = 0 };
+				// (positionAt) carries clock drift: the position is snapped to its step, and the
+				// cycle end is step 0 (audit 2026-11-21 M1, S22; review 11-21 R9a)
+				previousBeatPos = this.nearestStep((startBeat * speed) % cycleDuration, cycleSequenceInfo, cycleDuration);
+				if(previousBeatPos >= cycleDuration) { previousBeatPos = 0 };
 				previousShuffledPos = this.applyShuffle(previousBeatPos);
 
 				block {|break|
@@ -323,6 +326,24 @@ ParameterTrack
 	// a rounding error at any beat (2e-9 at beat 2e5). It was 1e-9 x |beat| (2e-4 at beat 2e5),
 	// wide enough to replay a real step 1e-4 beats in the past (S24 E1/E4).
 	*beatEpsilon {|beats| ^1e-14 * max(1, beats.abs) }
+
+	// review 11-21 (R9a/Q12): a cycle position within 1e-6 beats (the bar-line tolerance) of a
+	// step position, of 0 or of the cycle end is that step. A go from another track's trigger
+	// carries that track's clock drift (-2.3e-7 after 1000 beats at beat 1e6, measured by the
+	// review), far wider than beatEpsilon: snapping the start, not widening the window, keeps
+	// both the ulp window and the step. A deliberate offset (go(0.0001)) is far wider than 1e-6.
+	nearestStep {|pos, info, cycle|
+		var tol = 1e-6 * speed;
+		if(pos < tol) { ^0 };
+		if((cycle - pos) < tol) { ^cycle };
+		^(info.indices.detect({|s| (s - pos).abs < tol }) ? pos)
+	}
+
+	// a start beat (beats from step 0) moved onto the step it is within 1e-6 beats of
+	snapToStep {|beats|
+		var pos = (beats * speed) % activeSequenceDuration;
+		^beats + ((this.nearestStep(pos, activeSequenceInfo, activeSequenceDuration) - pos) / speed)
+	}
 
 	// the window in cycle positions (beats x speed): a beat error grows by speed in positions
 	positionWindow { ^this.class.beatEpsilon(thisThread.beats) * max(1, speed) }

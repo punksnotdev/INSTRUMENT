@@ -1,7 +1,7 @@
 // S24 (review 11-21, follow-up of B1): the float window that lets a step whose computed position is a
 // rounding error before the start position play "now" must stay a rounding error at any clock beat.
 // At 7911670 it was 1e-9 x |beat|, about 2e-4 beats at beat 2e5: a step 1e-4 beats in the past
-// (a real, earlier step) played as if due now. The window is now ParameterTrack.positionEpsilon
+// (a real, earlier step) played as if due now. The window is now ParameterTrack.beatEpsilon
 // (ulp-scaled, ~1e-14 x |beat|), so these cases play the same at clock beat 2e5 as at 0.
 // Patterns are seq'd at base + 0.5 and start on base + 4 ("1 2 3 4": step n on beats n-1 mod 4).
 {|h|
@@ -47,10 +47,10 @@ var e1 = {|base| (
 [
 	e4.(200000), e4.(0),
 	e1.(200000), e1.(0),
-	// a step that plays inside the window plays now, but the next steps are timed from the start
-	// position, not from that step's (earlier) position: they keep the cycle's grid
+	// a start a rounding error off a step is that step (ParameterTrack:nearestStep, review 11-21 R9a):
+	// '2' plays now and the next steps keep the grid from it ('3' on 10, the origin is 8)
 	(
-		name: "S24e go(1 + 5e-15, now) at 9 plays '2' now (window) and '3' at origin + 2 = 9.999999999999995, not 10",
+		name: "S24e go(1 + 5e-15, now) at 9 is step position 1: '2' now, '3' at 10",
 		beats: 16,
 		setup: {|m|
 			m.a = h.inst(m, \a);
@@ -59,10 +59,9 @@ var e1 = {|base| (
 		},
 		check: {|m|
 			var f = List.new, at9 = m.a.vals(8.99, 9.01), three = m.a.vals(9.5, 10.5);
-			var want = (9 - 1.000000000000005) + 2;
 			h.expect(f, h.sameEvents(at9, [[9, 2]]), "events 8.99..9.01 = " ++ at9.asCompileString);
-			h.expect(f, (three.size == 1) and: { three[0][1].asString == "3" } and: { (three[0][0] - want).abs < 1e-15 },
-				"'3' at % (want %) in %".format(three.collect({|e| e[0].asStringPrec(17) }), want.asStringPrec(17), three.asCompileString));
+			h.expect(f, (three.size == 1) and: { three[0][1].asString == "3" } and: { (three[0][0] - 10).abs < 1e-15 },
+				"'3' at % (want 10) in %".format(three.collect({|e| e[0].asStringPrec(17) }), three.asCompileString));
 			f
 		}
 	),
