@@ -585,4 +585,101 @@ TestI8THarmony : UnitTest {
 		this.assertEquals(r.voices.size, 3, "a complete result is still returned");
 		this.assertEquals(r.voices[0].size, 11, "every step has notes");
 	}
+
+	// ------------------------------------------------------------ R14 refusal from the option sizes (plan §3.2)
+
+	// a counterpoint whose generated cantus is refused is refused too: nil and a warning, no error.
+	// Before: the nested cantus run returned nil and prPrepare sent it `voices` ("'voices' not understood").
+	test_R14_refusedGeneratedCantusIsRefusedQuietly {
+		[\phrase, \live].do {|mode|
+			var res, err;
+			#res, err = I8TGuard.run({ this.withLimits((maxTuples: 10), { I8THarmony.counterpoint(nil, 2, length: 8, seed: 3, mode: mode) }) });
+			this.assert(err.isNil and: { res.isNil }, "%: refused quietly (% %)".format(mode, res.class, err !? { err.errorString }));
+		};
+		this.assertEquals(this.withLimits((maxTuples: 10), { I8THarmony.plan(\counterpoint, (length: 8, seed: 3)) })[\rule], \cantus, "plan names the cantus");
+	}
+
+	// plan() gives the sizes before anything is built, and the build checks exactly U raw verticals
+	test_R14_planGivesTheBuildSizeBeforeBuilding {
+		this.withLimits((timeBudget: 1e6), {
+			[
+				[\counterpoint, (melody: fux, voices: 3, seed: 2)],
+				[\counterpoint, (melody: fux, voices: 4, cantus: \middle, seed: 2)],
+				[\counterpoint, (melody: major, voices: 4, strictness: 0, seed: 2)],
+				[\voicelead, (chords: [C(0, \m), C(5, \m), C(7, \M7), C(8, \M), C(2, \dim), C(7, \M), C(0, \m)], voices: 4, seed: 2)],
+				[\harmonize, (melody: "E D C D E E E D D E G G E D C", voices: 4, seed: 2)],
+				[\cantus, (length: 9, seed: 2)]
+			].do {|x|
+				var p = I8THarmony.plan(x[0], x[1]), r = I8THarmony.run(x[0], x[1].copy);
+				var label = "% %v".format(x[0], x[1][\voices]);
+				this.assertEquals(p[\refused], false, "%: not refused".format(label));
+				this.assertEquals(p[\sizes].sum, p[\U], "%: U is the sum of the step sizes".format(label));
+				this.assert(r.relaxed.isEmpty, "%: nothing relaxed (one level built)".format(label));
+				this.assertEquals(r.ctx[\units][\unary], p[\U], "%: the build checked U raw verticals".format(label));
+			};
+		});
+	}
+
+	// each rule just under and just over its limit, through plan() and the call itself
+	test_R14_refusalRulesAtTheirLimits {
+		var p = I8THarmony.plan(\counterpoint, (melody: fux, voices: 3, seed: 1));
+		var big = p[\sizes].maxItem, u = p[\U], steps = p[\sizes].size;
+		var minWork = (steps - 1) * (I8THarmony.minCandidates.squared + (I8THarmony.beamWidth * I8THarmony.minCandidates));
+		// mustRun false: rule 3 only bounds the smallest search; at exactly that budget the search may
+		// still need relaxing, which the budget then refuses (no error either way)
+		var at = {|limits, rule, label, mustRun = true|
+			var q, r, err;
+			q = this.withLimits(limits, { I8THarmony.plan(\counterpoint, (melody: fux, voices: 3, seed: 1)) });
+			this.assertEquals(q[\rule], rule, "%: plan rule % (%)".format(label, rule, q[\rule]));
+			#r, err = I8TGuard.run({ this.withLimits(limits.copy.put(\timeBudget, 1e6), { I8THarmony.counterpoint(fux, 3, seed: 1) }) });
+			this.assert(err.isNil, "%: no error (%)".format(label, err !? { err.errorString }));
+			if( rule.notNil ) {
+				this.assert(r.isNil, "%: refused, nil (%)".format(label, r.class));
+			};
+			if( rule.isNil and: { mustRun } ) {
+				this.assert(r.notNil, "%: runs".format(label));
+				r !? { this.assertEquals(r.ctx[\units][\unary], u, "%: unary == U".format(label)) };
+			};
+		};
+		this.assertEquals(p[\rule], nil, "default limits: not refused");
+		at.((maxTuples: big), nil, "rule 1 at maxTuples = largest step %".format(big));
+		at.((maxTuples: big - 1), 1, "rule 1 one below");
+		at.((maxBuild: u), nil, "rule 2 at maxBuild = U %".format(u));
+		at.((maxBuild: u - 1), 2, "rule 2 one below");
+		at.((maxWork: minWork), nil, "rule 3 at maxWork = % (the smallest search)".format(minWork), false);
+		at.((maxWork: minWork - 1), 3, "rule 3 one below");
+	}
+
+	// the refusals of the plan's edge battery (plan §3.2 table): 132 steps with 4 voices is over
+	// maxBuild (rule 2), with 2 voices it fits; the wide-range strictness-0 request is rule 1
+	test_R14_edgeRequestsRefusedByTheRightRule {
+		var long = {|n| (fux ++ " ").dup(n).join.stripWhiteSpace };
+		var wide = [[-24, 12], [-12, 24], [0, 36], [12, 48]];
+		var t0 = Main.elapsedTime, p;
+		p = I8THarmony.plan(\counterpoint, (melody: long.(12), voices: 4, seed: 0));
+		this.assertEquals(p[\rule], 2, "132 steps, 4 voices: rule 2 (U %)".format(p[\U]));
+		this.assert(p[\U] > I8THarmony.maxBuild, "its U is over maxBuild");
+		this.assertEquals(I8THarmony.plan(\counterpoint, (melody: long.(12), voices: 2, seed: 0))[\rule], nil, "132 steps, 2 voices: fits");
+		this.assertEquals(I8THarmony.plan(\counterpoint, (melody: long.(6), voices: 4, seed: 0))[\rule], nil, "66 steps, 4 voices: fits");
+		this.assertEquals(I8THarmony.plan(\counterpoint, (melody: fux, voices: 4, strictness: 0, ranges: wide, seed: 0))[\rule], 1, "wide ranges, strictness 0: rule 1");
+		this.assertEquals(I8THarmony.plan(\counterpoint, (melody: fux, voices: 4, ranges: wide, seed: 0))[\rule], 2, "wide ranges, strictness 1: rule 2");
+		this.assert((Main.elapsedTime - t0) < 2, "five plans without building (% s)".format((Main.elapsedTime - t0).round(0.01)));
+	}
+
+	// maxBuild is shared by the relaxation levels: the impossible request builds at several levels,
+	// and under a maxBuild that covers only some of them it stops (nil, a warning) inside the budget
+	test_R14_relaxationLevelsShareTheBuildBudget {
+		var full = this.withLimits((timeBudget: 1e6), { I8THarmony.counterpoint(fux, 2, ranges: [[9, 9]], seed: 1) });
+		var first = I8THarmony.plan(\counterpoint, (melody: fux, voices: 2, ranges: [[9, 9]], seed: 1))[\U];
+		var total = full.ctx[\units][\unary];
+		this.assert(total > first, "several levels built (% > %)".format(total, first));
+		[total, total - 1, first].do {|b|
+			var r, err;
+			#r, err = I8TGuard.run({ this.withLimits((timeBudget: 1e6, maxBuild: b), { I8THarmony.counterpoint(fux, 2, ranges: [[9, 9]], seed: 1) }) });
+			this.assert(err.isNil, "maxBuild %: no error (%)".format(b, err !? { err.errorString }));
+			if( b == total ) { this.assert(r.notNil, "maxBuild % (all levels): a result".format(b)) } {
+				this.assert(r.isNil, "maxBuild %: stopped before a level it cannot cover (%)".format(b, r.class));
+			};
+		};
+	}
 }

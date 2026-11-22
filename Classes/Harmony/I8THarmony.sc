@@ -26,8 +26,13 @@
 // far) a strict solution is always found if one exists. If none exists, hard rules are relaxed
 // into heavy penalties tier by tier (with a warning) and the best attempt is returned.
 // Bounds (R14 / R34; plan PLAN-i8t-harmony-bounded-2026-11-21 §3.1):
-//   - refusal: a request with more than maxTuples raw verticals at a step is refused before they
-//     are built, with a warning, and returns nil (phrase and live mode; it never throws);
+//   - refusal (plan §3.2): the voice options of every step are listed first, and from their sizes
+//     alone (n[t] = raw verticals at step t, U = sum of n[t]) a request is refused before anything
+//     is built when (1) some n[t] > maxTuples, (2) U > maxBuild, or (3) (steps - 1) *
+//     (minCandidates^2 + beamWidth * minCandidates) > maxWork. maxBuild, like maxWork, is a budget
+//     for the whole request: a relaxation level is checked against what the earlier ones left.
+//     A refusal warns (naming the rule and the numbers) and returns nil, in phrase and live mode;
+//     it never throws. I8THarmony.plan(kind, args) gives the sizes and the verdict without building;
 //   - planned work limit, so the same seed gives the same result under any load. Candidate
 //     building drops the soft range / scale extensions of a step whose raw verticals exceed
 //     softShare / steps (prReducedOptions). Before the search starts, prPlan picks the cap K
@@ -65,6 +70,9 @@ I8THarmony {
 	// raw verticals per request above which prReducedOptions drops soft extensions (divided by the steps).
 	// Its own constant so that changing maxWork never changes which candidates exist (= maxWork / 4 before).
 	classvar <>softShare = 50000;
+	// raw verticals per request (all relaxation levels), checked from the option sizes before anything
+	// is built (refusal rule 2, plan §3.2). ASSUMED (FB Q3 open): the plan's 120000.
+	classvar <>maxBuild = 120000;
 	classvar idCounter = 0;
 
 	*initClass {
@@ -535,6 +543,7 @@ I8THarmony {
 		args = args.copy;
 		args[\seed] = seed;
 		job = this.prPrepare(kind, args, rng);
+		if( job.isNil ) { ^nil }; // refused while preparing (a generated cantus), already warned
 
 		if( args[\mode] == \live ) {
 			result = I8THarmonyLive.newFrom(job, args, seed, rng);
@@ -546,9 +555,28 @@ I8THarmony {
 		^result;
 	}
 
-	// build the context and the candidate generator for a kind
+	// The sizes of a request, without building or searching it (plan §3.2): `args` as for the engine
+	// call of `kind` (counterpoint: (melody:, voices:, ...)). Returns
+	//   (sizes: raw verticals per step, U: their sum, refused: Boolean, rule: nil | 1 | 2 | 3 | \cantus, check:)
+	// for the request as given (no relaxation). A counterpoint without a melody generates its cantus
+	// first (a small search of its own, as the call does); \cantus means that one was refused.
+	*plan {|kind, args|
+		var seed, rng, job, opts, refusal;
+		args = (args ? ()).copy;
+		seed = args[\seed] ?? { 1000000.rand };
+		rng = Routine({ loop { 1.0.rand.yield } }).randSeed_(seed);
+		args[\seed] = seed;
+		job = this.prPrepare(kind, args, rng);
+		if( job.isNil ) { ^(sizes: nil, U: nil, refused: true, rule: \cantus) };
+		opts = job[\options].value(job[\ctx]);
+		refusal = this.prCheckSizes(job[\ctx], opts);
+		^(sizes: job[\ctx][\sizeCheck][\sizes], U: job[\ctx][\sizeCheck][\U], refused: refusal.notNil,
+			rule: refusal !? { refusal[\rule] }, check: job[\ctx][\sizeCheck]);
+	}
+
+	// build the context and the voice-option function (prVoiceOptions / prChordOptions) for a kind
 	*prPrepare {|kind, args, rng|
-		var s, k, events, steps, nv, c, info, melody, ranges, ctx, metas, keep, generator, final, gen;
+		var s, k, events, steps, nv, c, info, melody, ranges, ctx, metas, keep, options, final, gen;
 
 		nv = (args[\voices] ? 2).asInteger;
 
@@ -569,7 +597,7 @@ I8THarmony {
 			ctx[\tonic] = info[\root];
 			// the scale step above the final (a semitone in phrygian)
 			ctx[\supertonic] = info[\root] + info[\degrees].select(_ > 0).minItem;
-			generator = { |ctx| this.prVoiceCands(ctx, nil, nil) };
+			options = { |ctx| this.prVoiceOptions(ctx, nil) };
 		}
 		{ kind == \voicelead } {
 			nv = nv.clip(2, 4);
@@ -579,7 +607,7 @@ I8THarmony {
 			metas = this.prChordMetas(events[keep].collect(_[\val]), nv);
 			ranges = this.prRanges(args[\ranges], nv, nil, nil, \voicelead);
 			ctx = this.prContext(\voicelead, steps, nv, nil, ranges, nil, false, args[\rules], args[\strictness] ? 1, nil);
-			generator = { |ctx| this.prChordCands(ctx, metas, nil) };
+			options = { |ctx| this.prChordOptions(ctx, metas, nil) };
 		}
 		{
 			// counterpoint / harmonize
@@ -589,6 +617,8 @@ I8THarmony {
 					length: args[\length], scale: args[\scale], key: args[\key], context: args[\context],
 					seed: (rng.next * 1000000).floor.asInteger
 				));
+				// the cantus was refused (already warned): so is this request (run and the live mode return nil)
+				if( melody.isNil ) { ^nil };
 				args[\generatedCantus] = melody.voices[0];
 				args[\scale] = args[\scale] ?? { melody.scale[\name] };
 				events = melody.voices[0].collect {|n| (val: n, duration: 1) };
@@ -617,13 +647,13 @@ I8THarmony {
 			ctx = this.prContext(kind, steps, nv, c, ranges, info, args[\ficta] != false, args[\rules], args[\strictness] ? 1, melody);
 			if( kind == \harmonize ) {
 				gen = this.prTriads(ctx);
-				generator = { |ctx| this.prChordCands(ctx, nil, gen) };
+				options = { |ctx| this.prChordOptions(ctx, nil, gen) };
 			} {
-				generator = { |ctx| this.prVoiceCands(ctx, melody, nil) };
+				options = { |ctx| this.prVoiceOptions(ctx, melody) };
 			};
 		};
 
-		^(kind: kind, ctx: ctx, generator: generator, events: events, keep: keep,
+		^(kind: kind, ctx: ctx, options: options, events: events, keep: keep,
 			steps: steps, nv: nv, cantus: c, scale: info, melody: melody);
 	}
 
@@ -753,34 +783,34 @@ I8THarmony {
 	// solve with relaxation. Returns (path:, cost:, relaxed:, strictModes:), or nil when the
 	// request is refused as too large (R14: a warning, never an error in the live session)
 	*prSolve {|job, rng|
-		var ctx = job[\ctx], strict = ctx[\modes].copy, relaxed = List.new, found, cands, levels, stop = false;
+		var ctx = job[\ctx], strict = ctx[\modes].copy, relaxed = List.new, found, cands, levels, opts, stop = false;
 		levels = [[], tiers[2], tiers[1], tiers[0], strict.keys.asArray];
 		ctx[\deadline] = Main.elapsedTime + timeBudget;
-		ctx[\oversized] = nil;
-		ctx[\overWork] = nil;
+		ctx[\refusal] = nil;
 		levels.do {|level, li|
 			if( found.isNil and: { stop.not } ) {
 				relaxed.addAll(this.prDemote(ctx[\modes], level));
-				cands = job[\generator].value(ctx);
-				case
-				{ ctx[\oversized].notNil } {
-					// refuse up front: the request as given (li == 0), or a relaxation that would be
+				opts = job[\options].value(ctx);
+				// refuse up front, from the option sizes: the request as given (li == 0), or a relaxation that would be
+				ctx[\refusal] = this.prCheckSizes(ctx, opts);
+				if( ctx[\refusal].notNil ) {
 					stop = true;
 					if( li == 0 ) { ^this.prRefuse(ctx) };
-				}
-				{ cands.every(_.notEmpty) } {
-					found = this.prSearch(ctx, cands, rng);
-					// the work budget left cannot cover even the smallest search of this level
-					if( ctx[\overWork].notNil ) {
-						stop = true;
-						if( li == 0 ) { ^this.prRefuseWork(ctx) };
+				} {
+					cands = this.prBuild(ctx, opts);
+					if( cands.every(_.notEmpty) ) {
+						found = this.prSearch(ctx, cands, rng);
+						// the work budget left cannot cover the smallest search of these candidates
+						if( ctx[\refusal].notNil ) {
+							stop = true;
+							if( li == 0 ) { ^this.prRefuse(ctx) };
+						};
 					};
 				};
 			};
 		};
 		if( found.isNil ) {
-			if( ctx[\oversized].notNil ) { ^this.prRefuse(ctx, "no strict result, and relaxing the rules further") };
-			if( ctx[\overWork].notNil ) { ^this.prRefuseWork(ctx, "no strict result, and relaxing the rules further") };
+			if( ctx[\refusal].notNil ) { ^this.prRefuse(ctx, "no strict result, and relaxing the rules further") };
 			Error("I8THarmony: no candidates at some step (check ranges / chords)").throw;
 		};
 		if( relaxed.notEmpty ) {
@@ -794,13 +824,18 @@ I8THarmony {
 
 	// ---------------------------------------------------------------- candidates
 
-	// counterpoint / cantus: every combination of scale notes in range, melody fixed
-	*prVoiceCands {|ctx, melody, unused|
+	// Candidates are made in two passes (plan §3.2): the voice options of every step first (cheap:
+	// a range filtered by scale or chord), checked against the three refusal rules from their sizes
+	// alone (prCheckSizes), and only then built (prBuild: every raw vertical, through prUnary).
+	// An option set is [voice options (one list of pitches per voice), chord meta or nil]; each step
+	// has a list of them (one for counterpoint and cantus, one per chord choice for harmonize).
+
+	// counterpoint / cantus: the scale notes in range per voice, melody fixed
+	*prVoiceOptions {|ctx, melody|
 		var modes = ctx[\modes], nv = ctx[\nv], c = ctx[\cantus], last = ctx[\steps] - 1;
 		var hardRange = modes[\range] == \hard, hardDiatonic = modes[\diatonic] == \hard;
-		var hardCrossing = modes[\crossing] == \hard;
 		^ctx[\steps].collect {|t|
-			var options = this.prReducedOptions(ctx, {|widen, inScale|
+			[[this.prReducedOptions(ctx, {|widen, inScale|
 				nv.collect {|v|
 					var r = ctx[\ranges][v], lo = r[0], hi = r[1];
 					if( v == c ) { [melody[t]] } {
@@ -811,21 +846,17 @@ I8THarmony {
 						}
 					}
 				}
-			}, hardRange.not, hardDiatonic.not);
-			this.prTuples(ctx, options, t, nil, hardCrossing);
+			}, hardRange.not, hardDiatonic.not), nil]]
 		};
 	}
 
-	// voicelead / harmonize: chord tones in range for each chord option
-	*prChordCands {|ctx, metas, triadsFor|
+	// voicelead / harmonize: chord tones in range, for each chord option
+	*prChordOptions {|ctx, metas, triadsFor|
 		var modes = ctx[\modes], nv = ctx[\nv], c = ctx[\cantus];
 		var hardRange = modes[\range] == \hard, hardChord = modes[\chordTones] == \hard;
-		var hardCrossing = modes[\crossing] == \hard;
 		^ctx[\steps].collect {|t|
-			var list = List.new;
-			var options = metas.notNil.if({ [metas[t]] }, { triadsFor.value(t) });
-			options.do {|meta|
-				var voiceOptions = this.prReducedOptions(ctx, {|widen, inChord|
+			metas.notNil.if({ [metas[t]] }, { triadsFor.value(t) }).collect {|meta|
+				[this.prReducedOptions(ctx, {|widen, inChord|
 					nv.collect {|v|
 						var r = ctx[\ranges][v], lo = r[0], hi = r[1];
 						if( v == c ) { [ctx[\melody][t]] } {
@@ -833,10 +864,44 @@ I8THarmony {
 							(lo..hi).select {|p| inChord.not or: { meta[\pcs].includes(p % 12) } }
 						}
 					}
-				}, hardRange.not, hardChord.not);
-				list.addAll(this.prTuples(ctx, voiceOptions, t, meta, hardCrossing));
-			};
-			list.asArray;
+				}, hardRange.not, hardChord.not), meta]
+			}
+		};
+	}
+
+	// raw verticals per step: n_t = sum over the option sets of the product of the voice option sizes
+	*prSizes {|opts|
+		^opts.collect {|sets| sets.collect {|set| set[0].inject(1) {|acc, o| acc * o.size } }.sum }
+	}
+
+	// the three refusal rules (plan §3.2), from the option sizes alone, before anything is built.
+	// Returns nil (go ahead) or the refusal (rule: 1 | 2 | 3, and its numbers). maxBuild and maxWork
+	// are budgets for the whole request: a relaxation level is checked against what the earlier
+	// levels left (ctx[\units]).
+	//   1. one step has more than maxTuples raw verticals;
+	//   2. all steps together have more than what is left of maxBuild;
+	//   3. even the smallest search (minCandidates per step) needs more than what is left of maxWork.
+	*prCheckSizes {|ctx, opts|
+		var sizes = this.prSizes(opts), units = ctx[\units], big = sizes.maxItem ? 0;
+		var u = sizes.sum, buildLeft = maxBuild - units[\unary], workLeft = maxWork - (units[\pair] + units[\hist]);
+		var minWork = (sizes.size - 1).max(0) * (minCandidates.squared + (beamWidth * minCandidates));
+		var info = (sizes: sizes, U: u, step: sizes.indexOf(big), largest: big, buildLeft: buildLeft, workLeft: workLeft, minWork: minWork);
+		ctx[\sizeCheck] = info;
+		^case
+		{ big > maxTuples } { info.put(\rule, 1) }
+		{ u > buildLeft } { info.put(\rule, 2) }
+		{ minWork > workLeft } { info.put(\rule, 3) }
+		{ nil };
+	}
+
+	// build the candidates of every step: each raw vertical once, kept when it passes the hard
+	// single-step rules (prUnary), as [notes, meta, one-step cost]
+	*prBuild {|ctx, opts|
+		var ordered = ctx[\modes][\crossing] == \hard;
+		^opts.collect {|sets, t|
+			var list = List.new;
+			sets.do {|set| list.addAll(this.prTuples(ctx, set[0], t, set[1], ordered)) };
+			list.asArray
 		};
 	}
 
@@ -864,9 +929,7 @@ I8THarmony {
 	}
 
 	*prTuples {|ctx, options, t, meta, ordered|
-		var out = List.new, n = options.inject(1) {|acc, o| acc * o.size };
-		// R14: refuse before building them (allTuples + prUnary on each is what took minutes)
-		if( n > maxTuples ) { ctx[\oversized] = max(ctx[\oversized] ? 0, n); ^[] };
+		var out = List.new;
 		options.allTuples.do {|notes|
 			var u;
 			ctx[\units][\unary] = ctx[\units][\unary] + 1; // every raw vertical is one unit (sum = n)
@@ -911,19 +974,19 @@ I8THarmony {
 
 	// ---------------------------------------------------------------- search
 
-	// refuse an oversized request (R14): fewer voices, narrower ranges or a higher strictness.
-	// Warns and returns nil (crash-proofing: a refusal never throws into the live session).
+	// refuse a request that is too large (R14, plan §3.2): fewer voices, narrower ranges or a higher
+	// strictness. ctx[\refusal] names the rule (1, 2, 3 from prCheckSizes; \plan when the planned
+	// search does not fit what is left of maxWork). Warns and returns nil (crash-proofing: a refusal
+	// never throws into the live session).
 	*prRefuse {|ctx, what = "the request"|
-		"I8THarmony: % is too large: % candidate verticals at one step (limit I8THarmony.maxTuples = %). Use fewer voices, narrower ranges or a higher strictness. Nothing was changed.".format(
-			what, ctx[\oversized], maxTuples).warn;
-		^nil
-	}
-
-	// the work budget left cannot cover the smallest search (ctx[\overWork] holds the plan)
-	*prRefuseWork {|ctx, what = "the request"|
-		var p = ctx[\overWork];
-		"I8THarmony: % is too large: % steps need at least % rule evaluations, % are left of the limit (I8THarmony.maxWork = %). Use fewer notes or voices, or a higher strictness. Nothing was changed.".format(
-			what, p[\sizes].size, p[\bound], p[\budget], maxWork).warn;
+		var r = ctx[\refusal], p = r[\plan], why;
+		why = switch(r[\rule],
+			1, { "% candidate verticals at step % (rule 1: limit I8THarmony.maxTuples = % per step)".format(r[\largest], r[\step], maxTuples) },
+			2, { "% candidate verticals in all, the largest step % (rule 2: % left of I8THarmony.maxBuild = %)".format(r[\U], r[\largest], r[\buildLeft], maxBuild) },
+			3, { "% steps need at least % rule evaluations (rule 3: % left of I8THarmony.maxWork = %)".format(r[\sizes].size, r[\minWork], r[\workLeft], maxWork) },
+			{ "% steps need at least % rule evaluations (% left of I8THarmony.maxWork = %)".format(p[\sizes].size, p[\bound], p[\budget], maxWork) }
+		);
+		"I8THarmony: % is too large: %. Use fewer notes or voices, narrower ranges or a higher strictness. Nothing was changed.".format(what, why).warn;
 		^nil
 	}
 
@@ -948,14 +1011,14 @@ I8THarmony {
 	}
 
 	// R14 beam search with the planned cap. Returns [path (Array of candidates), cost], or nil if no
-	// path keeps all hard rules, or nil with ctx[\overWork] set when the work budget left cannot
+	// path keeps all hard rules, or nil with ctx[\refusal] set (rule \plan) when the work budget left cannot
 	// cover the smallest search.
 	*prSearch {|ctx, cands, rng|
 		var units = ctx[\units], used = units[\pair] + units[\hist], plan, found, retry;
 		var sizes = cands.collect(_.size);
 		plan = this.prPlan(sizes, maxWork - used, minCandidates, maxCandidates, beamWidth);
 		ctx[\plan] = plan;
-		if( plan[\fits].not ) { ctx[\overWork] = plan; ^nil };
+		if( plan[\fits].not ) { ctx[\refusal] = (rule: \plan, plan: plan); ^nil };
 		found = this.prBeam(ctx, cands, rng, plan[\cap]);
 		// guard: pruning may have dropped the only paths that keep the hard rules. Re-plan once with
 		// a cap up to twice as large, inside what is left of the budget (counts only: deterministic).
