@@ -47,9 +47,9 @@ TestI8TParser : UnitTest {
 		var evs = {|str| I8TParser.parse(str)[0] };
 		var amps = {|str| evs.(str).collect {|e| e.amplitude } };
 		this.assertEquals(this.vals("mixolydian"), ["mixolydian"], "x inside a word is a letter");
-		this.assertEquals(this.vals("kickDeep fx lpf"), ["kickDeep", "fx", "lpf"], "p/f/x inside names are letters");
+		this.assertEquals(this.vals("kickDeep lpf"), ["kickDeep", "lpf"], "p/f/x inside names are letters");
 		this.assertEquals(amps.("kickDeep").first, 0.5, "no piano/forte read from a name (default amp)");
-		this.assertEquals(this.vals("fx2 x2"), ["f", "f"], "fx2 is f twice; a bare x2 is dropped (see test_bareOperatorStep)");
+		this.assertEquals(this.vals("fx2 x2 1"), ["1"], "fx2 and x2 are bare operator steps, dropped (W2, see test_W2_mixedBareStepsDropped)");
 		this.assertEquals(this.vals("1x2 3"), ["1", "1", "3"], "x after a digit repeats");
 		this.assertEquals(this.vals("(1 2)x2"), ["1", "2", "1", "2"], "x after ) repeats the group");
 		this.assertEquals(this.vals("1xx"), ["1", "1"], "a run started after a digit");
@@ -83,11 +83,11 @@ TestI8TParser : UnitTest {
 		};
 		this.assert(evs.("rx2").every {|e| e.val.asString == "r" }, "rx2 is silent");
 		// true words stay whole, at the default amplitude (the intended R13 change)
-		["mixolydian", "kickDeep", "lpf", "fx", "pfx", "Expected", "Drift", "off", "-rf", "i.g.amp", "f#m", "fp3"].do {|w|
+		// (fx, pfx, fp3 were here: only operator letters, so they are bare steps now, W2)
+		["mixolydian", "kickDeep", "lpf", "Expected", "Drift", "off", "-rf", "i.g.amp", "f#m"].do {|w|
 			this.assertEquals(this.vals(w), [w], "% is one value".format(w));
 			this.assertEquals(amps.(w), [0.5], "% has no dynamic".format(w));
 		};
-		this.assertEquals(this.vals("c f g"), ["c", "f", "g"], "a lone f is a step");
 		// the mask characters are invisible: raw \x10-\x13 in the input come back unchanged
 		this.assertEquals(this.vals("1" ++ c10 ++ " 2"), ["1" ++ c10, "2"], "0x10 stays 0x10");
 		this.assertEquals(this.vals("C" ++ c12), ["C" ++ c12], "0x12 stays 0x12");
@@ -103,7 +103,7 @@ TestI8TParser : UnitTest {
 			["1 x 1 x", ["1", "1"]], ["x x x", []], ["% x%", []], ["1 p 2 pp 3 ff", ["1", "2", "3"]]].do {|row|
 			this.assertEquals(this.vals(row[0]), row[1], "% as on 605d930".format(row[0]));
 		};
-		this.assertEquals(this.vals("c f g"), ["c", "f", "g"], "a single f is the note f");
+		this.assertEquals(this.vals("c f g"), ["c", "g"], "a lone f is a bare forte, dropped as on 605d930 (W2)");
 		n0 = I8TParser.bareWarnCount;
 		I8TParser.parse("0 2 x2 4 p");
 		this.assertEquals(I8TParser.bareWarnCount, n0 + 1, "one warning for the pattern");
@@ -187,5 +187,106 @@ TestI8TParser : UnitTest {
 		this.assertEquals(vals.keep(3), [2.0, 2.5, 4.0], "0, 0.5 and 2 move by 2");
 		this.assertEquals(vals[3].asString, "r", "rests stay");
 		this.assertEquals(vals[4], "C", "note names stay (unchanged behaviour)");
+	}
+
+	// ------------------------------------------------------------ W2 / W3 / W10 (review REJECT of 5ddace2)
+	// the parse of `str` under the 605d930 step rule (no R13 masking): the oracle for the forms that
+	// must keep their base meaning
+	baseParse {|str|
+		var res;
+		I8TParser.baseStepRule = true;
+		res = I8TParser.parse(str);
+		I8TParser.baseStepRule = false;
+		^res
+	}
+
+	canon {|x|
+		^case
+		{ x.isKindOf(Dictionary) } {
+			"(" ++ x.keys.asArray.collect(_.asString).sort.reject {|k| k == "idx" }.collect {|k|
+				k ++ ":" ++ this.canon(x[x.keys.detect {|kk| kk.asString == k }])
+			}.join(",") ++ ")"
+		}
+		{ x.isString } { x.asCompileString }
+		{ x.isKindOf(SequenceableCollection) } { "[" ++ x.asArray.collect {|e| this.canon(e) }.join(",") ++ "]" }
+		{ x.asCompileString }
+	}
+
+	// R1 / W2: a step of operator text only (mixed runs too) is dropped as on 605d930, one warning
+	// for the pattern. On 5ddace2 "0 px2 4" played 0 p p 4.
+	test_W2_mixedBareStepsDropped {
+		var n0;
+		["px2", "ppx3", "x2p", "xp", "pf", "pfx", "fx2", "f", "f2", "fp", "x2ff", "ffx3", "pxx", "ff", "x2"].do {|b|
+			this.assertEquals(this.vals("0 % 4".format(b)), ["0", "4"], "\"0 % 4\" = 0 4 (bare step dropped)".format(b));
+			this.assertEquals(this.vals(b), [], "\"%\" alone = nothing".format(b));
+			this.assertEquals(this.vals("(0 % 4)".format(b)), ["0", "4"], "inside a group too (%)".format(b));
+		};
+		["f?0.5", "0 f?0.5 4", "p|2", "x2?0.5"].do {|str|
+			this.assertEquals(this.canon(I8TParser.parse(str)[0]), this.canon(this.baseParse(str)[0]), "% as on 605d930".format(str));
+		};
+		n0 = I8TParser.bareWarnCount;
+		I8TParser.parse("0 px2 4 xp pf");
+		this.assertEquals(I8TParser.bareWarnCount, n0 + 1, "one warning for the pattern");
+		this.assertEquals(I8TParser.lastBareWarning,
+			"INSTRUMENT: 'px2', 'xp', 'pf' in \"0 px2 4 xp pf\" is not a step (an operator needs a value before it): ignored",
+			"the warning names every bare step");
+	}
+
+	// R2 / W3 / W10: a complete musical value keeps both its pitch and its operator, as on 605d930.
+	// The whole class: lower-case notes and romans, applied and suffixed romans, double
+	// accidentals, comma chords. On 5ddace2 these became one value (playing C) at amp 0.5.
+	// Expected values measured on 25e98a1 (base dump x_25e98a1.tsv, 2026-11-21).
+	test_W3_musicalValueKeepsOperator {
+		var evs = {|str| I8TParser.parse(str)[0] };
+		[["iip", "ii", 0.1], ["ivp", "iv", 0.1], ["viip", "vii", 0.1], ["cmp", "cm", 0.1], ["amp", "am", 0.1],
+			["dp", "d", 0.1], ["gp", "g", 0.1], ["ap", "a", 0.1], ["ef", "e", 0.9], ["ebp", "eb", 0.1], ["bbp", "bb", 0.1],
+			["V7/Vp", "V7/V", 0.1], ["viiop", "viio", 0.1], ["V+p", "V+", 0.1], ["bbVIIp", "bbVII", 0.1], ["6bbp", "6bb", 0.1],
+			["C,E,Gp", "C,E,G", 0.1], ["c,e,gp", "c,e,g", 0.1], ["I^1p", "I^1", 0.1], ["viio7/iip", "viio7/ii", 0.1],
+			["Dp", "D", 0.1], ["Ebff", "Eb", 0.9], ["iiff", "ii", 0.9], ["F#p", "F#", 0.1], ["3f", "3", 0.9]].do {|row|
+			var e = evs.(row[0]);
+			this.assertEquals(e.collect {|x| x.val.asString }, [row[1]], "% keeps the value %".format(row[0], row[1]));
+			this.assertEquals(e.collect {|x| x.amplitude.asFloat.round(0.001) }, [row[2]], "% keeps its dynamic".format(row[0]));
+		};
+		// f#p: the base dropped it (a step starting with f); its value is the note f# (W13 makes it F#)
+		this.assertEquals(evs.("f#p").collect {|x| [x.val.asString, x.amplitude.asFloat.round(0.001)] }, [["f#", 0.1]], "f#p = f# piano");
+		[["iix2", "ii"], ["V7/Vx2", "V7/V"], ["C,E,Gx2", "C,E,G"], ["6bbx2", "6bb"], ["Dx2", "D"], ["IVx", "IV", 1]].do {|row|
+			this.assertEquals(this.vals(row[0]), row[1] ! (row[2] ? 2), "% repeats".format(row[0]));
+		};
+		// a name is not a musical value: it stays whole (R39); a dynamic on it is written (kick)ff
+		["kickff", "clap", "clapx2", "kickx2", "camp", "kickDeep", "lpf"].do {|w|
+			this.assertEquals(this.vals(w), [w], "% is one word".format(w));
+			this.assertEquals(evs.(w).collect {|x| x.amplitude.asFloat }, [0.5], "% has no dynamic".format(w));
+		};
+		this.assertEquals(evs.("(kick)ff").collect {|x| [x.val.asString, x.amplitude.asFloat.round(0.001)] }, [["kick", 0.9]], "(kick)ff");
+		this.assertEquals(this.vals("(clap)x2"), ["clap", "clap"], "(clap)x2");
+		this.assertEquals(this.vals("4x4kick"), ["4x4kick"], "L3: after a digit only when the rest is operator text");
+	}
+
+	// W10 / spec T2: the step matrix (spec 6.1, matrix.py) restricted to the musical value classes.
+	// Every cell must parse exactly as under the 605d930 step rule: values x tails x contexts.
+	// (Words, and steps starting with a lone f, are the intended R13 / R38 classes, not here.)
+	test_W10_stepMatrixMusicalValuesAsBase {
+		var values = ["1", "10", "1.5", "-3", "0", "2b", "3#", "6bb", "r", "C", "Eb", "F#", "C4", "F", "D", "A",
+			"c", "eb", "c4", "d", "a", "e", "g", "b", "bb", "Am", "Cmaj7", "C#m7", "Dsus4", "F#m", "am", "cm", "c#m7", "dm",
+			"IV", "V7", "bVII", "bbVII", "I", "V7/V", "IVmaj7", "V+", "I^1", "ii", "iv", "vi", "vii", "iio", "viio", "v7/v",
+			"viio7/ii", "0,4,7", "C,E,G", "c,e,g", "C,Eb,G,Bb", ""];
+		var tails = ["", "p", "pp", "ppp", "f", "ff", "fff", "x", "xx", "x2", "x3", "p2", "f2", "px2", "ppx2", "fx2", "ffx3",
+			"x2p", "x2ff", "xp", "pf", "fp", "pfx", "pxx", ":2", ":1/2", "p:2", "x2:2", ":2p", ":2x2", "?", "?0.5", "?x2", "p?",
+			"|2", "|f", "x2|2", "<", "<<", ">", "p<", "%3/8", "%3/8+2", "p%3/8", "*0.5", "p*0.5"];
+		var ctx = ["%", "0 % 4", "(0 % 4)", "(0 4)x2 % 4"], n = 0, bad = List.new;
+		values.do {|v|
+			tails.do {|t|
+				ctx.do {|c|
+					var str = c.format(v ++ t), a, b, ea, eb;
+					#a, ea = I8TGuard.run({ this.canon(I8TParser.parse(str)[0]) });
+					#b, eb = I8TGuard.run({ this.canon(this.baseParse(str)[0]) });
+					I8TParser.baseStepRule = false;
+					if( ea.notNil ) { a = "ERROR" }; if( eb.notNil ) { b = "ERROR" };
+					n = n + 1;
+					if( a != b ) { bad.add(str) };
+				};
+			};
+		};
+		this.assertEquals(bad.size, 0, "% matrix strings parse as under the base step rule (first differing: %)".format(n, bad.keep(8)));
 	}
 }

@@ -3,6 +3,9 @@ I8TParser {
 	// bare operators met by the current parse (see prMaskValueLetters), and the warnings already
 	// posted at the current logical time
 	classvar bareOps, bareWarned, bareWarnTime, <lastBareWarning, <bareWarnCount = 0;
+	// tests only: true = the 605d930 step rule (no R13 masking), the oracle for the musical-value
+	// cells of the step matrix (TestI8TParser:test_W10_stepMatrixMusicalValuesAsBase)
+	classvar <>baseStepRule = false;
 /*
 
 - [ ] implementar reset
@@ -473,25 +476,24 @@ I8TParser {
 
 	}
 
-	// R13 (Rodrigo, 2026-11-15; R34 minimal-safe): f, p and x are operators right after a digit
-	// or ")", and right after another operator (chains: "1px2", "1ppx2", "1?x2"). Elsewhere a
-	// letter keeps its 605d930 meaning only where that meaning was a value followed by an
-	// operator tail (the rest of the value holds no letter but p/f/x):
-	//   - the tail starts with a repeat count ("x2", "px2"): "rx2", "ax2", "Amx2", "iix2", "2bx2";
-	//   - or the value is a note, chord, roman numeral, rest or altered degree ("Dp", "Ebff",
-	//     "IVx", "C#px2", see prIsOperatorValue).
-	// Anywhere else the letter belongs to the value ("mixolydian", "kickDeep", "lpf", "fx",
-	// "Expected"; a lone "f" in "c f g"; "f#m"). afterBracket: `group` is the operator string
-	// that follows a ")" ("x2" in "(1 2)x2"), so its first character counts as after ")".
+	// R13 / spec 7.2 (Rodrigo R13, R38-R40; W2, W3, W10): a p, f or x is an operator when
+	//   L1 it follows ")" (afterBracket: `group` is the operator text after a ")", "x2" in "(1 2)x2");
+	//   L2 it follows another operator ("1px2", "1?x2");
+	//   L3 the rest of the step is operator text and (a) a digit precedes it ("3f", "1x2"), or
+	//      (b) the text before it is a complete musical value (prIsOperatorValue: "Dp", "iip",
+	//      "V7/Vp", "C,E,Gp", "6bbp", "C#px2", "Dx2").
+	//   L0 a step of operator text only (x2, px2, xp, pf, ff) is a bare step: dropped, one warning.
+	// Anywhere else the letter belongs to the value: words stay whole ("clap", "kickff", "clapx2",
+	// "lpf", "kickDeep", "mixolydian"); a dynamic on a name is written (kick)ff.
 	// Masked letters become \x10-\x12, which no operator matches. A raw \x10-\x13 already in
 	// the input is escaped as \x13 followed by the char + 4, so unmasking gives it back unchanged.
 	*prMaskValueLetters {|group, afterBracket = false|
 		var out = "", prevOp = false, start = 0;
-		// a bare operator step (x, x2, xx, p, pp, ff, fff, "x%"): no value before it. Kept as on
-		// 605d930 (the step is dropped), and reported once by `parse` (coordinator ruling, 2026-11-20,
-		// assumed pending Rodrigo). A single f is the note name f ("c f g", "f2" stay values, the
-		// R13 fix); "fx", "fp3" and other mixed letters are values.
-		if( afterBracket.not and: { "^(x+|p+|ff+)[-0-9./%:*?<>|+]*$".matchRegexp(group) } ) {
+		if( baseStepRule ) { ^group };
+		// a bare operator step: no value before it, only operator text (x, x2, p, pp, ff, and mixed
+		// runs: px2, ppx3, x2p, xp, pf, pfx, fx2, f, f2, "f?0.5"). Kept as on 605d930 (the step is
+		// dropped) and reported once by `parse` (W2, coordinator ruling 2026-11-21).
+		if( afterBracket.not and: { "^[pfx][-pfx0-9./%:*?<>|+]*$".matchRegexp(group) } ) {
 			bareOps = (bareOps ?? { List.new }).add(group);
 			^group
 		};
@@ -500,17 +502,18 @@ I8TParser {
 			if( ":*?|%<> ".includes(c) ) { start = i + 1 };
 			if( "pfx".includes(c) ) {
 				prev = if( i > 0, { group[i - 1] }, { nil });
+				prefix = group.copyRange(start, i - 1);
+				tail = group.copyToEnd(i);
+				// after ")", the operator text ends at the next space (A13), as in the spec model
+				if( afterBracket ) { tail = tail.copyFromStart((tail.detectIndex {|t| (t == $ ) or: { t == $( } } ? tail.size) - 1) };
 				isOp = case
-				{ prev.isNil } { afterBracket }
-				{ prev.isDecDigit or: { prev == $) } } { true }
-				{ prevOp or: { ":*?|%<>".includes(prev) } } { true }
-				{
-					prefix = group.copyRange(start, i - 1);
-					tail = group.copyToEnd(i);
-					tail.every {|t| t.isAlpha.not or: { "pfx".includes(t) } } and: {
-						"^[pf]*x[0-9].*$".matchRegexp(tail) or: { this.prIsOperatorValue(prefix) }
-					}
-				};
+				{ prev.isNil } { afterBracket }                                   // L1 (after ")")
+				{ prev == $) or: { prevOp } or: { ":*?|%<>".includes(prev) } } { true } // L1, L2
+				// L3: the rest of the step is operator text, and (a) a digit precedes it or (b) the
+				// text before it is a complete musical value. No L3c: a counted repeat on a word
+				// ("clapx2") is part of the word (R40); write (clap)x2.
+				{ "^[-pfx0-9:*<>?|%/.+]*$".matchRegexp(tail).not } { false }
+				{ prev.isDecDigit or: { this.prIsOperatorValue(prefix) } };
 				if( isOp.not ) { out = out ++ (16 + "pfx".indexOf(c)).asAscii };
 			};
 			if( isOp or: { "pfx".includes(c).not } ) {
@@ -526,14 +529,25 @@ I8TParser {
 	}
 
 	// (String:matchRegexp: the receiver is the pattern)
-	// a value that took p/f/x without a count on 605d930 and is not a word: a rest, a note or
-	// chord symbol (C, Eb, C#4, Am, Cmaj7), an upper-case roman numeral (IV, bVII, V7) or an
-	// altered degree (2b, 3#)
+	// a complete musical value, which takes p/f/x without a count as on 605d930 (W3/W10: the
+	// whole class, not only upper case): a rest; a number; an altered degree with one or more
+	// accidentals (2b, 6bb); a note or chord symbol in either case (C, eb, C#4, Am, cm, Cmaj7);
+	// a roman numeral in either case with the full I8TScale.parseRoman grammar (iv, viio, V+,
+	// V7/V, bbVII, I^1); or a comma list of those (C,E,G). "iip" = ii piano, "V7/Vp" = V7/V piano.
 	*prIsOperatorValue {|v|
+		if( v.includes($,) ) {
+			^v.split($,).every {|e| e.notEmpty and: { this.prIsOperatorValue(e) } }
+		};
 		^(v == "r")
+		or: { "^[-+]?([0-9]+[.]?[0-9]*|[.][0-9]+)$".matchRegexp(v) }
 		or: { "^[A-G][b#]?(m|M|maj|min|dim|aug|sus)?-?[0-9]*$".matchRegexp(v) }
+		or: { "^[a-g][b#]?-?[0-9]*$".matchRegexp(v) }
+		// lower-case chord symbol: "cmp" = cm piano and "amp" = am piano, as on the base (ASSUMED,
+		// flagged to Rodrigo as a possible flip: delete this line to keep "amp" whole)
+		or: { "^[a-g][b#]?(m|M|maj|min|dim|aug|sus)-?[0-9]*$".matchRegexp(v) }
 		or: { "^[b#]?[IV]+(m|M|maj|dim|aug)?[0-9]*$".matchRegexp(v) }
-		or: { "^[0-9]+[b#]$".matchRegexp(v) }
+		or: { I8TScale.isRoman(v) }
+		or: { "^[0-9]+[b#]+$".matchRegexp(v) }
 	}
 
 	*prUnmaskValueLetters {|str|
