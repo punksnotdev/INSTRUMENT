@@ -325,6 +325,46 @@ TestI8TScale : UnitTest {
 		this.assertEquals(a.midiNotesFor("D,F#,A", \note), [2, 6, 9], "F# inside a comma chord");
 	}
 
+	// oct lane (2026-11-21): the octave after a note name is a signed integer of any length.
+	// Before: "c-1" and "f-1" played C (the '-' broke the name lookup) and "C10" was octave 0
+	// (each digit replaced the octave). c3, c4 and c5 keep their values.
+	test_octave_negativeAndMultiDigit {
+		[["c3", -12], ["c4", 0], ["c5", 12], ["C", 0], ["c-1", -60], ["f-1", -55], ["fb-1", -56], ["f#-1", -54],
+			["Bb-1", -50], ["C10", 72], ["g10", 79], ["C0", -48], ["c-2", -72], ["Eb12", 99]].do {|row|
+			this.assertEquals(I8TScale.parseNote(row[0]), row[1], "parseNote(%) = %".format(row[0], row[1]));
+		};
+		this.assertEquals(I8TScale.parseNote('f-1'), -55, "a Symbol parses the same");
+		this.assertEquals(I8TInstrument.new.parseNote("C10"), 72, "I8TInstrument:parseNote is the same rule");
+	}
+
+	// every name in every octave from -1 to 10 (C-1 .. B#10), and the ends the players accept:
+	// MIDI 0..127 (I8TSynthPlayer:playMidiNote, I8TProxy:playPitches). At the default octave 4
+	// C0 is MIDI 0 and G10 is MIDI 127; B-1 (-1) and G#10 (128) are just outside and are not played.
+	test_octave_sweepAndPlayableEnds {
+		var names = ('Cb': -1, 'C': 0, 'C#': 1, 'Db': 1, 'D': 2, 'D#': 3, 'Eb': 3, 'E': 4, 'E#': 5, 'Fb': 4, 'F': 5,
+			'F#': 6, 'Gb': 6, 'G': 7, 'G#': 8, 'Ab': 8, 'A': 9, 'A#': 10, 'Bb': 10, 'B': 11, 'B#': 12);
+		var bad = List.new, spy, p;
+		(-1..10).do {|oct|
+			names.keysValuesDo {|name, pc|
+				[name.asString, name.asString.toLower].do {|n|
+					var str = n ++ oct, want = pc + ((oct - 4) * 12);
+					if( I8TScale.parseNote(str) != want ) { bad.add([str, I8TScale.parseNote(str), want]) };
+				};
+			};
+		};
+		this.assertEquals(bad.asArray, [], "every name, octaves -1..10");
+		spy = TestI8TScaleSynthSpy.spy;
+		["B-1", "C0", "G10", "G#10"].do {|v| spy.trigger(\note, (val: v, amplitude: 0.5, duration: 1)) };
+		this.assertEquals(this.synthNotes(spy), [0, 127], "SynthPlayer at octave 4: C0 = 0 and G10 = 127 play, B-1 and G#10 do not");
+		spy.log.clear;
+		spy.octave = 5;
+		["c-1", "c-2"].do {|v| spy.trigger(\note, (val: v, amplitude: 0.5, duration: 1)) };
+		this.assertEquals(this.synthNotes(spy), [0], "at octave 5, c-1 is MIDI 0 and c-2 is below it");
+		p = TestI8TScaleProxySpy.spy;
+		["B-1", "C0", "G10", "G#10"].do {|v| p.trigger(\note, (val: v)) };
+		this.assertEquals(p.proxy.log.collect {|args| args[3] }, [0, 127], "Proxy at octave 4: the same ends");
+	}
+
 	test_chords_lazyFollowLiveKey {
 		var a = this.makeInstrument(\a), pat, ii, deg, fixed;
 		a.octave = 0;

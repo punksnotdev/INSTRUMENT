@@ -391,10 +391,18 @@ TestI8TParser : UnitTest {
 		this.assertEquals(look.("f-1p"), [["f-1", 0.1]], "f-1p = F-1 piano");
 		this.assertEquals(this.vals("f#-1x2"), ["f#-1", "f#-1"], "f#-1x2 = F#-1 twice");
 		this.assertEquals(I8TParser.bareWarnCount, n0, "no bare-step warning for f-1");
-		// (the value layer plays both c-1 and f-1 as 0: I8TScale.parseNote has no negative octaves,
-		// on 25e98a1 too; open, not part of this parser fix)
+		// (the value layer gives each its own octave: test_noteOctavesReachTheValueLayer)
 		// "1|f": the f after | stays a dynamic, as on the base (interim default, review of fddf9e8)
 		this.assertEquals(this.canon(I8TParser.parse("1|f")[0]), this.canon(this.baseParse("1|f")[0]), "1|f as on 605d930");
+	}
+
+	// oct lane (2026-11-21): the octaves the parser keeps on a note reach the value layer.
+	// Before, I8TScale.parseNote played c-1, f-1, fb-1 and f#-1 as C (0) and C10 as octave 0.
+	test_noteOctavesReachTheValueLayer {
+		var vals = this.vals("f-1 c-1 fb-1 f#-1 C10 c3 c4 c5");
+		this.assertEquals(vals, ["f-1", "c-1", "fb-1", "f#-1", "C10", "c3", "c4", "c5"], "the parser keeps each note whole");
+		this.assertEquals(vals.collect {|v| I8TScale.parseNote(v) }, [-55, -60, -56, -54, 72, -12, 0, 12],
+			"each plays in its own octave (c4 = 0, 12 per octave)");
 	}
 
 	// R40 (Rodrigo, 2026-11-21): "clapx2" is the unknown name clapx2: one warning (R7 style) that
