@@ -127,6 +127,11 @@ I8TMixer : Sequenceable
 		var server = main.server, msgs = List.new, chans;
 		if( main.mixer !== this ) { ^this };
 		if( masterGroup.isNil or: { this.isStale } ) { ^this };
+		// a double Cmd-. runs ServerTree twice after the second /g_freeAll: free what the first
+		// rebuild made (errors off for that one command, so a normal Cmd-. posts nothing)
+		msgs.add( ["/error", -1] );
+		msgs.add( main.parGroup.freeMsg );
+		msgs.add( ["/error", -2] );
 		msgs.add( main.parGroup.newMsg(server.defaultGroup, \addToHead) );
 		// same actions as setupMaster: mix, groups, fx, master
 		msgs.add( masterGroup.newMsg(main.parGroup, \addToTail) );

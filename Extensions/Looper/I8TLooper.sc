@@ -152,11 +152,21 @@ Looper : I8TSynthInstrument
 						main.server.sampleRate * maxDuration,
 						1,
 						{|buffer|
-							recSynths[ nextLayer ] = Synth(\loopWrite, [
+							var rec = Synth(\loopWrite, [
 								\inBus, bus,
 								\buffer, buffer
 							], group ? main.server);
+							recSynths[ nextLayer ] = rec;
 							lastDuration = TempoClock.default.beats;
+							// Cmd-. frees it (NodeWatcher reports the end): keep what was recorded
+							// up to then and forget the dead node, as stopRecording would
+							rec.register;
+							rec.onFree({
+								if( recSynths[ nextLayer ] === rec ) {
+									durations[ nextLayer ] = (TempoClock.default.beats - lastDuration) / TempoClock.default.tempo;
+									recSynths[ nextLayer ] = nil;
+								};
+							});
 						}
 					);
 				// };

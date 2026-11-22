@@ -825,6 +825,7 @@ I8TChannel : Sequenceable
 			eq.free;
 			compressor.free;
 			locut.free;
+			this.forgetAsSource;
 		}, {
 
 			switch(module,
@@ -1060,6 +1061,7 @@ I8TChannel : Sequenceable
 			channelGroup.free;
 			channelGroup = nil;
 		};
+		this.forgetAsSource;
 
 		// any live channel still writing into a bus freed below would write into
 		// whichever channel the allocator hands it to next: send it to bus 0 first
@@ -1074,6 +1076,19 @@ I8TChannel : Sequenceable
 	}
 
 	isFreed { ^freed == true }
+
+	// a listener of a send from this channel sits in this channel's group, so it died with it:
+	// every target drops its entry now (it used to stay until the next Cmd-. rebuild)
+	forgetAsSource {
+		var mixer = main !? { main.mixer };
+		mixer !? { mixer.liveChannels.do {|ch| if( ch !== this ) { ch.forgetListenersFrom(this) } } };
+	}
+
+	forgetListenersFrom {|source|
+		listenerSources.keys.copy.do {|key|
+			if( listenerSources[key] === source ) { sourceListeners.removeAt(key); listenerSources.removeAt(key) };
+		};
+	}
 
 	// R10 (I8TMixer:rebuild): messages that re-create this channel's group and synths
 	// under their existing node IDs, with the same placement as init / setup / setupFx.
