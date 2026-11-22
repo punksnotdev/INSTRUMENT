@@ -48,7 +48,11 @@ Sequencer : I8TNode
 	var <isPanicked = false;
 	var panicTracks;          // ParameterTracks to restart on resume
 	var panicRoutines = false; // were the bar/beat routines running at panic
-	var barGeneration = 0;    // bumped by panic: cancels atNextBar functions queued before it
+	var lastTick;             // R31b: clock beat of the beat routine's last tick
+	var panicNextTick;        // R31b: clock beat of the tick the beat routine would have run next at panic
+	var panicStopped;         // instruments stopped by hand while panicked: resume and i.play leave them stopped
+	var panicSeqd;            // instruments seq'd while panicked: i.play plays their idle tracks too (as without Cmd-.)
+	var barGeneration = 0;    // bumped by panic and stop: cancels atNextBar functions queued before them
 
 	// END V2
 
@@ -120,6 +124,8 @@ Sequencer : I8TNode
 		// Beat callback — fires every beat for functions and beat counting
 		beatRoutine = Routine({
 			loop {
+				// B1: the beat routine ticks on whole beats (quant 1, 1.wait): store the beat itself
+				lastTick = thisThread.beats.round;
 				this.processSingleFunctions;
 				this.processRepeatFunctions;
 
@@ -235,7 +241,14 @@ Sequencer : I8TNode
 		sequencerTracks.do({|track| track.stop });
 	}
 
+	// R31a: also cancels atNextBar functions queued before it (a queued go, and with it the bar-line
+	// jump of a queued I8TMain clear/restore), as panic does.
 	stop {
+		barGeneration = barGeneration + 1;
+		pendingBars = List.new;   // review LOW 4: the cancelled entries are dropped now
+		// i.stop stops every node (each through stopInstrument): that is not a hand stop of one
+		// node, so while panicked i.play still plays them all (as after a plain i.stop)
+		if( isPanicked ) { panicStopped = IdentitySet.new; panicSeqd = IdentitySet.new };
 		playing = false;
 		if(barRoutine.notNil) { barRoutine.stop; barRoutine = nil };
 		if(beatRoutine.notNil) { beatRoutine.stop; beatRoutine = nil };
@@ -277,27 +290,38 @@ Sequencer : I8TNode
 	// - func runs barLeadBeats before the bar line, so it runs before any track's downbeat. While func
 	//   runs, inBarLead is true and ParameterTrack:go restarts a track on the bar line instead of now
 	//   (ParameterTrack:play already quantizes to it).
-	// - A panic between the call and the bar line cancels func.
+	// - A panic or stop between the call and the bar line cancels func.
 	// - setTimeSignature before the bar line re-aims func at the next bar line of the new
 	//   signature (N1), where ParameterTrack:play (which quantizes to it) restarts the tracks.
 	atNextBar {|func|
 		var entry = (func: func, generation: barGeneration, token: 0);
 		pendingBars = pendingBars ?? { List.new };
 		pendingBars.add(entry);
-		this.prScheduleAtBar(entry, if( inBarLead, { leadBar }, { this.prBarAfter(main.clock.beats) }));
+		this.prAimAtBar(entry, this.prNextBarFromHere);
+	}
+
+	// the bar line an atNextBar function aims at from here: inside an atNextBar function its own
+	// bar line, while that is still one (a setTimeSignature in it may have moved them: review LOW 2),
+	// else the first bar line more than 1e-6 beats from now
+	prNextBarFromHere {
+		^if( inBarLead and: { this.prIsBarLine(leadBar) }, { leadBar }, { this.prBarAfter(main.clock.beats) })
+	}
+
+	prIsBarLine {|time|
+		var bar = timeSignature.beats;
+		^((time / bar).round * bar - time).abs < 1e-6
 	}
 
 	// N1: called by setTimeSignature. Pending atNextBar functions move to the next bar line of the
 	// new signature (inside an atNextBar function: its bar line, if still one), earlier or later.
 	prReaimPending {
-		var bar = timeSignature.beats, target;
+		var target;
 		if( pendingBars.isNil or: { pendingBars.isEmpty } ) { ^this };
-		target = if( inBarLead and: { ((leadBar / bar).round * bar - leadBar).abs < 1e-6 },
-			{ leadBar }, { this.prBarAfter(main.clock.beats) });
+		target = this.prNextBarFromHere;
 		pendingBars.copy.do({|entry|
 			case
 			{ entry[\generation] != barGeneration } { pendingBars.remove(entry) }
-			{ entry[\bar] != target } { this.prScheduleAtBar(entry, target) };
+			{ entry[\bar] != target } { this.prAimAtBar(entry, target) };
 		});
 	}
 
@@ -307,12 +331,29 @@ Sequencer : I8TNode
 		^(((time + 1e-6) / bar).floor + 1) * bar
 	}
 
-	// (re)schedule entry at barLine; an earlier schedule of it no longer runs (token)
-	prScheduleAtBar {|entry, barLine|
+	// Aim entry at barLine. Each entry has one live clock schedule (\due): aiming later only moves
+	// \bar, and the live schedule re-schedules itself when it comes due; only aiming earlier than
+	// it adds a schedule (the old one, superseded by the token, then does nothing). So re-aims never
+	// pile up in the clock queue (review LOW 1: 100+ setTimeSignature in a bar filled it).
+	prAimAtBar {|entry, barLine|
+		entry[\bar] = barLine;
+		if( entry[\due].isNil or: { barLine - this.class.barLeadBeats < (entry[\due] - 1e-9) } ) {
+			this.prScheduleEntry(entry, barLine - this.class.barLeadBeats);
+		};
+	}
+
+	prScheduleEntry {|entry, due|
 		var token = entry[\token] + 1;
-		entry[\token] = token; entry[\bar] = barLine;
-		main.clock.schedAbs(barLine - this.class.barLeadBeats, {
-			if( entry[\token] == token ) { pendingBars.remove(entry); this.prRunAtBar(barLine, entry[\func], entry[\generation]) };
+		entry[\token] = token; entry[\due] = due;
+		main.clock.schedAbs(due, {
+			if( entry[\token] == token ) {
+				if( entry[\bar] - this.class.barLeadBeats > (due + 1e-9), {
+					this.prScheduleEntry(entry, entry[\bar] - this.class.barLeadBeats);
+				}, {
+					pendingBars.remove(entry);
+					this.prRunAtBar(entry[\bar], entry[\func], entry[\generation]);
+				});
+			};
 			nil
 		});
 	}
@@ -336,7 +377,11 @@ Sequencer : I8TNode
 	// (the cleared routines are left suspended, so they are stopped and dropped here).
 	panic {
 		barGeneration = barGeneration + 1;
-		if( isPanicked.not ) { panicTracks = IdentitySet.new; panicRoutines = false };
+		pendingBars = List.new;   // review LOW 4: the cancelled entries are dropped now
+		if( isPanicked.not ) { panicTracks = IdentitySet.new; panicStopped = IdentitySet.new; panicSeqd = IdentitySet.new; panicRoutines = false; panicNextTick = nil };
+		if( beatRoutine.notNil ) {
+			panicNextTick = if( lastTick.notNil and: { main.clock.beats - lastTick < 1 }, { lastTick + 1 }, { main.clock.beats.ceil });
+		};
 		if( barRoutine.notNil or: { beatRoutine.notNil } ) { panicRoutines = true };
 		playing = false;
 		if(barRoutine.notNil) { barRoutine.stop; barRoutine = nil };
@@ -348,26 +393,35 @@ Sequencer : I8TNode
 		isPanicked = true;
 	}
 
-	// Restart what panic stopped (and patterns added while panicked) from step 0 on the next
-	// bar line, on the same instruments and tracks. Tracks removed meanwhile are skipped.
-	// Not panicked: does nothing.
+	// Restart what panic stopped on the next bar line, on the same instruments and tracks; a track
+	// seq'd while panicked already plays and is left alone (R31d). Tracks removed meanwhile are skipped. Not panicked: does nothing.
+	// R31b (ASSUMED reading of "keeps phase"): as if it had kept playing -- each track resumes at
+	// the position it would be at by then, and the beat counter (when/every) moves on by the beats
+	// that passed.
 	resume {
 		var held;
 		if( isPanicked.not ) { ^this };
 		isPanicked = false;
-		held = panicTracks; panicTracks = nil;
+		held = panicTracks; panicTracks = nil; panicStopped = nil; panicSeqd = nil;
 		sequencerTracks.do({|track| track.resumeParameterTracks(held) });
-		if( panicRoutines ) { this.play };
+		if( panicRoutines ) {
+			// the beat routine restarts on the next beat (play, quant 1): count the ticks it missed
+			// (an Integer: singleFunctions are looked up by the counter)
+			if( panicNextTick.notNil ) { beats = beats + (main.clock.nextTimeOnGrid(1) - panicNextTick).round.asInteger.max(0) };
+			this.play;
+		};
 	}
 
-	// a parameter track that got its first pattern while panicked: started by resume
-	prHoldForResume {|parameterTrack|
-		if( isPanicked ) { panicTracks.add(parameterTrack) };
-	}
 
+	// review MEDIUM: instruments stopped by hand while panicked (i.play skips them); empty when not panicked
+	panicStoppedInstruments { ^panicStopped ? IdentitySet.new }
+	// instruments seq'd while panicked (and not stopped by hand since); empty when not panicked
+	panicSeqdInstruments { ^panicSeqd ? IdentitySet.new }
 
 	playInstrument {|instrument, position|
 
+		// played by hand while panicked: no longer a hand-stopped instrument
+		if( isPanicked and: { panicStopped.notNil } ) { panicStopped.remove(instrument) };
 		sequencerTracks[instrument.name].play;
 		// this.addToQueue(\play,(
 		// 	item: sequencerTracks[instrument.name],
@@ -379,7 +433,17 @@ Sequencer : I8TNode
 		main.displayTracks();
 	}
 
+	// review MEDIUM: a stop while panicked takes the instrument out of what resume and i.play
+	// restart (its held parameter tracks are dropped; i.play's fall-through skips it).
+	// Sequencer:panic and stop stop the tracks directly, not through here.
 	stopInstrument {|instrument|
+		var track = sequencerTracks[instrument.name];
+		if( isPanicked ) {
+			if( panicTracks.notNil and: { track.notNil } ) { track.parameterTracks.do({|p| panicTracks.remove(p) }) };
+			panicStopped = panicStopped ?? { IdentitySet.new };
+			panicStopped.add(instrument);
+			if( panicSeqd.notNil ) { panicSeqd.remove(instrument) };
+		};
 		sequencerTracks[instrument.name].stop();
 		// this.addToQueue(\stop,(
 		// 	item: sequencerTracks[instrument.name],
@@ -410,6 +474,12 @@ Sequencer : I8TNode
 
 		if( sequencerTrack.notNil, {
 
+			// seq'd while panicked (it plays, R31d): no longer a hand-stopped instrument
+			if( isPanicked and: { panicStopped.notNil } and: { test.isNil or: { test.asSymbol != \test } } ) {
+				panicStopped.remove(sequencerTrack.instrument);
+				panicSeqd = panicSeqd ?? { IdentitySet.new };
+				panicSeqd.add(sequencerTrack.instrument);
+			};
 			patternEvent = sequencerTrack.addPattern(parameter,key,pattern,parameters,test);
 
 			if( patternEvent.isKindOf(PatternEvent)) {

@@ -210,7 +210,8 @@ InstrumentGroup : Sequenceable
 							var track = item.sequencer.sequencerTracks[item.name];
 							if(track.notNil) {
 								track.parameterTracks.do({|pTrack|
-									pTrack.speed = pTrack.speed * ratio;
+									// R31c: from the pending speed, so two changes in one bar compose
+									pTrack.speed = pTrack.pendingSpeed * ratio;
 								});
 							};
 						};

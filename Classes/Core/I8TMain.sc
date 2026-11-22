@@ -317,15 +317,24 @@ I8TMain : Event
 	// R15: the instrument under key changes type (synth / folder player <->
 	// Proxy). The old one is stopped and unregistered from the nodes; the new
 	// one takes the same name and the same sequencer track, so the patterns
-	// carry over, and plays if the old one was playing. The mixer gives no
-	// channel to a Proxy (known gap, mixer lane).
+	// carry over, and plays if the old one was playing. The new one keeps the
+	// name's channel (ruling 4b); the mixer has no Proxy input, so a Proxy's
+	// audio does not go through it (known gap, mixer lane).
 	prReplaceNodeType {|old, node, key|
 		var wasPlaying = old.playing == true, item;
+		var oldChannel = if( old.respondsTo(\channel), { old.channel });
 		old.stop;
 		nodes.removeAt(key);
 		item = this.addNode(node, key);
 		if( node.isKindOf(Proxy).not and: { node.respondsTo(\channel_) } ) {
+			// the name's channel, if still live: the same one the old synth had
 			node.channel = mixer.addChannel( node );
+		};
+		// ruling 4b (ASSUMED): a Proxy keeps the old instrument's channel ("same channel"), so it
+		// is neither leaked nor replaced and comes back with the next synth under this name. The
+		// proxy's audio is NOT routed through it (the mixer has no Proxy input: mixer lane).
+		if( node.isKindOf(Proxy) and: { oldChannel.isKindOf(I8TChannel) } and: { oldChannel.getchannelGroup.notNil } ) {
+			node.channel = oldChannel;
 		};
 		if( wasPlaying or: { playing == true } ) { item.play };
 		this.prWarn("INSTRUMENT: i.% is now a % (was a %); patterns carried over".format(key, node.class.name, old.class.name));
@@ -392,7 +401,7 @@ I8TMain : Event
 	}
 
 	play {
-		var wasPlaying, idle, resumed = false;
+		var wasPlaying, idle, resumed = false, handStopped, seqd;
 
 		if( ready == true, {
 
@@ -412,14 +421,30 @@ I8TMain : Event
 			// on the next bar (review B1': skipping such a node left its other
 			// parameters, e.g. an amp pattern, off). "Resume started something" is
 			// read off the parameter tracks that were idle before it.
+			// A node stopped by hand while panicked stays out of both (review MEDIUM).
 			if( sequencer.isPanicked == true ) {
+				handStopped = sequencer.panicStoppedInstruments.copy;
+				seqd = sequencer.panicSeqdInstruments.copy;
 				idle = List.new;
 				sequencer.sequencerTracks.do({|t|
 					t.parameterTracks.do({|p| if( p.playing != true ) { idle.add(p) } })
 				});
 				sequencer.resume;
 				resumed = idle.any({|p| p.playing == true });
-				if( wasPlaying and: { resumed } ) { ^this };
+				if( wasPlaying and: { resumed } ) {
+					// R10 + R31b ("S; Cmd-.; i.play" plays as "S; i.play"): a node seq'd while
+					// panicked is a node the user asked for, so as the fall-through's node.play
+					// would, its tracks resume did not start (e.g. the amp of a node stopped by
+					// hand before Cmd-.) play too. Tracks already running keep their phase.
+					seqd.do({|node|
+						if( handStopped.includes(node).not ) {
+							sequencer.sequencerTracks[node.name] !? {|t|
+								t.parameterTracks.do({|p| if( p.playing != true ) { p.play } })
+							}
+						}
+					});
+					^this
+				};
 			};
 
 			nodes.collect({|node|
@@ -439,7 +464,8 @@ I8TMain : Event
 				});
 
 				// a member its group dropped on re-evaluation stays stopped
-				if( (wasCleared == false) and: { this.prRemovedGroupMember(node).not } ) {
+				if( (wasCleared == false) and: { this.prRemovedGroupMember(node).not }
+					and: { handStopped.isNil or: { handStopped.includes(node).not } } ) {
 					node.play;
 				};
 			});
@@ -1089,7 +1115,7 @@ I8TMain : Event
 	// unregistered (a group with its members), and the new item gets a fresh
 	// sequencer track (tracks are keyed by name, so it would otherwise inherit
 	// the old one's patterns). An old instrument's mixer channel is killed (R32);
-	// an old group's channels are left to the mixer.
+	// so are an old group's members' channels (ruling 4a, ASSUMED).
 	prReplaceOtherKind {|key, item|
 		var old = if( item.isKindOf(InstrumentGroup), { nodes[key] }, { groups[key] });
 		if( old.isNil or: { old === item } ) { ^this };
@@ -1100,6 +1126,8 @@ I8TMain : Event
 			old.dictionary.values.do {|m|
 				if( m.isKindOf(Sequenceable) and: { nodes[m.name] === m } ) {
 					m.stop;
+					// ruling 4a (ASSUMED): free the member's mixer channel, as R32 does for an instrument
+					if( m.respondsTo(\channel) and: { m.channel.isKindOf(I8TChannel) } ) { m.channel.kill };
 					sequencer.unregisterInstrument(m);
 					nodes.removeAt(m.name);
 				};
@@ -1437,9 +1465,12 @@ I8TMain : Event
 
 
 	kill {
+		// re-inits piled dead mains up in CmdPeriod.objects (each would panic on Cmd-.)
+		CmdPeriod.remove(this);
 		if( instance.notNil ) {
 			this.stop();
-			instance = nil;
+			// a non-singleton main (I8TMain(server, true)) must not drop the singleton
+			if( instance === this ) { instance = nil };
 
 			nodes = Dictionary.new;
 			if( mode=="play" ) {

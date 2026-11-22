@@ -205,6 +205,59 @@
 		}
 	),
 	(
+		name: "S19o 200 alternating setTimeSignature(8/4) in one bar with a go queued: the go still lands on 12, the clock queue does not fill (review LOW 1)",
+		beats: 32,
+		setup: {|m|
+			m.a = h.inst(m, \a); m.b = h.inst(m, \b);
+			m.clock.schedAbs(0.5, { m.a.seq(\trigger, "1 2 3 4"); m.b.seq(\trigger, "5 6 7 8"); nil });
+			m.clock.schedAbs(9.5, {
+				m.slots0 = m.clock.queue.select(_.notNil).size;
+				m.sequencer.go(6); 200.do {|i| m.sequencer.setTimeSignature(if(i.even, 8, 4)) }; m.sequencer.setTimeSignature(4);
+				m.slots = m.clock.queue.select(_.notNil).size; nil });
+		},
+		check: {|m|
+			var f = List.new;
+			h.expect(f, (m.slots - m.slots0) < 12, "clock queue grew by % slots (from %)".format(m.slots - m.slots0, m.slots0));
+			h.expect(f, h.sameEvents(m.a.vals(11.5, 14), [[12,3],[13,4]]), "a 11.5..14 = " ++ m.a.vals(11.5, 14).asCompileString);
+			h.expect(f, m.a.vals(20, 31).size == 11 and: { m.b.vals(20, 31).size == 11 }, "a/b alive 20..31: % / %".format(m.a.vals(20, 31).size, m.b.vals(20, 31).size));
+			f
+		}
+	),
+	(
+		name: "S19p atNextBar({ setTimeSignature(5); go(6) }) for bar 12: the go aims at 15 (12 is no longer a bar line), no silent gap (review LOW 2)",
+		beats: 22,
+		setup: {|m|
+			m.a = h.inst(m, \a); m.n = List.new;
+			m.clock.schedAbs(0.5, { m.a.seq(\trigger, "1 2 3 4"); nil });
+			m.clock.schedAbs(9.5, {
+				m.sequencer.atNextBar({ m.sequencer.setTimeSignature(5); m.sequencer.go(6); m.sequencer.atNextBar({ m.n.add(thisThread.beats) }) });
+				nil });
+		},
+		check: {|m|
+			var f = List.new, v = m.a.vals(10.5, 19);
+			h.expect(f, m.n.size == 1 and: { (m.n[0] - 15).abs < 1e-6 }, "nested atNextBar ran at " ++ m.n.asArray.asCompileString);
+			h.expect(f, (11..18).every({|b| v.count({|e| (e[0] - b).abs < 1e-6 }) == 1 }), "not one event per beat 11..18: " ++ v.asCompileString);
+			h.expect(f, h.sameEvents(v.select({|e| e[0] < 15.5 }), [[11,4],[12,1],[13,2],[14,3],[15,3]]), "a 10.5..15.5 = " ++ v.asCompileString);
+			f
+		}
+	),
+	(
+		name: "S19q setTimeSignature(4) (unchanged) at 12-5e-7 leaves a queued go on 12 (review LOW 3)",
+		beats: 20,
+		setup: {|m|
+			m.a = h.inst(m, \a); m.n = List.new;
+			m.clock.schedAbs(0.5, { m.a.seq(\trigger, "1 2 3 4"); nil });
+			m.clock.schedAbs(9.5, { m.sequencer.go(6); m.sequencer.atNextBar({ m.n.add(thisThread.beats) }); nil });
+			m.clock.schedAbs(12 - 5e-7, { m.sequencer.setTimeSignature(4); nil });
+		},
+		check: {|m|
+			var f = List.new;
+			h.expect(f, m.n.size == 1 and: { (m.n[0] - 12).abs < 1e-6 }, "atNextBar ran at " ++ m.n.asArray.asCompileString);
+			h.expect(f, h.sameEvents(m.a.vals(10.5, 15), [[11,4],[12,3],[13,4],[14,1]]), "a 10.5..15 = " ++ m.a.vals(10.5, 15).asCompileString);
+			f
+		}
+	),
+	(
 		name: "S19j go(6) (default, not now) inside an atNextBar function lands on that same bar (12)",
 		beats: 16,
 		setup: {|m|
