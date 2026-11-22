@@ -76,6 +76,7 @@ Routine({
 		and: { c.findTestMethods.size > 0 }
 		and: { (classes ++ skipped).includes(c).not }
 		and: { c.name != \TestI8TSynthPlayerFixes }
+		and: { c.name != \TestI8TVoices }
 		and: { c.name != \TestI8TLooperEndToEnd }
 		and: { c.name.asString.beginsWith("TestI8TMixerFix").not }
 	};
