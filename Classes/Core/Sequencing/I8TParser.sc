@@ -5,6 +5,7 @@ I8TParser {
 	classvar bareOps, bareWarned, bareWarnTime, <lastBareWarning, <bareWarnCount = 0;
 	// R40: words ending in x + count met by the current parse ("clapx2"), and the warning posted
 	classvar wordRepeats, <lastWordRepeatWarning, <wordRepeatWarnCount = 0;
+	classvar wordDynamics, <lastWordDynamicWarning, <wordDynamicWarnCount = 0;
 	// tests only: true = the 605d930 step rule (no R13 masking), the oracle for the musical-value
 	// cells of the step matrix (TestI8TParser:test_W10_stepMatrixMusicalValuesAsBase)
 	classvar <>baseStepRule = false;
@@ -29,10 +30,11 @@ I8TParser {
 	// for bare operator steps ("x2" in "0 2 x2 4"), which are ignored as on 605d930.
 	*parse {|input, initialDuration|
 		var res;
-		bareOps = nil; wordRepeats = nil;
+		bareOps = nil; wordRepeats = nil; wordDynamics = nil;
 		res = this.prParse(input, initialDuration);
 		if( bareOps.notNil ) { this.prWarnBare(input, bareOps); bareOps = nil };
 		if( wordRepeats.notNil ) { this.prWarnWordRepeat(input, wordRepeats); wordRepeats = nil };
+		if( wordDynamics.notNil ) { this.prWarnWordDynamic(input, wordDynamics); wordDynamics = nil };
 		^res
 	}
 
@@ -58,9 +60,26 @@ I8TParser {
 			bareWarned.add(key);
 			lastWordRepeatWarning = "INSTRUMENT: % in % % one name, not a repeat: a repeat on a word is written %".format(
 				words.collect {|w| w[0].quote }.join(", "), input.asString.asCompileString,
-				if( words.size == 1, "is", "are"), words.collect {|w| "(%)x%".format(w[1], w[2]) }.join(", "));
+				if( words.size == 1, "is", "are"), words.collect {|w| "(%)%".format(w[1], w[2]) }.join(", "));
 			wordRepeatWarnCount = wordRepeatWarnCount + 1;
 			lastWordRepeatWarning.warn;
+		};
+	}
+
+	// Interim default (reviewer rec, pending Rodrigo; R39): a word that ends in a doubled dynamic or
+	// a dynamic with a count ("kickff", "snarepp", "kickp2") stays one name, as R39 rules, and gets
+	// one warning suggesting (kick)ff. A word with a single p or f inside or at the end ("clap",
+	// "lpf", "hpf") is quiet. Same clock and dedup as R40.
+	*prWarnWordDynamic {|input, words|
+		var key = "R39 " ++ input.asString, now = thisThread.seconds;
+		if( now != bareWarnTime ) { bareWarnTime = now; bareWarned = Set.new };
+		if( bareWarned.includes(key).not ) {
+			bareWarned.add(key);
+			lastWordDynamicWarning = "INSTRUMENT: % in % % one name, not a dynamic: a dynamic on a word is written %".format(
+				words.collect {|w| w[0].quote }.join(", "), input.asString.asCompileString,
+				if( words.size == 1, "is", "are"), words.collect {|w| "(%)%".format(w[1], w[2]) }.join(", "));
+			wordDynamicWarnCount = wordDynamicWarnCount + 1;
+			lastWordDynamicWarning.warn;
 		};
 	}
 
@@ -515,8 +534,7 @@ I8TParser {
 		// R38 (Rodrigo, 2026-11-21): a step that reads as the note f (f, f2, f#, plus operators: fp,
 		// fx2, "f?0.5") is the note F, not a bare forte; ff and fff stay bare dynamics. Revert this
 		// clause to drop a lone f again (W1).
-		if( afterBracket.not and: { "^[pfx][-pfx0-9./%:*?<>|+]*$".matchRegexp(group) }
-			and: { "^f[#b]?[0-9]*([pfx:*<>?|%].*)?$".matchRegexp(group).not or: { group.beginsWith("ff") } } ) {
+		if( afterBracket.not and: { "^[pfx][-pfx0-9./%:*?<>|+]*$".matchRegexp(group) } and: { this.prIsNoteFStep(group).not } ) {
 			bareOps = (bareOps ?? { List.new }).add(group);
 			^group
 		};
@@ -539,9 +557,15 @@ I8TParser {
 				{ prev.isDecDigit or: { this.prIsOperatorValue(prefix) } };
 				if( isOp.not ) {
 					out = out ++ (16 + "pfx".indexOf(c)).asAscii;
-					// R40: a word followed by x + count to the end of the step ("clapx2")
-					if( (c == $x) and: { afterBracket.not } and: { prefix.notEmpty } and: { "^x[0-9]+$".matchRegexp(tail) } ) {
-						wordRepeats = (wordRepeats ?? { List.new }).add([prefix ++ tail, prefix, tail.drop(1)]);
+					// R40: a word followed by x + count, then only operator text, to the end of the
+					// step ("clapx2", "kickx2p"); suggested as (clap)x2, (kick)x2p
+					if( (c == $x) and: { afterBracket.not } and: { prefix.notEmpty } and: { "^x[0-9]+([pf:*<>?|%].*)?$".matchRegexp(tail) } ) {
+						wordRepeats = (wordRepeats ?? { List.new }).add([prefix ++ tail, prefix, tail]);
+					};
+					// R39 interim: a word ending in a doubled dynamic or a dynamic with a count
+					if( "pf".includes(c) and: { afterBracket.not } and: { prefix.notEmpty } and: { prev != c }
+						and: { "^(p{2,}|f{2,}|[pf][0-9]+)$".matchRegexp(tail) } ) {
+						wordDynamics = (wordDynamics ?? { List.new }).add([prefix ++ tail, prefix, tail]);
 					};
 				};
 			};
@@ -568,7 +592,9 @@ I8TParser {
 			^v.split($,).every {|e| e.notEmpty and: { this.prIsOperatorValue(e) } }
 		};
 		^(v == "r")
-		or: { "^[-+]?([0-9]+[.]?[0-9]*|[.][0-9]+)$".matchRegexp(v) }
+		// numbers and degrees (sign, decimal, accidentals: 3, -3, 1.5, 2b, -3b, +2#, 0.5#, 6bb) use the
+		// value layer's own grammar, so the lexer and I8TScale cannot drift (spec 7.2 L3b; review of fddf9e8)
+		or: { I8TScale.parseDegree(v).notNil }
 		or: { "^[A-G][b#]?(m|M|maj|min|dim|aug|sus)?-?[0-9]*$".matchRegexp(v) }
 		or: { "^[a-g][b#]?-?[0-9]*$".matchRegexp(v) }
 		// lower-case chord symbol: "cmp" = cm piano and "amp" = am piano, as on the base (ASSUMED,
@@ -576,7 +602,13 @@ I8TParser {
 		or: { "^[a-g][b#]?(m|M|maj|min|dim|aug|sus)-?[0-9]*$".matchRegexp(v) }
 		or: { "^[b#]?[IV]+(m|M|maj|dim|aug)?[0-9]*$".matchRegexp(v) }
 		or: { I8TScale.isRoman(v) }
-		or: { "^[0-9]+[b#]+$".matchRegexp(v) }
+	}
+
+	// R38: a step that reads as the note f, with the octave grammar of the other lower-case notes
+	// ("c-1", "c4"; line `[a-g][b#]?-?[0-9]*` above): f, f2, f-1, f#, fb-1, plus operators (fp, fx2,
+	// "f?0.5"). ff and fff stay bare dynamics. Used by the L0 bare-step test and by test_W10.
+	*prIsNoteFStep {|step|
+		^"^f[#b]?-?[0-9]*([pfx:*<>?|%].*)?$".matchRegexp(step) and: { step.beginsWith("ff").not }
 	}
 
 	*prUnmaskValueLetters {|str|

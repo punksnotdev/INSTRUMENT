@@ -174,7 +174,7 @@ TestI8TParser : UnitTest {
 		this.assertEquals(vals[0], [2, 6, 9], "[0,4,7] by 2 -> [2,6,9] (as on 605d930)");
 		this.assertEquals(vals[1], [4, 7, 11], "[2,5,9] by 2 -> [4,7,11] (as on 605d930)");
 		this.assertEquals(vals[2], [2, \r], "a rest inside a chord stays a rest");
-		this.assertEquals(vals.copyRange(3, 5), ["3b", \r, "C"], "3b, rests and note names stay (7aaa052)");
+		this.assertEquals(vals.copyRange(3, 5), [5.0, \r, "C"], "3b moves to 5.0 as on 25e98a1 (\\note drops the accidental); rests and note names stay");
 		this.assertEquals(vals.copyRange(6, 7), [2.0, 2.5], "0 and 0.5 move (7aaa052)");
 	}
 
@@ -186,8 +186,22 @@ TestI8TParser : UnitTest {
 		pe.transport(2, \note);
 		vals = pe.pattern.pattern.collect {|e| e[\val] };
 		this.assertEquals(vals.keep(4), [7.0, 5.0, 2.0, 2.5], "'5' '3' '0' '0.5' move by 2 ('5','3' as on 25e98a1)");
-		this.assertEquals(vals.copyRange(4, 6), ['3b', \C, \r], "'3b', note names and rests stay (7aaa052)");
+		this.assertEquals(vals.copyRange(4, 6), [5.0, \C, \r], "'3b' moves to 5.0 as on 25e98a1; note names and rests stay");
 		this.assertEquals(vals[7], 7.0, "a numeric String still moves");
+	}
+
+	// Review of fddf9e8 (LOW 4): in a \note pattern a degree with accidentals moves by its number, as
+	// on 25e98a1 ("3b" by 2 -> 5.0; \note ignores the accidental). 7aaa052 had left it unmoved. The
+	// grammar is I8TScale.parseDegree's (sign, decimal, accidentals). \degree keeps the accidental.
+	test_review_transportMovesDegreesInNotePatterns {
+		var pe = PatternEvent(I8TPattern(["3b", '3b', "-3b", "0.5#", "6bb", "+2#", "C", \r, "3bx"]), (), \revTransportDeg), vals;
+		pe.transport(2, \note);
+		vals = pe.pattern.pattern.collect {|e| e[\val] };
+		this.assertEquals(vals.keep(6), [5.0, 5.0, -1.0, 2.5, 8.0, 4.0], "3b '3b' -3b 0.5# 6bb +2# move by their number (as on 25e98a1)");
+		this.assertEquals(vals.drop(6), ["C", \r, "3bx"], "note names, rests and junk stay");
+		pe = PatternEvent(I8TPattern(["3b", "3"]), (), \revTransportDeg2);
+		pe.transport(2, \degree);
+		this.assertEquals(pe.pattern.pattern.collect {|e| e[\val] }, ["5b", "5"], "\\degree keeps the accidental (unchanged branch, as on 25e98a1)");
 	}
 
 	// Phase 0 spike (measured 2026-11-20): transport compared vals with === "0" (identity), so
@@ -272,13 +286,30 @@ TestI8TParser : UnitTest {
 		this.assertEquals(evs.("(kick)ff").collect {|x| [x.val.asString, x.amplitude.asFloat.round(0.001)] }, [["kick", 0.9]], "(kick)ff");
 		this.assertEquals(this.vals("(clap)x2"), ["clap", "clap"], "(clap)x2");
 		this.assertEquals(this.vals("4x4kick"), ["4x4kick"], "L3: after a digit only when the rest is operator text");
+		// review of fddf9e8 (BLOCKER, R2 class): a degree with a sign or a decimal is a musical value,
+		// with I8TScale.parseDegree's grammar; on fddf9e8 "-3bp" was the word "-3bp" at 0.5
+		[["-3bp", "-3b", 0.1], ["-3bff", "-3b", 0.9], ["-1bff", "-1b", 0.9], ["1.5bp", "1.5b", 0.1], ["1.5bff", "1.5b", 0.9],
+			["+2#p", "+2#", 0.1], ["+2#ff", "+2#", 0.9], ["0.5#p", "0.5#", 0.1], ["-2bbf", "-2bb", 0.9],
+			["0,-3bp", "0,-3b", 0.1], ["-3b,0,2p", "-3b,0,2", 0.1], ["1.5b,+2#ff", "1.5b,+2#", 0.9]].do {|row|
+			var e = evs.(row[0]);
+			this.assertEquals(e.collect {|x| x.val.asString }, [row[1]], "% keeps the value %".format(row[0], row[1]));
+			this.assertEquals(e.collect {|x| x.amplitude.asFloat.round(0.001) }, [row[2]], "% keeps its dynamic".format(row[0]));
+		};
+		[["-3bx2", "-3b"], ["1.5bx2", "1.5b"], ["+2#x2", "+2#"], ["0.5#x2", "0.5#"], ["0,-3bx2", "0,-3b"]].do {|row|
+			var n0 = I8TParser.wordRepeatWarnCount;
+			this.assertEquals(this.vals(row[0] ++ " w3"), [row[1], row[1], "w3"], "% repeats".format(row[0]));
+			this.assertEquals(I8TParser.wordRepeatWarnCount, n0, "% gets no R40 warning".format(row[0]));
+		};
+		["-3bp", "1.5bff", "+2#x2", "0,-3bp"].do {|str|
+			this.assertEquals(this.canon(I8TParser.parse(str)[0]), this.canon(this.baseParse(str)[0]), "% as on 605d930".format(str));
+		};
 	}
 
 	// W10 / spec T2: the step matrix (spec 6.1, matrix.py) restricted to the musical value classes.
 	// Every cell must parse exactly as under the 605d930 step rule: values x tails x contexts.
 	// (Words, and steps reading as the note f, are the intended R13 / R38 classes, not here.)
 	test_W10_stepMatrixMusicalValuesAsBase {
-		var values = ["1", "10", "1.5", "-3", "0", "2b", "3#", "6bb", "r", "C", "Eb", "F#", "C4", "F", "D", "A",
+		var values = ["1", "10", "1.5", "-3", "0", "2b", "3#", "6bb", "-3b", "1.5b", "+2#", "0.5#", "-1bb", "0,-3b", "1.5b,+2#", "r", "C", "Eb", "F#", "C4", "F", "D", "A",
 			"c", "eb", "c4", "d", "a", "e", "g", "b", "bb", "Am", "Cmaj7", "C#m7", "Dsus4", "F#m", "am", "cm", "c#m7", "dm",
 			"IV", "V7", "bVII", "bbVII", "I", "V7/V", "IVmaj7", "V+", "I^1", "ii", "iv", "vi", "vii", "iio", "viio", "v7/v",
 			"viio7/ii", "0,4,7", "C,E,G", "c,e,g", "C,Eb,G,Bb", ""];
@@ -288,7 +319,7 @@ TestI8TParser : UnitTest {
 		var ctx = ["%", "0 % 4", "(0 % 4)", "(0 4)x2 % 4"], n = 0, bad = List.new;
 		values.do {|v|
 			// a bare tail that reads as the note f (f, f2, fx2, fp, "f?0.5") is R38's class, not the base
-			tails.reject {|t| v.isEmpty and: { "^f[#b]?[0-9]*([pfx:*<>?|%].*)?$".matchRegexp(t) } and: { t.beginsWith("ff").not } }.do {|t|
+			tails.reject {|t| v.isEmpty and: { I8TParser.prIsNoteFStep(t) } }.do {|t|
 				ctx.do {|c|
 					var str = c.format(v ++ t), a, b, ea, eb;
 					#a, ea = I8TGuard.run({ this.canon(I8TParser.parse(str)[0]) });
@@ -301,6 +332,36 @@ TestI8TParser : UnitTest {
 			};
 		};
 		this.assertEquals(bad.size, 0, "% matrix strings parse as under the base step rule (first differing: %)".format(n, bad.keep(8)));
+	}
+
+	// Review of fddf9e8: the reviewer's degree set (w3/gen_extra.py, 5,208 strings: musical values
+	// incl. signed and decimal degrees x tails x contexts) parses as under the 605d930 step rule.
+	// Excluded, as the intended classes: values starting with f (R38/W13: fm, f#m, fm7), and words.
+	test_W10_reviewerDegreeSetAsBase {
+		var vals = ["V+", "bbVII", "6bb", "viio", "viio7", "iiø7", "iiø", "I^1", "V7sus4", "Vsus4", "IV7", "bIII", "#iv", "iv6", "V9", "IVM",
+			"IVmaj7", "V7/ii", "viio7/ii", "V7/V", "v7/v", "I,V", "ii,V", "C#,E,G#", "eb,g,bb", "C,E,G", "Eb4", "C-1", "c-1", "C10", "bb3",
+			"#4", "b3", "2##", "-3b", "Am7", "C7sus4", "Cm7b5", "Cadd9", "Bbm7", "F#m7", "fm", "f#m", "fm7", "Fm", "dm", "am", "cm", "ii",
+			"iii", "vi", "vii", "d", "g", "e", "b", "eb", "ab", "r", "0", "1.5", "-3"];
+		var tails = ["", "p", "pp", "f", "ff", "fff", "x", "x2", "px2", "fx2", "ffx3", "x2p", "pf", "fp", "p?", "p:2", ":2p", "p<",
+			"p%3/8", "?x2", "|2"];
+		var ctx = ["%", "0 % 4", "(% 4)x2", "(0 4) %"], seen = Set.new, n = 0, bad = List.new;
+		vals.reject {|v| v.first == $f }.do {|v|
+			tails.do {|t|
+				ctx.do {|c|
+					var str = c.format(v ++ t), a, b, ea, eb;
+					if( seen.includes(str).not ) {
+						seen.add(str);
+						#a, ea = I8TGuard.run({ this.canon(I8TParser.parse(str)[0]) });
+						#b, eb = I8TGuard.run({ this.canon(this.baseParse(str)[0]) });
+						I8TParser.baseStepRule = false;
+						if( ea.notNil ) { a = "ERROR" }; if( eb.notNil ) { b = "ERROR" };
+						n = n + 1;
+						if( a != b ) { bad.add(str) };
+					};
+				};
+			};
+		};
+		this.assertEquals(bad.size, 0, "% degree-set strings parse as under the base step rule (first differing: %)".format(n, bad.keep(8)));
 	}
 
 	// R38 (Rodrigo, 2026-11-21): "3f" = step 3 played stronger; "3 f" = step 3, then the note F.
@@ -324,6 +385,16 @@ TestI8TParser : UnitTest {
 		I8TParser.parse("c f g f2");
 		this.assertEquals(I8TParser.bareWarnCount, n0, "no bare-step warning for the note F");
 		this.assertEquals(I8TScale.parseNote("f"), 5, "the value layer plays f as F");
+		// review of fddf9e8 (LOW 3): f-1 is F in octave -1, like c-1 (it was dropped as a bare step)
+		n0 = I8TParser.bareWarnCount;
+		this.assertEquals(this.vals("f-1 c-1 fb-1"), ["f-1", "c-1", "fb-1"], "f-1 and fb-1 are notes, like c-1");
+		this.assertEquals(look.("f-1p"), [["f-1", 0.1]], "f-1p = F-1 piano");
+		this.assertEquals(this.vals("f#-1x2"), ["f#-1", "f#-1"], "f#-1x2 = F#-1 twice");
+		this.assertEquals(I8TParser.bareWarnCount, n0, "no bare-step warning for f-1");
+		// (the value layer plays both c-1 and f-1 as 0: I8TScale.parseNote has no negative octaves,
+		// on 25e98a1 too; open, not part of this parser fix)
+		// "1|f": the f after | stays a dynamic, as on the base (interim default, review of fddf9e8)
+		this.assertEquals(this.canon(I8TParser.parse("1|f")[0]), this.canon(this.baseParse("1|f")[0]), "1|f as on 605d930");
 	}
 
 	// R40 (Rodrigo, 2026-11-21): "clapx2" is the unknown name clapx2: one warning (R7 style) that
@@ -351,6 +422,12 @@ TestI8TParser : UnitTest {
 			this.assertEquals(this.vals(row[0]), row[1], "% as before".format(row[0]));
 		};
 		this.assertEquals(I8TParser.wordRepeatWarnCount, n0, "no R40 warning for note names, numbers or plain words");
+		// review of fddf9e8: a word repeat followed by more operator text warns too
+		I8TParser.parse("kickx2p r40b");
+		this.assertEquals(I8TParser.wordRepeatWarnCount, n0 + 1, "kickx2p warns");
+		this.assertEquals(I8TParser.lastWordRepeatWarning,
+			"INSTRUMENT: \"kickx2p\" in \"kickx2p r40b\" is one name, not a repeat: a repeat on a word is written (kick)x2p",
+			"the suggestion keeps the whole operator text");
 	}
 
 	// R39 (Rodrigo, 2026-11-21): a word stays whole; a dynamic on a name is written (kick)ff
@@ -362,5 +439,25 @@ TestI8TParser : UnitTest {
 		this.assertEquals(look.("(kick)ff snare"), [["kick", 0.9], ["snare", 0.5]], "only the bracket gets the dynamic");
 		this.assertEquals(look.("(kick snare)pp"), [["kick", 0.1], ["snare", 0.1]], "a dynamic on a group of names");
 		this.assertEquals(look.("(kick)ffx2"), [["kick", 0.9], ["kick", 0.9]], "(kick)ffx2 = kick forte twice");
+	}
+
+	// Interim default (reviewer rec on fddf9e8, pending Rodrigo): a word ending in a doubled dynamic
+	// or a dynamic with a count stays one name (R39) and gets one warning suggesting the bracket.
+	test_R39_wordDynamicWarns {
+		var look = {|str| I8TParser.parse(str)[0].collect {|e| [e.val.asString, e.amplitude.asFloat.round(0.001)] } };
+		var n0 = I8TParser.wordDynamicWarnCount;
+		this.assertEquals(look.("kickff r39"), [["kickff", 0.5], ["r39", 0.5]], "kickff is still one word, no dynamic");
+		this.assertEquals(I8TParser.wordDynamicWarnCount, n0 + 1, "kickff warns");
+		this.assertEquals(I8TParser.lastWordDynamicWarning,
+			"INSTRUMENT: \"kickff\" in \"kickff r39\" is one name, not a dynamic: a dynamic on a word is written (kick)ff",
+			"the warning suggests (kick)ff");
+		I8TParser.parse("snarepp 1 kickp2 hatfff");
+		this.assertEquals(I8TParser.wordDynamicWarnCount, n0 + 2, "one warning per pattern");
+		this.assertEquals(I8TParser.lastWordDynamicWarning,
+			"INSTRUMENT: \"snarepp\", \"kickp2\", \"hatfff\" in \"snarepp 1 kickp2 hatfff\" are one name, not a dynamic: a dynamic on a word is written (snare)pp, (kick)p2, (hat)fff",
+			"every word named once, with its bracket form");
+		n0 = I8TParser.wordDynamicWarnCount;
+		I8TParser.parse("clap lpf hpf kick perc snap (kick)ff Dff iiff 3ff -3bff clapx2 r39b");
+		this.assertEquals(I8TParser.wordDynamicWarnCount, n0, "words with a single p or f, brackets and musical values stay quiet");
 	}
 }

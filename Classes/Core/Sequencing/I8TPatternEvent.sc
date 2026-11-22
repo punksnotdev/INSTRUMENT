@@ -100,11 +100,12 @@ PatternEvent : SequencerEvent
 
 
 
-	// numbers, and Strings or Symbols that read as a number (W5 (d): base 25e98a1 moved Symbols
-	// such as '5'; a String-only check left them). '3b', note names and rests are not numeric.
+	// numbers, and Strings or Symbols that read as a number or a degree, with I8TScale.parseDegree's
+	// grammar (sign, decimal, accidentals): '5', "0.5", "3b", "-3b". W5 (d): base 25e98a1 moved
+	// Symbols such as '5'. Review of fddf9e8 (LOW 4): base moved "3b" in a \note pattern to 5.0 (\note
+	// ignores the accidental); 7aaa052 had left it. Note names and rests are not numeric.
 	prIsNumeric {|v|
-		if( v.isKindOf(Symbol) ) { v = v.asString };
-		^v.isNumber or: { v.isString and: { "^ *[-+]?([0-9]+[.]?[0-9]*|[.][0-9]+) *$".matchRegexp(v) } }
+		^v.isNumber or: { (v.isString or: { v.isKindOf(Symbol) }) and: { I8TScale.parseDegree(v).notNil } }
 	}
 
 	transport {|n=0, parameter|
@@ -115,7 +116,8 @@ PatternEvent : SequencerEvent
 			});
 			^this
 		};
-		// numbers and numeric strings move by n; rests, note names and anything else stay.
+		// numbers, numeric strings and degrees ("3b" -> 3 + n, the accidental dropped as on the base)
+		// move by n; rests, note names and anything else stay.
 		// The old test used === (identity) on "0" / "0.0", which a parsed String never is, and
 		// asInteger != 0, so "0" and "0.5" were never moved (spike, measured 2026-11-20).
 		pattern.pattern = pattern.pattern.collect({|e|
@@ -129,7 +131,8 @@ PatternEvent : SequencerEvent
 	// like single values; an I8TChord object (lazy, resolved at play time) is left as it is.
 	prTransportVal {|v, n|
 		if( v.isArray and: { v.isString.not } ) { ^v.collect {|x| this.prTransportVal(x, n) } };
-		if( this.prIsNumeric(v) ) { ^v.asFloat + n };
+		if( v.isNumber ) { ^v.asFloat + n };
+		if( this.prIsNumeric(v) ) { ^I8TScale.parseDegree(v)[0].asFloat + n };
 		^v
 	}
 
