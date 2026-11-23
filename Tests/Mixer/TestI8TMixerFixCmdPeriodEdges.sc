@@ -61,6 +61,32 @@ TestI8TMixerFixCmdPeriodEdges : I8TMixerTestCase {
 		this.assert(quiet, "the parGroup free is wrapped in /error -1 ... -2");
 	}
 
+	// review LOW4: item 5's in-flight skip means the test above sends one rebuild bundle, so it stays
+	// green without the parGroup free. Here both ServerTree runs come after both /g_freeAll and the
+	// first /sync is acked between them (as when the first /synced lands before the second run),
+	// so both bundles go out: the second must free what the first made.
+	test_doubleCmdPeriod_ackedBetween_secondBundleFreesFirst {
+		var fake = I8TMixerTestEnv.fake, r, bundles, pid = main.parGroup.nodeID, i, b2;
+		0.3.wait; // let an earlier rebuild's ack land
+		I8TMixerTestTrapAddr.ackSync = false;
+		I8TMixerTestTrapAddr.resetLog;
+		fake.sendMsg("/g_freeAll", 0);
+		fake.sendMsg("/g_freeAll", 0);
+		ServerTree.run(fake);
+		I8TMixerTestTrapAddr.syncIDs.do {|id| I8TMixerTestTrapAddr.ack(id, fake.addr) };
+		ServerTree.run(fake);
+		I8TMixerTestTrapAddr.syncIDs.do {|id| I8TMixerTestTrapAddr.ack(id, fake.addr) };
+		I8TMixerTestTrapAddr.ackSync = true;
+		bundles = I8TMixerTestTrapAddr.log.select {|e| e[2].any {|m| m.isArray and: { this.argIs(m, 52, "/sync") } } };
+		this.assertEquals(bundles.size, 2, "both rebuild bundles sent");
+		r = this.simulate;
+		this.assert(r.dups.isEmpty, "second bundle: no node created twice (% dups, e.g. %)".format(r.dups.size, r.dups.keep(5)));
+		b2 = bundles.last !? {|e| e[2] } ? [];
+		i = b2.detectIndex {|m| m.isArray and: { this.argIs(m, 11, "/n_free") } and: { m[1] == pid } };
+		this.assert(i.notNil and: { i > 0 } and: { b2[i - 1] == ["/error", -1] } and: { b2[i + 1] == ["/error", -2] },
+			"the second bundle frees the parGroup inside /error -1 ... -2 (index %)".format(i));
+	}
+
 	listenerFromDeadSource {|nodeKey, fxKey, endSource|
 		var a = this.putNode(nodeKey, \kick).channel, rev, key, lid;
 		main.mixer.fx.perform((fxKey ++ "_").asSymbol, \reverb); rev = main.mixer.fx.at(fxKey);
