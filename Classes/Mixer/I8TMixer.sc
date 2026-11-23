@@ -97,7 +97,8 @@ I8TMixer : Sequenceable
 	// lost, so a missing reply (or a fake server) cannot block the next Cmd-.
 	rebuildInFlight { ^syncId.notNil and: { (Main.elapsedTime - syncSince) < 2 } }
 
-	treeReady { ^ackedEpoch == treeEpoch }
+	// a stale mixer never rebuilds, so its tree is never ready (review LOW3)
+	treeReady { ^this.isStale.not and: { ackedEpoch == treeEpoch } }
 
 	synced {|id|
 		if( syncId.notNil and: { id == syncId } ) {

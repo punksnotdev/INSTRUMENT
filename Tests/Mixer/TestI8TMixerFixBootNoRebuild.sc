@@ -41,6 +41,21 @@ TestI8TMixerFixBootNoRebuild : I8TMixerTestCase {
 		mx.instVarPut(\stale, nil);
 	}
 
+	// review LOW3: after a boot the mixer is stale, but treeReady stayed true (no rebuild bumped the
+	// epoch, so ackedEpoch == treeEpoch). A stale mixer's tree is never ready.
+	test_serverBoot_treeNotReady {
+		var mx = main.mixer;
+		0.3.wait; // let an earlier rebuild's ack land
+		this.assert(mx.treeReady, "ready before the boot");
+		ServerBoot.run(I8TMixerTestEnv.fake);
+		I8TMixerTestEnv.fake.initTree;
+		0.3.wait;
+		this.assert(mx.isStale, "stale after the boot");
+		this.assert(mx.treeReady.not, "not ready while stale (acked % tree %)".format(mx.ackedEpoch, mx.treeEpoch));
+		mx.instVarPut(\stale, nil);
+		this.assert(mx.treeReady, "ready again once no longer stale");
+	}
+
 	test_free_removesServerHooks {
 		var r = I8TMixerTestEnv.runChild("mixerFreeHooks", 180), before, after;
 		before = r.output.findRegexp("I8T-HOOKS before boot ([0-9]+) tree ([0-9]+)");
