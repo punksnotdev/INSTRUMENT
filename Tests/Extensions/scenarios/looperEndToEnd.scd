@@ -1,5 +1,5 @@
 // Child scenario for TestI8TLooperEndToEnd (run in its own headless sclang by
-// TestI8TLooperEndToEnd:runChild; it kills the main it builds, Cmd-. style).
+// TestI8TLooperEndToEnd:runChild; it kills the first main it builds).
 //
 // No server is booted: I8THeadless's fake server swallows every OSC message in
 // memory (Tests/Utilities/I8THeadless.sc). /n_end replies are injected with
@@ -10,6 +10,8 @@
 //   layers 0 and 1: rec -> bar -> start -> bar -> stop -> bar
 //   layer 0 again:  start -> bar -> re-rec while playing -> bar -> start -> bar
 //                   (old buffer kept until the old play synth's /n_end) -> stop -> bar
+// Between the two, on the first main: Cmd-. (R10: a panic -- loopers stay stopped,
+// the looper and its queued rec are kept) then i.play (the rec applies on the bar).
 // After every step it checks the sequencer's looper state (unchanged half a beat
 // before the bar, applied half a beat after it), that the bar routine is still
 // playing, and the OSC the step produced.
@@ -20,7 +22,7 @@
 (
 var tempo = 8;            // beats per second on each main's clock: one 4-beat bar = 0.5 s
 var nOk = 0, nFail = 0;
-var net, srv, msgs, cmdName, sel, argOf, oscText, check, state, runPhase;
+var net, srv, msgs, cmdName, sel, argOf, oscText, check, state, runPhase, panicPhase;
 
 AppClock.sched(150, { "I8T-LOOPER-DONE watchdog (scenario hung)".postln; 2.exit });
 
@@ -202,6 +204,44 @@ runPhase = {|m, phase, cond|
 	}).play(m.clock);
 };
 
+// R10: Cmd-. then i.play on a main whose looper ran runPhase. doOnCmdPeriod is what
+// CmdPeriod.run does for the main (CmdPeriod.run itself is NOT called: it would message
+// every server this client knows). Layer 2 rec is queued while panicked.
+panicPhase = {|m, cond|
+	var phase = "panic";
+	Routine({ try {
+		var lp = m[\loop1], b, waitTo;
+		waitTo = {|beat| (beat - thisThread.beats).max(0).wait };
+		b = ((thisThread.beats / 4).floor + 1) * 4;
+		waitTo.(b + 0.5);
+		m.doOnCmdPeriod;
+		check.(phase, "Cmd-. panics the sequencer", m.sequencer.isPanicked == true, true, m.sequencer.isPanicked);
+		check.(phase, "Cmd-. stops the bar routine", m.sequencer.barRoutine.isNil, nil, m.sequencer.barRoutine);
+		check.(phase, "the looper survives Cmd-.", (m[\loop1] === lp) and: { lp.sequencer === m.sequencer }, "same Looper, same sequencer", m[\loop1]);
+		net.clearLog;
+		lp.rec(2);
+		waitTo.(b + 4.5); b = b + 4;
+		check.(phase, "L2 rec held while panicked (no bar routine)",
+			(state.(m, lp, 2) == \awaitingRec) and: { sel.("b_alloc").isEmpty },
+			"awaitingRec, no /b_alloc", [state.(m, lp, 2), sel.("b_alloc").size]);
+		m.play;
+		check.(phase, "i.play leaves the panic", m.sequencer.isPanicked.not, false, m.sequencer.isPanicked);
+		waitTo.(b + 3.5);
+		check.(phase, "L2 rec not applied before the bar after i.play",
+			(state.(m, lp, 2) == \awaitingRec) and: { sel.("b_alloc").isEmpty },
+			"awaitingRec, no /b_alloc", [state.(m, lp, 2), sel.("b_alloc").size]);
+		waitTo.(b + 4.5); b = b + 4;
+		check.(phase, "L2 rec applied on the bar after i.play", state.(m, lp, 2) == \recording, \recording, state.(m, lp, 2));
+		check.(phase, "L2 /b_alloc and loopWrite after i.play",
+			(sel.("b_alloc").size == 1) and: { sel.("s_new", "loopWrite").size == 1 },
+			"one /b_alloc, one loopWrite", [sel.("b_alloc"), sel.("s_new", "loopWrite")]);
+		check.(phase, "i.play: bar routine playing", m.sequencer.barRoutine.notNil and: { m.sequencer.barRoutine.isPlaying },
+			true, m.sequencer.barRoutine !? {|r| r.isPlaying });
+	} {|e| check.(phase, "phase threw", false, "no error", e.errorString) };
+		cond.unhang;
+	}).play(m.clock);
+};
+
 Routine({
 	var m1, m2, cond;
 
@@ -217,9 +257,15 @@ Routine({
 	runPhase.(m1, "first", cond);
 	cond.hang;
 
-	// ---- Cmd-. style re-init: I8TMain's CmdPeriod hook calls kill, and Cmd-. stops
-	// non-permanent TempoClocks. (CmdPeriod.run itself is NOT called: it would
-	// message every server this client knows.) I8TNode.graph is left alone.
+	// ---- Cmd-. on the first main: a panic (R10), then i.play
+	cond = Condition.new;
+	panicPhase.(m1, cond);
+	cond.hang;
+
+	// ---- re-init: the first main killed and its clock stopped, a new I8TMain built.
+	// Before R10 Cmd-. did this (its CmdPeriod hook called kill); now it is a deliberate
+	// re-init (i.kill, then INSTRUMENT() again), still the path 4529922 guards.
+	// I8TNode.graph is left alone.
 	m1.kill;
 	m1.clock.stop;
 	m2 = I8TMain(srv);

@@ -97,7 +97,7 @@ I8THarmonyResult {
 		a[\seed] = nil;
 		if( receiver.notNil ) {
 			r = I8THarmony.prApply(receiver, kind, a);
-			playSpeed !? { r.speed(playSpeed) };
+			if( r.notNil and: { playSpeed.notNil } ) { r.speed(playSpeed) };
 			^r;
 		};
 		^I8THarmony.run(kind, a);
