@@ -152,11 +152,21 @@ Looper : I8TSynthInstrument
 						main.server.sampleRate * maxDuration,
 						1,
 						{|buffer|
-							recSynths[ nextLayer ] = Synth(\loopWrite, [
+							var rec = Synth(\loopWrite, [
 								\inBus, bus,
 								\buffer, buffer
 							], group ? main.server);
+							recSynths[ nextLayer ] = rec;
 							lastDuration = TempoClock.default.beats;
+							// Cmd-. frees it (NodeWatcher reports the end): keep what was recorded
+							// up to then and forget the dead node, as stopRecording would
+							rec.register;
+							rec.onFree({
+								if( recSynths[ nextLayer ] === rec ) {
+									durations[ nextLayer ] = (TempoClock.default.beats - lastDuration) / TempoClock.default.tempo;
+									recSynths[ nextLayer ] = nil;
+								};
+							});
 						}
 					);
 				// };
@@ -214,6 +224,9 @@ Looper : I8TSynthInstrument
 						main.server.bind {
 							synth = Synth.new(
 								\loopRead,[
+									// its channel's inbus (set by the mixer): without \out it
+									// played to bus 0, past its channel and the master
+									\out, this.playOut,
 									\buffer, buffers[nextLayer],
 									\duration, durations[nextLayer],
 									\amp, amp,
@@ -356,6 +369,16 @@ Looper : I8TSynthInstrument
 			}
 		}
 
+		// where loopRead writes: the channel's inbus once the mixer has added the
+		// looper (I8TChannel:setInput sets outbus), else bus 0 as before
+		playOut { ^outbus ? 0 }
+
+		// a layer already playing when the mixer adds the looper follows it there
+		outbus_ {|outbus_|
+			super.outbus_(outbus_);
+			playSynths.do {|s| if( s.isKindOf(Synth) ) { s.set(\out, this.playOut) } };
+		}
+
 		// .seq shorthands:
 
 		vol {|pattern,index|
@@ -404,7 +427,7 @@ Looper : I8TSynthInstrument
 					synth.set(\out,fxBus);
 				}, {
 					synth.moveBefore(group);
-					synth.set(\out,0);
+					synth.set(\out,this.playOut);
 				});
 			});
 		})

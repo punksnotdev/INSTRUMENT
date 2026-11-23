@@ -22,8 +22,17 @@ I8TMixer : Sequenceable
 
 	var <masterGroup;
 
-	// per server: the ServerTree function of the mixer that rebuilds there (the newest one)
-	classvar treeFuncs;
+	// this mixer's own ServerTree / ServerBoot functions. Each live main's mixer has its own
+	// (a createNew main no longer replaces the first one's); I8TMain:kill and free remove them.
+	var treeFunc, bootFunc;
+	// the server booted after this mixer was built: its node IDs and buses belong to the old
+	// server process and the new allocators hand them out again, so it never rebuilds
+	var stale;
+	// tree epoch (plan PLAN-i8t-sequencer-core M1, I6): treeEpoch counts the rebuild bundles this
+	// mixer sent; ackedEpoch is the last one the server answered (/synced to the /sync at the end
+	// of the bundle). While one is in flight a further ServerTree run sends nothing.
+	// On the ack: this.changed(\rebuilt, epoch). X1 may switch treeEpoch to the main's.
+	var <treeEpoch = 0, <ackedEpoch = 0, syncId, syncSince, syncFunc;
 
 	*new {|main_|
 		^super.new(main_);
@@ -70,16 +79,62 @@ I8TMixer : Sequenceable
 	}
 
 	// R10: Cmd-. frees every node on the server; the server then runs ServerTree.
-	// Only the mixer of main registers (a stand-alone I8TMixer does not), and a newer
-	// mixer on the same server replaces the older one's function.
+	// Only the mixer of main registers (a stand-alone I8TMixer does not).
+	// ServerTree also runs on every boot: a ServerBoot hook (run before it) marks the mixer stale.
 	registerTreeRebuild {
-		var server = main.server, func;
+		var server = main.server;
 		if( main.mixer !== this ) { ^this };
-		treeFuncs = treeFuncs ?? { IdentityDictionary.new };
-		treeFuncs[server] !? {|old| ServerTree.remove(old, server) };
-		func = { this.rebuild };
-		treeFuncs[server] = func;
-		ServerTree.add(func, server);
+		this.free;
+		treeFunc = { if( this.mainKilled ) { this.free } { this.rebuild } };
+		bootFunc = { if( this.mainKilled ) { this.free } { this.markStale } };
+		ServerTree.add(treeFunc, server);
+		ServerBoot.add(bootFunc, server);
+		// permanent: a Cmd-. while a rebuild is in flight must not lose its /synced
+		syncFunc = OSCFunc({|msg| this.synced(msg[1]) }, '/synced', server.addr).permanent_(true);
+	}
+
+	// a rebuild was sent and not answered yet. After 2 s (placeholder, not measured) it counts as
+	// lost, so a missing reply (or a fake server) cannot block the next Cmd-.
+	rebuildInFlight { ^syncId.notNil and: { (Main.elapsedTime - syncSince) < 2 } }
+
+	treeReady { ^ackedEpoch == treeEpoch }
+
+	synced {|id|
+		if( syncId.notNil and: { id == syncId } ) {
+			syncId = nil;
+			ackedEpoch = treeEpoch;
+			this.changed(\rebuilt, ackedEpoch);
+		};
+	}
+
+	markStale {
+		if( stale != true ) {
+			stale = true;
+			"INSTRUMENT: the server (re)booted, so the mixer cannot be rebuilt there. Run `i.kill; i = INSTRUMENT()` to get a working mixer back (plain INSTRUMENT() returns the same stale one).".warn;
+		};
+	}
+
+	isStale { ^stale == true }
+
+	// I8TMain:kill (on main 25e98a1 and on w1b-api) swaps nodes, an IdentityDictionary, for a plain
+	// Dictionary: the only state both versions change on a kill. A killed main's mixer never rebuilds,
+	// and its hooks remove themselves the next time they run (Cmd-. or boot).
+	// DEFERRED until w1b-api lands: I8TMain:kill calls mixer.free and this test goes.
+	mainKilled { ^main.nodes.class === Dictionary }
+
+	// removes this mixer's server hooks (I8TMain:free calls it; after a kill the hooks call it).
+	// Does not call I8TNode:free (main.free(this)): I8TMain:free is what calls this.
+	free {
+		var server = main !? { main.server };
+		if( server.notNil ) {
+			treeFunc !? { ServerTree.remove(treeFunc, server) };
+			bootFunc !? { ServerBoot.remove(bootFunc, server) };
+		};
+		treeFunc = nil;
+		bootFunc = nil;
+		syncFunc !? { syncFunc.free };
+		syncFunc = nil;
+		syncId = nil;
 	}
 
 	// Re-creates, under their existing node IDs and in one bundle: main's parGroup,
@@ -92,7 +147,17 @@ I8TMixer : Sequenceable
 	rebuild {
 		var server = main.server, msgs = List.new, chans;
 		if( main.mixer !== this ) { ^this };
-		if( masterGroup.isNil ) { ^this };
+		if( masterGroup.isNil or: { this.isStale } or: { this.mainKilled } ) { ^this };
+		// double Cmd-.: both ServerTree runs come after both /g_freeAll, so the first bundle is
+		// enough. A run after a later /g_freeAll comes after the server answered the first /sync
+		// (the server answers in order), so it is never skipped.
+		if( this.rebuildInFlight ) { ^this };
+		// kept as the fallback when a second run does get here (the first /synced was lost or
+		// came after 2 s): free what the first rebuild made (errors off for that one command,
+		// so a normal Cmd-. posts nothing)
+		msgs.add( ["/error", -1] );
+		msgs.add( main.parGroup.freeMsg );
+		msgs.add( ["/error", -2] );
 		msgs.add( main.parGroup.newMsg(server.defaultGroup, \addToHead) );
 		// same actions as setupMaster: mix, groups, fx, master
 		msgs.add( masterGroup.newMsg(main.parGroup, \addToTail) );
@@ -103,6 +168,10 @@ I8TMixer : Sequenceable
 		chans.do {|ch| msgs.addAll( ch.rebuildMsgs ) };
 		// listeners sit after their source's outSynth: every channel must exist first
 		chans.do {|ch| msgs.addAll( ch.rebuildListenerMsgs ) };
+		treeEpoch = treeEpoch + 1;
+		syncId = UniqueID.next;
+		syncSince = Main.elapsedTime;
+		msgs.add( ["/sync", syncId] );
 		server.listSendBundle(nil, msgs);
 	}
 
