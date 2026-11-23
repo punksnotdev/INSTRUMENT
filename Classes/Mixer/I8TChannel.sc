@@ -747,7 +747,10 @@ I8TChannel : Sequenceable
 
 		if(fxChain[name].isKindOf(Synth) or: { fxChain[name].isKindOf(I8TSynth) }){
 			if( (parameter.isKindOf(Symbol)&&value.isKindOf(Number)) ) {
-
+				// an I8TSynth without that control: warn once, send and store nothing (like I8TSynthPlayer:fxSet)
+				if( fxChain[name].isKindOf(I8TSynth) and: { fxChain[name].hasControl(parameter).not } ) {
+					^fxChain[name].warnUnknownControl(parameter)
+				};
 				fxChain[name].set(parameter.asSymbol,value);
 
 			};

@@ -24,4 +24,18 @@ TestI8TMixerFixChannelFxSet : I8TMixerTestCase {
 		this.assert(I8TMixerTestTrapAddr.nSets.isEmpty, "bad value / unknown fx send nothing");
 		k.setFxChain(nil);
 	}
+
+	// review MED2: an unknown control (ch.fxSet(\reverb, \roomz, 0.5)) sent /n_set and stored it;
+	// it now sends nothing, stores nothing and warns once (as I8TSynthPlayer:fxSet does)
+	test_channelFxSet_unknownControl_warnsOnceSendsNothing {
+		var k = this.putNode(\cfxu, \kick).channel, fx, typo = ("roomz" ++ 1000000.rand).asSymbol;
+		k.setFxChain(\reverb);
+		fx = k.fx[\reverb];
+		I8TMixerTestTrapAddr.resetLog;
+		2.do { k.fxSet(\reverb, typo, 0.5) };
+		this.assertEquals(I8TMixerTestTrapAddr.nSets.size, 0, "nothing sent (%)".format(I8TMixerTestTrapAddr.nSets.collect(_.cs)));
+		this.assert(fx.userParams[typo].isNil, "nothing stored (%)".format(fx.userParams[typo]));
+		this.assertEquals((I8TSynth.warned ? []).count {|m| m.contains(typo.asString) }, 1, "one warning for two calls");
+		k.setFxChain(nil);
+	}
 }
