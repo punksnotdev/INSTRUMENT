@@ -1,11 +1,13 @@
-// S25 (review 11-21 of w1c, R9a/Q12): an unquantized go stores the caller's beat as the origin.
-// When the caller is another track's trigger, that beat carries the other track's clock drift
-// (-2.3e-7 after 1000 beats of '0..9'.speed(10) at beat 1e6, measured by the review; these cases
-// run 200 beats, about -5e-8 if the drift is linear (inferred), still 5x 2b0db7d's 1e-8 window). With the
-// ulp-scaled window alone, resume then found its bar step that drift in the past and dropped it
-// (2b0db7d). Start positions are now snapped to the track's step grid (ParameterTrack:nearestStep),
-// so resume plays as if the track had kept playing (R31b): each case is run with and without the
-// panic, and the panicked run must play the control's steps (within 1e-6 beats).
+// S25 (review 11-21 of w1c, R9a/Q12): an unquantized go (go(t) with quantize 0) stores the caller's
+// raw beat minus t as the origin, with no grid snap. When the caller is another track's trigger, that
+// beat carries the other track's clock drift (-2.3e-7 after 1000 beats of '0..9'.speed(10) at beat
+// 1e6, measured by the review; these cases run 200 beats, about -5e-8 if the drift is linear,
+// inferred). On main's code a resume then finds its bar step that drift in the past, and the float
+// window (ParameterTrack:waitTolerance, 1e-9 x |beat|: 2e-4 beats at 2e5, 1e-3 at 1e6) plays it
+// anyway, so resume plays as if the track had kept playing (R31b). These cases pin that: each is
+// run with and without the panic, and the panicked run must play the control's steps (within 1e-6
+// beats). w1c route B (11-23): all of them pass on main's code; the stored-origin drift itself is a
+// known limit that the seq-core anchor design removes (docs/notes/beats-reads.md).
 {|h|
 var pair = {|tag, base, beats, setupF, p, r, lo, hi|
 	var ctl;
@@ -60,7 +62,7 @@ l.add(r9a.(1000000, 1, 7));
 [200000, 1000000].do {|base|
 	[1e-9, 3e-9, 1e-8, 1e-7].do {|d| l.add(q12.(base, d)) };
 };
-// low beats, slow track: the snap tolerance is in beats (1e-6 x speed in positions)
+// low beats, slow track: the window is in beats (1e-9 x max(1, |beat|)), positions scale by speed
 l.add(pair.("S25c low beats (clock base 0), slow track: '1 2 3 4 5' at speed 0.25 from 4, go(1/3, now) at 4.5; panic 9.3 resume 13.2",
 	0, 60, {|m, base|
 		m.clock.schedAbs(0.5, { m.a.seq(\trigger, "1 2 3 4 5"); h.pt(m, \a).speed = 0.25; nil });

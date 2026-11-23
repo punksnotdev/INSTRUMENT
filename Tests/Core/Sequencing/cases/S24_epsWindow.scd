@@ -1,9 +1,10 @@
-// S24 (review 11-21, follow-up of B1): the float window that lets a step whose computed position is a
-// rounding error before the start position play "now" must stay a rounding error at any clock beat.
-// At 7911670 it was 1e-9 x |beat|, about 2e-4 beats at beat 2e5: a step 1e-4 beats in the past
-// (a real, earlier step) played as if due now. The window is now ParameterTrack.beatEpsilon
-// (ulp-scaled, ~1e-14 x |beat|), so these cases play the same at clock beat 2e5 as at 0.
-// Patterns are seq'd at base + 0.5 and start on base + 4 ("1 2 3 4": step n on beats n-1 mod 4).
+// S24 (review 11-21, follow-up of B1): pins of main's float window for a step whose computed
+// position is a rounding error before the start position (ParameterTrack:waitTolerance,
+// 1e-9 x max(1, |beat|)). w1c route B (11-23): the ulp-scaled window and the step snap were backed
+// out; these cases pass on main's code and pin its behaviour. The clock-base-2e5 variants of
+// S24a (E4) and S24b (E1) test the dropped behaviour (at beat 2e5 the window is 2e-4 beats, so a
+// step 1e-4 in the past plays as if due now) and moved to the seq-core lane.
+// Patterns are seq'd at 0.5 and start on 4 ("1 2 3 4": step n on beats n-1 mod 4).
 {|h|
 var atBase = {|m, base|
 	// a clock that starts at `base` (the main reads m.clock, so the sequencer follows it)
@@ -45,10 +46,11 @@ var e1 = {|base| (
 	}
 ) };
 [
-	e4.(200000), e4.(0),
-	e1.(200000), e1.(0),
-	// a start a rounding error off a step is that step (ParameterTrack:nearestStep, review 11-21 R9a):
-	// '2' plays now and the next steps keep the grid from it ('3' on 10, the origin is 8)
+	// at clock base 0 the window is 1e-9 x ~10 beats, far below the 1e-4 these cases use
+	e4.(0),
+	e1.(0),
+	// a start a rounding error past a step plays that step now (inside the window), and the next
+	// step waits from the step's position, not the start's: '3' on 10
 	(
 		name: "S24e go(1 + 5e-15, now) at 9 is step position 1: '2' now, '3' at 10",
 		beats: 16,
@@ -65,8 +67,8 @@ var e1 = {|base| (
 			f
 		}
 	),
-	// review 11-21 (2): with the origins on the grid, sequencer.go(1/3) queued for a bar plays the
-	// step at exactly 1/3 on that bar line (main lost it to float error: its wait came out < 0)
+	// review 11-21 (2): sequencer.go(1/3) queued for a bar plays the step at exactly 1/3 on that
+	// bar line (the bar-grid origin, ParameterTrack:gridBeat, keeps the wait from going below 0)
 	(
 		name: "S24c sequencer.go(1/3) at 9.5 on the triplet '1:1/3 2:1/3 3:1/3' plays '2' on the bar line 12, then '3'",
 		beats: 16,
