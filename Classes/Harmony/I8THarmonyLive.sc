@@ -29,15 +29,20 @@ I8THarmonyLive : I8THarmonyResult {
 		// every step needs at least one candidate: relax single-step rules if needed
 		levels = [[], I8THarmony.tiers[2], I8THarmony.tiers[1], I8THarmony.tiers[0]];
 		strictModes = ctx[\modes].copy;
-		ctx[\oversized] = nil;
+		ctx[\refusal] = nil;
 		levels.do {|level|
-			if( ctx[\oversized].isNil and: { cands.isNil or: { cands.any(_.isEmpty) } } ) {
+			var opts;
+			if( ctx[\refusal].isNil and: { cands.isNil or: { cands.any(_.isEmpty) } } ) {
 				relaxedList.addAll(I8THarmony.prDemote(ctx[\modes], level));
-				cands = job[\generator].value(ctx);
+				opts = job[\options].value(ctx);
+				// R14: refusal rules 1 and 2 of the phrase mode, from the option sizes (plan §3.2). Rule 3
+				// bounds the search, and live mode runs none, so it does not apply here.
+				ctx[\refusal] = I8THarmony.prCheckSizes(ctx, opts, false);
+				if( ctx[\refusal].isNil ) { cands = I8THarmony.prBuild(ctx, opts) };
 			};
 		};
-		// R14: refused up front like the phrase mode (a step would have no candidates): warn, build nothing
-		if( ctx[\oversized].notNil ) { ^I8THarmony.prRefuse(ctx) };
+		// refused up front like the phrase mode, at any level: warn, nothing is sent
+		if( ctx[\refusal].notNil ) { ^I8THarmony.prRefuse(ctx) };
 		ctx[\searchModes] = ctx[\modes];
 		relaxed = relaxedList.asArray;
 		if( relaxed.notEmpty ) { "I8THarmony live: relaxed %".format(relaxed).warn };

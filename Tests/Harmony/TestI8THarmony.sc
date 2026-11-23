@@ -438,30 +438,141 @@ TestI8THarmony : UnitTest {
 		};
 	}
 
-	// R14 (R34): the search is bounded by a count of rule evaluations (maxWork), not by the clock,
-	// so the same seed gives the same result on any host and under any load. Past the bound the
-	// beam narrows deterministically.
-	test_R14_workBoundIsDeterministic {
-		var oldW = I8THarmony.maxWork, oldT = I8THarmony.timeBudget, runs;
-		I8THarmony.timeBudget = 1e6; // only the work bound can act
-		I8THarmony.maxWork = 1000;
-		runs = 3.collect { var r = I8THarmony.counterpoint(fux, 3, seed: 5); [r.voices, r.cost, r.ctx[\searchNarrowed], r.ctx[\searchWork]] };
-		I8THarmony.maxWork = oldW; I8THarmony.timeBudget = oldT;
-		this.assertEquals(runs[0][2], \work, "the work bound narrowed the search");
-		this.assertEquals(runs.asSet.size, 1, "3 runs, one result (%)".format(runs.collect(_.drop(1))));
-		this.assertEquals(runs[0][0].size, 3, "a complete result");
+	// ------------------------------------------------------------ note names: one source of truth
+
+	// I8THarmony reads note strings exactly as I8TScale.parseNote (the instruments' parser) does: every
+	// name, upper and lower case, no octave and octaves -1..10, in melodies and in comma chords.
+	// Before, harmony had its own table with one-digit octaves: c-1 was 0 and C10 was -48.
+	test_noteNamesAgreeWithI8TScale {
+		var names = ["Cb", "C", "C#", "Db", "D", "D#", "Eb", "E", "E#", "Fb", "F", "F#", "Gb", "G", "G#", "Ab", "A", "A#", "Bb", "B", "B#"];
+		var strs = List.new, bad, chord, melody;
+		names.do {|n|
+			[n, n[0].toLower.asString ++ n.drop(1)].do {|nn|
+				strs.add(nn);
+				(-1..10).do {|o| strs.add(nn ++ o.asString) };
+			};
+		};
+		bad = strs.reject {|x| I8THarmony.parseNote(x) == I8TScale.parseNote(x) };
+		this.assertEquals(bad.size, 0, "% names agree, differ: %".format(strs.size,
+			bad.keep(8).collect {|x| "% harmony % scale %".format(x, I8THarmony.parseNote(x), I8TScale.parseNote(x)) }));
+		this.assertEquals(I8THarmony.parseNote(\Eb3), I8TScale.parseNote(\Eb3), "a Symbol");
+		this.assertEquals(I8THarmony.parseNote(3.5), 3.5, "a number passes through");
+		chord = "c-1,f#-1,G10,bb3";
+		this.assertEquals(I8THarmony.prChordNotes(chord), chord.split($,).collect {|x| I8TScale.parseNote(x) }, "a comma chord");
+		this.assertEquals(I8THarmony.prNoteValue(chord, nil), chord.split($,).collect {|x| I8TScale.parseNote(x) }.maxItem, "a comma chord in a melody: its top note");
+		melody = I8THarmony.parseMelody(["c-1", "C10", "f#-1"]).collect(_[\val]);
+		this.assertEquals(melody, ["c-1", "C10", "f#-1"].collect {|x| I8TScale.parseNote(x) }, "melody notes");
 	}
 
-	// R14 (R34): the default bound finishes the large strictness-0 4-voice request without the
-	// wall-clock net, so its result does not depend on load
+	// ------------------------------------------------------------ R14 planned work limit (plan §3.1)
+
+	// limits for one test: set, run, restore (also when an assertion inside fails)
+	withLimits {|limits, func|
+		var old = limits.keys.collect {|k| [k, I8THarmony.perform(k)] };
+		var res, err;
+		limits.keysValuesDo {|k, v| I8THarmony.perform(k.asSetter, v) };
+		#res, err = I8TGuard.run(func);
+		old.do {|kv| I8THarmony.perform(kv[0].asSetter, kv[1]) };
+		err !? { err.throw };
+		^res
+	}
+
+	// the plan holds: pair + history evaluations <= the planned bound <= maxWork, the beam is never
+	// narrowed, and the plan is a pure function of the candidate counts (re-planning gives the same)
+	assertInsidePlan {|r, label, maxWork|
+		var u = r.ctx[\units], p = r.ctx[\plan];
+		this.assert(u.notNil and: { p.notNil }, "%: units and plan are recorded".format(label));
+		if( u.notNil and: { p.notNil } ) {
+			this.assert((u[\pair] + u[\hist]) <= p[\bound], "%: pair + hist % <= bound %".format(label, u[\pair] + u[\hist], p[\bound]));
+			this.assert(p[\bound] <= (maxWork ? I8THarmony.maxWork), "%: bound % <= maxWork %".format(label, p[\bound], maxWork ? I8THarmony.maxWork));
+			this.assertEquals(r.ctx[\searchNarrowed], false, "%: the beam was never narrowed".format(label));
+			this.assertEquals(I8THarmony.prPlan(p[\sizes], p[\budget], I8THarmony.minCandidates, I8THarmony.maxCandidates, I8THarmony.beamWidth)[\cap],
+				p[\cap], "%: the cap follows from the counts alone".format(label));
+		};
+	}
+
+	// R14 (R34): at the default limits every request shape stays inside its planned bound
+	test_R14_plannedBoundHolds {
+		this.withLimits((timeBudget: 1e6), {
+			[
+				["fux 3", { I8THarmony.counterpoint(fux, 3, seed: 2) }],
+				["fux 4 middle", { I8THarmony.counterpoint(fux, 4, cantus: \middle, seed: 2) }],
+				["major 4 s0.5", { I8THarmony.counterpoint(major, 4, strictness: 0.5, seed: 2) }],
+				["voicelead 4", { I8THarmony.voicelead([C(0, \m), C(5, \m), C(7, \M7), C(8, \M), C(2, \dim), C(7, \M), C(0, \m)], 4, seed: 2) }],
+				["harmonize 4", { I8THarmony.harmonize("E D C D E E E D D E G G E D C", 4, seed: 2) }]
+			].do {|x| this.assertInsidePlan(x[1].value, x[0]) };
+		});
+	}
+
+	// R14 (R34): a small maxWork lowers the planned cap instead of narrowing the search mid-way
+	// (w2-parser narrowed the beam to one path once the count passed maxWork). Same seed, same
+	// result and the same counts every time.
+	test_R14_smallWorkBoundPlansTheCap {
+		var runs = this.withLimits((timeBudget: 1e6, maxWork: 20000), {
+			3.collect {
+				var r = I8THarmony.counterpoint(fux, 4, seed: 5);
+				this.assertInsidePlan(r, "maxWork 20000", 20000);
+				[r.voices, r.cost, r.ctx[\units].atAll([\unary, \pair, \hist]), r.ctx[\plan][\cap]]
+			}
+		});
+		this.assertEquals(runs.asSet.size, 1, "3 runs, one result (%)".format(runs.collect(_.drop(1))));
+		this.assert(runs[0][3] < I8THarmony.maxCandidates, "the cap was planned below maxCandidates (%)".format(runs[0][3]));
+		this.assertEquals(runs[0][0].size, 4, "a complete result");
+	}
+
+	// R14 (R34): the default limits finish the large strictness-0 4-voice request inside the plan,
+	// without the wall-clock net, so its result does not depend on load
 	test_R14_largeRequestStaysInsideTheWorkBound {
-		var oldT = I8THarmony.timeBudget, r;
-		I8THarmony.timeBudget = 1e6;
-		r = I8THarmony.counterpoint(fux, 4, strictness: 0, seed: 1);
-		I8THarmony.timeBudget = oldT;
+		var r = this.withLimits((timeBudget: 1e6), { I8THarmony.counterpoint(fux, 4, strictness: 0, seed: 1) });
 		this.assert(r.notNil and: { r.voices.size == 4 }, "a result");
-		this.assert(r.ctx[\searchNarrowed] != \time, "not cut by the clock (%)".format(r.ctx[\searchNarrowed]));
-		this.assert(r.ctx[\searchWork] <= (I8THarmony.maxWork + (I8THarmony.beamWidth * r.ctx[\searchCap])), "work within the bound (%)".format(r.ctx[\searchWork]));
+		r !? { this.assertInsidePlan(r, "fux 4 strictness 0") };
+	}
+
+	// pruning keeps the `cap` cheapest by single-step cost; ties go to the earlier candidate
+	test_R14_pruneOrderIsCostThenPosition {
+		var c = [[\a, nil, 2], [\b, nil, 1], [\c, nil, 2], [\d, nil, 1], [\e, nil, 0], [\f, nil, 1]];
+		this.assertEquals(I8THarmony.prPrune(c, 3).collect(_[0]), [\e, \b, \d], "cap 3");
+		this.assertEquals(I8THarmony.prPrune(c, 5).collect(_[0]), [\e, \b, \d, \f, \a], "cap 5");
+		this.assertEquals(I8THarmony.prPrune(c, 6), c, "nothing pruned at the size");
+	}
+
+	// the soft-extension share is its own constant: changing maxWork never changes the candidates
+	test_R14_softShareIsIndependentOfMaxWork {
+		var counts = [200000, 100000].collect {|w|
+			this.withLimits((timeBudget: 1e6, maxWork: w), {
+				var r = I8THarmony.counterpoint(fux, 4, strictness: 0, seed: 1);
+				[r.ctx[\units][\unary], r.ctx[\plan][\sizes], r.ctx[\reduced]]
+			})
+		};
+		this.assertEquals(counts[0], counts[1], "same raw verticals and candidates at maxWork 200000 and 100000");
+	}
+
+	// maxWork is a budget for the whole request: relaxation levels share it. The impossible request
+	// below searches at several levels; under any maxWork, all levels together stay inside it, and
+	// a level the budget left cannot cover is refused (a warning, nil, no error).
+	test_R14_relaxationLevelsShareTheWorkBudget {
+		var full = this.withLimits((timeBudget: 1e6), { I8THarmony.counterpoint(fux, 2, ranges: [[9, 9]], seed: 1) });
+		var total = full.ctx[\units][\pair] + full.ctx[\units][\hist];
+		this.assert(full.relaxed.notEmpty, "the request needs relaxing");
+		this.assert(total <= I8THarmony.maxWork, "all levels together inside maxWork (%)".format(total));
+		[total - 1, (total / 2).floor, 1000].do {|w|
+			var r, err;
+			#r, err = I8TGuard.run({ this.withLimits((timeBudget: 1e6, maxWork: w), { I8THarmony.counterpoint(fux, 2, ranges: [[9, 9]], seed: 1) }) });
+			this.assert(err.isNil, "maxWork %: no error thrown (%)".format(w, err !? { err.errorString }));
+			r !? {
+				this.assert((r.ctx[\units][\pair] + r.ctx[\units][\hist]) <= w, "maxWork %: all levels together inside it (%)".format(w, r.ctx[\units][\pair] + r.ctx[\units][\hist]));
+			};
+		};
+	}
+
+	// guard: when pruning drops every path that keeps the hard rules, the search is re-planned once
+	// with up to twice the cap before relaxing. Measured 2026-11-21 (probe1): with the cap forced to
+	// 2, fux below with 2 voices finds no strict path at K = 2 and a strict one at K = 4.
+	test_R14_prunedDeadEndRetriesWithTwiceTheCap {
+		var r = this.withLimits((timeBudget: 1e6, minCandidates: 1, maxCandidates: 2), { I8THarmony.counterpoint(fux, 2, seed: 0) });
+		this.assertEquals(r.ctx[\plan][\retried], true, "re-planned");
+		this.assertEquals(r.ctx[\plan][\cap], 4, "with twice the cap");
+		this.assert(r.relaxed.isEmpty, "a strict result, nothing relaxed (%)".format(r.relaxed));
 	}
 
 	// R14: past the time budget the beam narrows and the best result so far is returned
@@ -473,5 +584,274 @@ TestI8THarmony : UnitTest {
 		this.assert(r.ctx[\searchNarrowed] == \time, "the search narrowed at the budget (%)".format(r.ctx[\searchNarrowed]));
 		this.assertEquals(r.voices.size, 3, "a complete result is still returned");
 		this.assertEquals(r.voices[0].size, 11, "every step has notes");
+	}
+
+	// ------------------------------------------------------------ R14 refusal from the option sizes (plan §3.2)
+
+	// a counterpoint whose generated cantus is refused is refused too: nil and a warning, no error.
+	// Before: the nested cantus run returned nil and prPrepare sent it `voices` ("'voices' not understood").
+	test_R14_refusedGeneratedCantusIsRefusedQuietly {
+		[\phrase, \live].do {|mode|
+			var res, err;
+			#res, err = I8TGuard.run({ this.withLimits((maxTuples: 10), { I8THarmony.counterpoint(nil, 2, length: 8, seed: 3, mode: mode) }) });
+			this.assert(err.isNil and: { res.isNil }, "%: refused quietly (% %)".format(mode, res.class, err !? { err.errorString }));
+		};
+		this.assertEquals(this.withLimits((maxTuples: 10), { I8THarmony.plan(\counterpoint, (length: 8, seed: 3)) })[\rule], \cantus, "plan names the cantus");
+	}
+
+	// plan() gives the sizes before anything is built, and the build checks exactly U raw verticals
+	test_R14_planGivesTheBuildSizeBeforeBuilding {
+		this.withLimits((timeBudget: 1e6), {
+			[
+				[\counterpoint, (melody: fux, voices: 3, seed: 2)],
+				[\counterpoint, (melody: fux, voices: 4, cantus: \middle, seed: 2)],
+				[\counterpoint, (melody: major, voices: 4, strictness: 0, seed: 2)],
+				[\voicelead, (chords: [C(0, \m), C(5, \m), C(7, \M7), C(8, \M), C(2, \dim), C(7, \M), C(0, \m)], voices: 4, seed: 2)],
+				[\harmonize, (melody: "E D C D E E E D D E G G E D C", voices: 4, seed: 2)],
+				[\cantus, (length: 9, seed: 2)]
+			].do {|x|
+				var p = I8THarmony.plan(x[0], x[1]), r = I8THarmony.run(x[0], x[1].copy);
+				var label = "% %v".format(x[0], x[1][\voices]);
+				this.assertEquals(p[\refused], false, "%: not refused".format(label));
+				this.assertEquals(p[\sizes].sum, p[\U], "%: U is the sum of the step sizes".format(label));
+				this.assert(r.relaxed.isEmpty, "%: nothing relaxed (one level built)".format(label));
+				this.assertEquals(r.ctx[\units][\unary], p[\U], "%: the build checked U raw verticals".format(label));
+			};
+		});
+	}
+
+	// each rule just under and just over its limit, through plan() and the call itself
+	test_R14_refusalRulesAtTheirLimits {
+		var p = I8THarmony.plan(\counterpoint, (melody: fux, voices: 3, seed: 1));
+		var big = p[\sizes].maxItem, u = p[\U], steps = p[\sizes].size;
+		var minWork = (steps - 1) * (I8THarmony.minCandidates.squared + (I8THarmony.beamWidth * I8THarmony.minCandidates));
+		// mustRun false: rule 3 only bounds the smallest search; at exactly that budget the search may
+		// still need relaxing, which the budget then refuses (no error either way)
+		var at = {|limits, rule, label, mustRun = true|
+			var q, r, err;
+			q = this.withLimits(limits, { I8THarmony.plan(\counterpoint, (melody: fux, voices: 3, seed: 1)) });
+			this.assertEquals(q[\rule], rule, "%: plan rule % (%)".format(label, rule, q[\rule]));
+			#r, err = I8TGuard.run({ this.withLimits(limits.copy.put(\timeBudget, 1e6), { I8THarmony.counterpoint(fux, 3, seed: 1) }) });
+			this.assert(err.isNil, "%: no error (%)".format(label, err !? { err.errorString }));
+			if( rule.notNil ) {
+				this.assert(r.isNil, "%: refused, nil (%)".format(label, r.class));
+			};
+			if( rule.isNil and: { mustRun } ) {
+				this.assert(r.notNil, "%: runs".format(label));
+				r !? { this.assertEquals(r.ctx[\units][\unary], u, "%: unary == U".format(label)) };
+			};
+		};
+		this.assertEquals(p[\rule], nil, "default limits: not refused");
+		at.((maxTuples: big), nil, "rule 1 at maxTuples = largest step %".format(big));
+		at.((maxTuples: big - 1), 1, "rule 1 one below");
+		at.((maxBuild: u), nil, "rule 2 at maxBuild = U %".format(u));
+		at.((maxBuild: u - 1), 2, "rule 2 one below");
+		at.((maxWork: minWork), nil, "rule 3 at maxWork = % (the smallest search)".format(minWork), false);
+		at.((maxWork: minWork - 1), 3, "rule 3 one below");
+	}
+
+	// the refusals of the plan's edge battery (plan §3.2 table): 132 steps with 4 voices is over
+	// maxBuild (rule 2), with 2 voices it fits; the wide-range strictness-0 request is rule 1
+	test_R14_edgeRequestsRefusedByTheRightRule {
+		var long = {|n| (fux ++ " ").dup(n).join.stripWhiteSpace };
+		var wide = [[-24, 12], [-12, 24], [0, 36], [12, 48]];
+		var t0 = Main.elapsedTime, p;
+		p = I8THarmony.plan(\counterpoint, (melody: long.(12), voices: 4, seed: 0));
+		this.assertEquals(p[\rule], 2, "132 steps, 4 voices: rule 2 (U %)".format(p[\U]));
+		this.assert(p[\U] > I8THarmony.maxBuild, "its U is over maxBuild");
+		this.assertEquals(I8THarmony.plan(\counterpoint, (melody: long.(12), voices: 2, seed: 0))[\rule], nil, "132 steps, 2 voices: fits");
+		this.assertEquals(I8THarmony.plan(\counterpoint, (melody: long.(6), voices: 4, seed: 0))[\rule], nil, "66 steps, 4 voices: fits");
+		this.assertEquals(I8THarmony.plan(\counterpoint, (melody: fux, voices: 4, strictness: 0, ranges: wide, seed: 0))[\rule], 1, "wide ranges, strictness 0: rule 1");
+		this.assertEquals(I8THarmony.plan(\counterpoint, (melody: fux, voices: 4, ranges: wide, seed: 0))[\rule], 2, "wide ranges, strictness 1: rule 2");
+		this.assert((Main.elapsedTime - t0) < 2, "five plans without building (% s)".format((Main.elapsedTime - t0).round(0.01)));
+	}
+
+	// maxBuild is shared by the relaxation levels: the impossible request builds at several levels,
+	// and under a maxBuild that covers only some of them it stops (nil, a warning) inside the budget
+	test_R14_relaxationLevelsShareTheBuildBudget {
+		var full = this.withLimits((timeBudget: 1e6), { I8THarmony.counterpoint(fux, 2, ranges: [[9, 9]], seed: 1) });
+		var first = I8THarmony.plan(\counterpoint, (melody: fux, voices: 2, ranges: [[9, 9]], seed: 1))[\U];
+		var total = full.ctx[\units][\unary];
+		this.assert(total > first, "several levels built (% > %)".format(total, first));
+		[total, total - 1, first].do {|b|
+			var r, err;
+			#r, err = I8TGuard.run({ this.withLimits((timeBudget: 1e6, maxBuild: b), { I8THarmony.counterpoint(fux, 2, ranges: [[9, 9]], seed: 1) }) });
+			this.assert(err.isNil, "maxBuild %: no error (%)".format(b, err !? { err.errorString }));
+			if( b == total ) { this.assert(r.notNil, "maxBuild % (all levels): a result".format(b)) } {
+				this.assert(r.isNil, "maxBuild %: stopped before a level it cannot cover (%)".format(b, r.class));
+			};
+		};
+	}
+
+	// ------------------------------------------------------------ R14 the search as a job that pauses (plan §3.4)
+
+	// limits of I8THarmonyJob for one test: set, run, restore
+	withJobLimits {|limits, func|
+		var old = limits.keys.collect {|k| [k, I8THarmonyJob.perform(k)] };
+		var res, err;
+		limits.keysValuesDo {|k, v| I8THarmonyJob.perform(k.asSetter, v) };
+		#res, err = I8TGuard.run(func);
+		old.do {|kv| I8THarmonyJob.perform(kv[0].asSetter, kv[1]) };
+		err !? { err.throw };
+		^res
+	}
+
+	// T1: the clock decides when a slice ends, never what is computed. Blocking (default slices),
+	// sliced at every clock read (sliceTime 0) and sliced with a stall injector (0-5 ms of busy
+	// wall time on every 50th unit; every 500th on the larger request, to keep the test short) give
+	// the same voices, cost and unit counts.
+	test_R14_slicedSearchGivesTheSameResult {
+		[
+			["fux 4", { I8THarmony.counterpoint(fux, 4, seed: 3) }, 50],
+			["major 4 strictness 0", { I8THarmony.counterpoint(major, 4, strictness: 0, seed: 3) }, 500]
+		].do {|x|
+			var every = x[2], burn = {|n|
+				var t;
+				if( (n % every) == 0 ) {
+					t = Main.elapsedTime + (((n div: every) % 6) / 1000);
+					while { Main.elapsedTime < t } { };
+				};
+			};
+			var get = {|r| [r.voices, r.cost, r.ctx[\units].atAll([\unary, \pair, \hist]), r.ctx[\plan][\cap]] };
+			var runs = this.withLimits((timeBudget: 1e6), {
+				var blocking = x[1].value, sliced, stalled;
+				sliced = this.withJobLimits((sliceTime: 0), x[1]);
+				stalled = this.withJobLimits((sliceTime: 0.004, onTick: burn), x[1]);
+				this.assert(sliced.ctx[\slices] > 10, "%: sliceTime 0 pauses often (% slices)".format(x[0], sliced.ctx[\slices]));
+				this.assert(stalled.ctx[\slices] > 1, "%: the stalled run pauses (% slices)".format(x[0], stalled.ctx[\slices]));
+				[blocking, sliced, stalled].collect(get)
+			});
+			this.assertEquals(runs[1], runs[0], "%: sliced == blocking".format(x[0]));
+			this.assertEquals(runs[2], runs[0], "%: stalled == blocking".format(x[0]));
+		};
+	}
+
+	// an error thrown inside a slice comes back through I8TGuard: the job is \failed, keeps the
+	// error, and the interpreter carries on. Through the engine call it is rethrown, as before.
+	test_R14_errorInsideASliceFailsTheJob {
+		var job, res, err;
+		this.withJobLimits((sliceTime: 0), {
+			job = I8THarmonyJob({|j| 100.do { j.tick(true) }; Error("boom inside a slice").throw; \never });
+			job.resume;
+			this.assertEquals(job.state, \paused, "first slice paused");
+			job.block;
+		});
+		this.assertEquals(job.state, \failed, "the job failed");
+		this.assert(job.error.notNil and: { job.error.errorString.contains("boom inside a slice") }, "it keeps the error (%)".format(job.error !? { job.error.errorString }));
+		this.assertEquals(job.done, true, "done");
+		this.assertEquals(1 + 1, 2, "the interpreter carries on");
+		#res, err = I8TGuard.run({ this.withJobLimits((onTick: {|k| if( k == 500 ) { Error("boom at unit 500").throw } }), { I8THarmony.counterpoint(fux, 3, seed: 1) }) });
+		this.assert(res.isNil and: { err.notNil and: { err.errorString.contains("boom at unit 500") } }, "the engine call rethrows it (%)".format(err !? { err.errorString }));
+		this.assertEquals(I8THarmony.counterpoint(fux, 3, seed: 1).voices.size, 3, "the next call works");
+	}
+
+	// cancel stops a paused job; a job never yields the caller's thread (tick outside its routine)
+	test_R14_jobCancelAndTickOutsideItsRoutine {
+		var job;
+		this.withJobLimits((sliceTime: 0), {
+			job = I8THarmonyJob({|j| 1000.do { j.tick(true) }; \finished });
+			job.resume;
+		});
+		this.assertEquals(job.state, \paused, "paused after one slice");
+		job.cancel;
+		this.assertEquals(job.state, \cancelled, "cancelled");
+		job.resume;
+		this.assertEquals(job.state, \cancelled, "resume after cancel does nothing");
+		this.withJobLimits((sliceTime: 0), { 20.do { job.tick(true) } });
+		this.assert(true, "tick from outside the routine returns");
+		this.withJobLimits((sliceTime: 0), {
+			job = I8THarmonyJob({|j| 1000.do { j.tick(true) }; \finished });
+			job.block;
+		});
+		this.assertEquals([job.state, job.result], [\done, \finished], "the blocking driver finishes");
+		this.assert(job.slices > 100, "in many slices (%)".format(job.slices));
+	}
+
+	// T1 source invariant: no clock in I8THarmony.sc (build, plan, search). The deadline lives in
+	// I8THarmonyJob; timeBudget is only declared, set to safetyNetSeconds and handed to the job.
+	test_R14_noClockReadsInI8THarmony {
+		var code = File.readAllString(I8THarmony.filenameSymbol.asString).split($\n).collect {|l|
+			var i = l.find("//"); i.notNil.if({ l.keep(i) }, { l })
+		};
+		var lines = {|word| code.selectIndices {|l| l.contains(word) } };
+		this.assertEquals(lines.("Main.elapsedTime"), [], "no Main.elapsedTime");
+		this.assertEquals(lines.("elapsedTime"), [], "no elapsedTime");
+		this.assertEquals(lines.("deadline"), [], "no deadline");
+		this.assertEquals(lines.("timeBudget").size, 3, "timeBudget only declared, initialised and handed to the job (lines %)".format(lines.("timeBudget") + 1));
+	}
+
+	// T2: the queue selection in the build keeps the same set as sort + keep (prPrune), on a cost
+	// list with many ties, in the original order
+	test_R14_buildSelectionKeepsThePruneSet {
+		var rnd = Routine({ loop { 1.0.rand.yield } }).randSeed_(7);
+		var c = 1452.collect {|i| [i, nil, (rnd.next * 60).round(0.5)] };
+		[1, 8, 64, 128, 500].do {|n|
+			var sel = I8THarmony.prSelectCheapest(nil, c, n), byPrune = I8THarmony.prPrune(c, n);
+			this.assertEquals(sel.size, n, "n %: n kept".format(n));
+			this.assertEquals(sel.collect(_[0]), byPrune.collect(_[0]).sort, "n %: the prune set, in original order".format(n));
+			// k < n: the build keeps 2 * maxCandidates + 1 so that every cap is below its size
+			[1, 7, 8, 63, 64, n - 1].select {|k| (k < n) and: { k >= 1 } }.asSet.do {|k|
+				this.assertEquals(I8THarmony.prPrune(sel, k), I8THarmony.prPrune(c, k), "n %: prune to % after selecting".format(n, k));
+			};
+		};
+		this.assertEquals(I8THarmony.prSelectCheapest(nil, c.keep(10), 64), c.keep(10), "fewer than n: unchanged");
+	}
+
+	// the doubling guard can ask for 2 * maxCandidates; the build keeps one more, so that pruning the
+	// kept list orders it by cost exactly as pruning the full list did. Values: the same request on
+	// plan commit 2 (3102ae3, before selection in the build), measured 2026-11-22 (c3/guard-base.log).
+	// Keeping exactly 2 * maxCandidates changed 18 of the 108 guard-probe results (c3/guard-nofix.log),
+	// this one among them (pair 125, hist 396, a different upper voice).
+	test_R14_doublingGuardSeesTheFullPruneOrder {
+		var r = this.withLimits((timeBudget: 1e6, minCandidates: 1, maxCandidates: 2), { I8THarmony.counterpoint(aeolian, 2, seed: 0) });
+		this.assertEquals(r.ctx[\plan][\retried], true, "re-planned");
+		this.assertEquals(r.ctx[\plan][\cap], 4, "at twice the cap = 2 * maxCandidates");
+		this.assertEquals(r.voices, [[9, 0, 11, 2, 0, 4, 5, 4, 2, 0, 11, 9], [9, 16, 14, 11, 12, 11, 9, 7, 11, 12, 20, 21]], "the commit-2 voices");
+		this.assertEquals(r.ctx[\units].atAll([\unary, \pair, \hist]), [122, 123, 401], "the commit-2 unit counts");
+	}
+
+	// ------------------------------------------------------------ review of da680a8 (i8t-review 2026-11-22)
+
+	// the wall-clock net is 30 s by default (ASSUMED, FB Q1 open: plan §6's minimal safe version), a
+	// named class variable. At 5 s it changed results under load (12 of 24 requests, i8t-review).
+	test_R14_safetyNetIs30Seconds {
+		this.assertEquals(I8THarmony.safetyNetSeconds, 30, "safetyNetSeconds");
+		this.assertEquals(I8THarmony.timeBudget, I8THarmony.safetyNetSeconds, "timeBudget defaults to it");
+	}
+
+	// rule 3 bounds the search; live mode runs none, so it does not refuse there. 803 steps with 2
+	// voices: (803 - 1) * 256 = 205312 > maxWork 200000, so phrase mode refuses it by rule 3.
+	test_R14_rule3DoesNotApplyInLiveMode {
+		var long = (fux ++ " ").dup(73).join.stripWhiteSpace, live, phrase, err;
+		this.assertEquals(I8THarmony.parseMelody(long).size, 803, "803 steps");
+		this.assertEquals(I8THarmony.plan(\counterpoint, (melody: long, voices: 2, seed: 1))[\rule], 3, "phrase plan: rule 3");
+		#phrase, err = I8TGuard.run({ I8THarmony.counterpoint(long, 2, seed: 1) });
+		this.assert(err.isNil and: { phrase.isNil }, "phrase mode refuses it quietly (% %)".format(phrase.class, err !? { err.errorString }));
+		#live, err = I8TGuard.run({ I8THarmony.counterpoint(long, 2, seed: 1, mode: \live) });
+		this.assert(err.isNil, "live: no error (%)".format(err !? { err.errorString }));
+		this.assert(live.isKindOf(I8THarmonyLive), "live mode accepts it (%)".format(live.class));
+		live !? { this.assertEquals(live.cands.size, 803, "candidates for every step") };
+	}
+
+	// purely numeric strings are numbers, uncapped, as before 59bd026; note names still go to I8TScale
+	test_R14_numericStringsAreNumbers {
+		this.assertEquals(I8THarmony.parseNote("200"), 200.0, "\"200\"");
+		this.assertEquals(I8THarmony.parseNote("-3.5"), -3.5, "\"-3.5\"");
+		this.assertEquals(I8THarmony.parseNote("7"), 7.0, "\"7\"");
+		this.assertEquals(I8THarmony.parseMelody("200 7").collect(_[\val]), [200.0, 7.0], "in a melody");
+		this.assertEquals(I8THarmony.parseNote("C44"), I8TScale.parseNote("C44"), "a note name: I8TScale");
+		this.assertEquals(I8THarmony.parseNote(\Eb3), I8TScale.parseNote(\Eb3), "a Symbol note name: I8TScale");
+	}
+
+	// prPlan keeps inside the budget it is given: 11 steps of 100 candidates, beam 24, budget 20000.
+	// bound(K) = 10 K^2 + 240 K: K = 34 gives 19720 <= 20000, K = 35 gives 20650.
+	test_R14_planStaysInsideTheBudgetItIsGiven {
+		var sizes = 100 ! 11, p = I8THarmony.prPlan(sizes, 20000, 8, 64, 24), q = I8THarmony.prPlan(sizes, 1e6, 8, 64, 24);
+		this.assertEquals(p[\cap], 34, "the largest K inside the budget");
+		this.assertEquals(p[\bound], 19720, "its bound");
+		this.assert(p[\bound] <= 20000, "bound <= budget");
+		this.assertEquals(p[\fits], true, "fits");
+		this.assertEquals(q[\cap], 64, "a large budget: maxK");
+		this.assertEquals(I8THarmony.prPlan(sizes, 1000, 8, 64, 24)[\fits], false, "below the smallest search: does not fit");
 	}
 }

@@ -6,12 +6,11 @@ Routine({
 	var errors = List.new, t = Main.elapsedTime;
 	UnitTest.reset;
 	UnitTest.reportPasses = false;
+	// I8TGuard, not try: try's stack bug (sclang #232) corrupts the caller when a test throws with
+	// operands pending (see Classes/Utilities/I8TGuard.sc). The test bodies neither wait nor yield.
 	TestI8THarmony.findTestMethods.do {|method|
-		try {
-			TestI8THarmony.new.runTestMethod(method, false);
-		} {|e|
-			errors.add("% : %".format(method.name, e.errorString));
-		};
+		var err = I8TGuard.run({ TestI8THarmony.new.runTestMethod(method, false) })[1];
+		err !? { errors.add("% : %".format(method.name, err.errorString)) };
 	};
 	"\n==== I8THarmony tests (% s) ====".format((Main.elapsedTime - t).round(0.1)).postln;
 	"passes: %  failures: %  errors: %".format(UnitTest.passes.size, UnitTest.failures.size, errors.size).postln;
