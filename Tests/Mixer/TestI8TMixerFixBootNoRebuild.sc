@@ -54,4 +54,21 @@ TestI8TMixerFixBootNoRebuild : I8TMixerTestCase {
 			this.assertEquals(after[2][1].asInteger, 0, "freeing INSTRUMENT removes its ServerTree entry");
 		};
 	}
+
+	// i8t-review MED1: the warning said "Re-create INSTRUMENT()", but INSTRUMENT() returns the same
+	// stale singleton. It must name a command that gives a working mixer, and that command must work.
+	test_rebootWarning_namesWorkingCommand {
+		var r = I8TMixerTestEnv.runChild("rebootRecover", 120), warn, boot, rec, cmd;
+		warn = r.output.findRegexp("WARNING: INSTRUMENT: the server \\(re\\)booted[^\n]*");
+		boot = r.output.findRegexp("I8T-RR afterBoot stale=([a-z]+)");
+		rec = r.output.findRegexp("I8T-RR recovered stale=([a-z]+) newMixer=([a-z]+)");
+		cmd = r.output.findRegexp("I8T-RR afterCmdPeriod rebuilt=([a-z]+)");
+		this.assertEquals(r.exit, 0, "child exits cleanly " ++ I8TMixerTestEnv.childInfo(r));
+		this.assert(warn.size >= 1 and: { warn[0][1].contains("i.kill; i = INSTRUMENT()") },
+			"reboot warning names `i.kill; i = INSTRUMENT()` (%)".format(warn !? { warn[0] !? { warn[0][1] } }));
+		this.assert(boot.size >= 2 and: { boot[1][1] == "true" }, "mixer stale after the boot " ++ I8TMixerTestEnv.childInfo(r));
+		this.assert(rec.size >= 3 and: { rec[1][1] == "false" } and: { rec[2][1] == "true" },
+			"the named command gives a new, non-stale mixer " ++ I8TMixerTestEnv.childInfo(r));
+		this.assert(cmd.size >= 2 and: { cmd[1][1] == "true" }, "the new mixer rebuilds on Cmd-. " ++ I8TMixerTestEnv.childInfo(r));
+	}
 }

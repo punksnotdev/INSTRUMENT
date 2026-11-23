@@ -110,7 +110,7 @@ I8TMixer : Sequenceable
 	markStale {
 		if( stale != true ) {
 			stale = true;
-			"INSTRUMENT: the server (re)booted, so the mixer cannot be rebuilt there. Re-create INSTRUMENT() to get its mixer back.".warn;
+			"INSTRUMENT: the server (re)booted, so the mixer cannot be rebuilt there. Run `i.kill; i = INSTRUMENT()` to get a working mixer back (plain INSTRUMENT() returns the same stale one).".warn;
 		};
 	}
 
