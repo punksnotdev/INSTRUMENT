@@ -12,14 +12,19 @@ are snapped to it (`ParameterTrack:gridBeat`), and a computed wait a little belo
 (`ParameterTrack:waitTolerance`, 1e-9 x max(1, |beat|)). A read used only locally, to compute one
 wait or a bar number for a warning, is harmless.
 
-Grep (re-run on i8t/w1c-api 2cbad64 with `Classes/` equal to main 6fd75ed, 2026-11-23):
+Grep (measured: re-run on i8t/w1c-mixer e96b784, which has main e9294d8 merged in, 2026-11-23 ~18:05 CST):
 
 ```
 grep -rnE "thisThread\.beats|[cC]lock(\.default)?\.beats|nextTimeOnGrid" Classes Extensions | grep -vE ":\s*//"
 ```
 
-The grep finds 16 lines: 14 lines read the beat (15 reads) and 2 lines call `nextTimeOnGrid`. Line
-numbers are for main 6fd75ed. A second pass looked for other clock reads (`elapsedBeats`,
+The grep finds 17 lines: 15 lines read the beat (16 reads) and 2 lines call `nextTimeOnGrid`. Line
+numbers are for e96b784. Since the 16-line census on main 6fd75ed: the Looper's recording-start read
+moved from :159 to :160, and the Looper gained a raw read at :166 (the duration kept when Cmd-. frees
+the rec synth, w1b-mixer item 4). w1c-mixer changed no beat read: its mixer edits (fxSet, treeReady,
+the ServerTree/ServerBoot hooks, I8TMain:kill freeing the mixer) read no clock beat. The mixer's
+rebuild-in-flight window (`I8TMixer:rebuildInFlight`, `syncSince`) uses `Main.elapsedTime`, wall
+seconds, not a clock beat, so the grep does not list it. A second pass looked for other clock reads (`elapsedBeats`,
 `beatInBar`, `secs2beats`, `thisThread.seconds`). It found only `thisThread.seconds` warning
 throttles (`I8TMain.sc:1188`, `I8TInstrumentGroup.sc:444`, `I8TParser.sc:42/57/74`). Those keep
 seconds for "warn at most every n s" and no musical time.
@@ -38,9 +43,9 @@ seconds for "warn at most every n s" and no musical time.
 | `Classes/Core/Sequencing/I8TSequencer.sc:410` (`nextTimeOnGrid(1)`) | `beats`, the beat counter, plus the ticks missed while panicked | `nextTimeOnGrid` returns a whole beat. The difference is `.round.asInteger`. |
 | `Classes/Core/Sequencing/I8TSequencerTrack.sc:166` (`nextTimeOnGrid(bar)`) | `at`, the bar line resume plays on. Through `play(positionAt(at))` it becomes the resumed track's origin | A whole-bar beat, and the resumed play runs at bar quantize, so its new origin is `gridBeat(bar) - start`. The start `at - cycleOrigin` carries the old origin's error (raw drift for a quantize-0 origin). A start within 1e-9 of a cycle boundary snaps to step 0 (ParameterTrack:119, S22); any other step the error puts a little in the past plays now through the `waitTolerance` window. |
 | `Classes/Harmony/I8THarmonyLive.sc:89` | `curBeats`, the beat of the last vertical chosen | Raw float, but only compared with a 0.001-beat tolerance ("has the logical time moved on"). No position is derived from it. |
-| `Extensions/Looper/I8TLooper.sc:159` | `lastDuration`, the beat a recording started | Raw `TempoClock.default` beat. It is used once, at :124, as end minus start over tempo: a buffer length in seconds, where millisecond precision is enough. It reads `TempoClock.default`, not `main.clock` (Looper tempo-follow is open, audit Q6). |
+| `Extensions/Looper/I8TLooper.sc:160` | `lastDuration`, the beat a recording started | Raw `TempoClock.default` beat. It is used at :124 (stopRecording) and :166 (Cmd-. frees the rec synth), each time as end minus start over tempo: a buffer length in seconds, where millisecond precision is enough. It reads `TempoClock.default`, not `main.clock` (Looper tempo-follow is open, audit Q6). |
 
-## Local reads (5 lines)
+## Local reads (6 lines)
 
 | Site | What it computes | Why it is safe |
 |---|---|---|
@@ -48,7 +53,8 @@ seconds for "warn at most every n s" and no musical time.
 | `Classes/Core/Sequencing/I8TParameterTrack.sc:296` | `now` inside the `waitOrRestart` loop: the bar-line test and the next wait | Compared with a 1e-6 tolerance. |
 | `Classes/Core/Sequencing/I8TParameterTrack.sc:317` | `waitTolerance`, the float window for a step whose wait is a little below 0 (used at :131) | 1e-9 x max(1, \|beat\|). It scales with the beat: about 1e-8 at beat 10, 2e-4 at beat 2e5, 1e-3 at beat 1e6 (arithmetic). That width is what tolerates a drifted quantize-0 origin (S25, R9a, Q12). It also means a real step up to that far in the past plays as if due now at large beats (review E1/E4: a step 1e-4 beats in the past replays at beat 2e5); that case is left to the seq-core lane. |
 | `Classes/Core/Sequencing/I8TSequencer.sc:143` | `waitToNextBar`: the bar routine's wait to the next bar line | `+ 1e-6` before `floor`, so a read a hair before a bar does not wait a whole bar. |
-| `Extensions/Looper/I8TLooper.sc:124` | `recDuration`, the recording length | See :159. |
+| `Extensions/Looper/I8TLooper.sc:124` | `recDuration`, the recording length | See :160. |
+| `Extensions/Looper/I8TLooper.sc:166` | `durations[nextLayer]` when Cmd-. frees the rec synth (its `onFree`): the length recorded up to then | Same as :124: end minus the :160 start over tempo, a buffer length in seconds, where millisecond precision is enough. Also `TempoClock.default`, not `main.clock`. |
 
 ## Rule
 
