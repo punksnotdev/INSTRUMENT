@@ -8,6 +8,12 @@
 // Judged from the OSC the fake server logged, replayed by a small node model.
 TestI8TMixerFixCmdPeriodEdges : I8TMixerTestCase {
 
+	// a test that turns the auto-ack off must not leak that into later tests, even if it throws
+	tearDown {
+		I8TMixerTestTrapAddr.ackSync = true;
+		super.tearDown;
+	}
+
 	argIs {|m, cmdNum, name| ^I8TMixerTestTrapAddr.isCmd(m, cmdNum, name) }
 
 	// replays the logged OSC into a node model: answers (dups: creations of a node that already

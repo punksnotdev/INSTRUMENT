@@ -1467,6 +1467,9 @@ I8TMain : Event
 	kill {
 		// re-inits piled dead mains up in CmdPeriod.objects (each would panic on Cmd-.)
 		CmdPeriod.remove(this);
+		// the mixer's ServerTree / ServerBoot hooks go now (I8TMixer:free only removes hooks, so
+		// a later I8TMain:free calling it again is harmless)
+		mixer !? { mixer.free };
 		if( instance.notNil ) {
 			this.stop();
 			// a non-singleton main (I8TMain(server, true)) must not drop the singleton

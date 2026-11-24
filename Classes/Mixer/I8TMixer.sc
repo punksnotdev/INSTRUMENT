@@ -85,8 +85,8 @@ I8TMixer : Sequenceable
 		var server = main.server;
 		if( main.mixer !== this ) { ^this };
 		this.free;
-		treeFunc = { if( this.mainKilled ) { this.free } { this.rebuild } };
-		bootFunc = { if( this.mainKilled ) { this.free } { this.markStale } };
+		treeFunc = { this.rebuild };
+		bootFunc = { this.markStale };
 		ServerTree.add(treeFunc, server);
 		ServerBoot.add(bootFunc, server);
 		// permanent: a Cmd-. while a rebuild is in flight must not lose its /synced
@@ -117,13 +117,7 @@ I8TMixer : Sequenceable
 
 	isStale { ^stale == true }
 
-	// I8TMain:kill (on main 25e98a1 and on w1b-api) swaps nodes, an IdentityDictionary, for a plain
-	// Dictionary: the only state both versions change on a kill. A killed main's mixer never rebuilds,
-	// and its hooks remove themselves the next time they run (Cmd-. or boot).
-	// DEFERRED until w1b-api lands: I8TMain:kill calls mixer.free and this test goes.
-	mainKilled { ^main.nodes.class === Dictionary }
-
-	// removes this mixer's server hooks (I8TMain:free calls it; after a kill the hooks call it).
+	// removes this mixer's server hooks (I8TMain:kill and I8TMain:free call it; safe to call twice).
 	// Does not call I8TNode:free (main.free(this)): I8TMain:free is what calls this.
 	free {
 		var server = main !? { main.server };
@@ -148,7 +142,7 @@ I8TMixer : Sequenceable
 	rebuild {
 		var server = main.server, msgs = List.new, chans;
 		if( main.mixer !== this ) { ^this };
-		if( masterGroup.isNil or: { this.isStale } or: { this.mainKilled } ) { ^this };
+		if( masterGroup.isNil or: { this.isStale } ) { ^this };
 		// double Cmd-.: both ServerTree runs come after both /g_freeAll, so the first bundle is
 		// enough. A run after a later /g_freeAll comes after the server answered the first /sync
 		// (the server answers in order), so it is never skipped.
