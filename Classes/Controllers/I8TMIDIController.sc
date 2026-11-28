@@ -35,6 +35,9 @@ MIDIController {
 
 	}
 
+	// R10: the MIDIdefs are permanent (Cmd-. is a panic, the bindings survive it);
+	// free / MIDIManager:free / removeDevice drop them. Redefining under the same
+	// key reuses the def, so permanent_ is idempotent here.
 	addResponder {|messageType, sourceId, ctlNum, channel|
 		switch(messageType,
 			\cc, {
@@ -45,7 +48,7 @@ MIDIController {
 
 					}, ctlNum, channel, sourceId
 				);
-				callbacks[\cc]= func;
+				callbacks[\cc]= func.permanent_(true);
 
 			},
 			\note, {
@@ -62,7 +65,7 @@ MIDIController {
 					}, ctlNum, channel, sourceId
 				);
 
-				callbacks[\noteOn]= func;
+				callbacks[\noteOn]= func.permanent_(true);
 
 				func = MIDIdef.noteOff( (name ++ "_noteOff" ).asSymbol,
 					{arg ...args;
@@ -72,7 +75,7 @@ MIDIController {
 					}, ctlNum, channel, sourceId
 				);
 
-				callbacks[\noteOff]= func;
+				callbacks[\noteOff]= func.permanent_(true);
 
 
 			},
@@ -91,6 +94,12 @@ MIDIController {
 			sourceId = sourceId_;
 			this.addResponder( type, sourceId, ctlNum, channel );
 		};
+	}
+
+	// drop this controller's responders (they are permanent, Cmd-. no longer does)
+	free {
+		callbacks.do({|f| if( f.isKindOf(AbstractResponderFunc) ) { f.free } });
+		callbacks = ();
 	}
 
 	set {|param1,param2|

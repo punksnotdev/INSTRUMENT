@@ -119,17 +119,147 @@ TestI8TMixerFixMIDIHotplug : UnitTest {
 		this.assertEquals(cm.midi.client.lists, polls, "no polling after kill");
 	}
 
-	test_watcher_cmdPeriodStopsWithoutLeak {
-		var cm = this.makeManager;
-		cm.midiWatch_(true, 0.05);
-		this.assert((CmdPeriod.objects ? #[]).includes(cm.midi), "watching registers one CmdPeriod hook");
-		// what CmdPeriod.run does: clear AppClock, then call every object's doOnCmdPeriod
+	// R10: Cmd-. without clearing AppClock (doOnCmdPeriod alone) still leaves one watcher
+	test_watcher_cmdPeriodHook_rearmsWithoutLeak {
+		var cm = this.makeManager, polls;
+		cm.midiWatch_(true, 0.1);
+		this.assertEquals(this.hooks(cm), 1, "one CmdPeriod hook");
 		cm.midi.doOnCmdPeriod;
-		this.assert(cm.midiWatch.not, "Cmd-. stops the watcher (ASSUMED: re-enable by hand)");
-		this.assert((CmdPeriod.objects ? #[]).includes(cm.midi).not, "and removes its hook");
+		cm.midi.doOnCmdPeriod;
+		this.assert(cm.midiWatch, "Cmd-. keeps the watcher on (R10)");
+		this.assertEquals(this.hooks(cm), 1, "still one hook");
+		cm.midiWatch_(true, 0.1);
+		this.assertEquals(this.hooks(cm), 1, "watch on twice = once");
+		polls = cm.midi.client.lists;
+		1.0.wait;
+		this.assert((cm.midi.client.lists - polls).inclusivelyBetween(1, 13),
+			"one routine polls (~10 in 1 s at 0.1 s; doubled would be ~20): %".format(cm.midi.client.lists - polls));
+	}
+
+	// ---------------------------------------------------------------- R10: Cmd-.
+
+	// how many times this manager is registered with CmdPeriod
+	hooks {|cm| ^(CmdPeriod.objects ? #[]).count {|o| o === cm.midi } }
+
+	// every responder func alive (MIDIdef.all and AbstractResponderFunc's registry)
+	liveFuncs { ^AbstractResponderFunc.allFuncProxies.values.inject(0) {|n, l| n + l.size } }
+
+	// A real CmdPeriod.run (it clears SystemClock and AppClock and calls every hook),
+	// with two guards. freeServers off: it must never message a server (57110).
+	// ASSUMED: only the MIDI hooks (and `alsoKeep`, e.g. the test's own I8TMain) are
+	// kept for the run, so the I8TMains and mixer hooks other tests of this process
+	// left registered are not panicked by it.
+	realCmdPeriod {|...alsoKeep|
+		var saved = (CmdPeriod.objects ? #[]).copy, freeServers = CmdPeriod.freeServers, keep, others;
+		keep = saved.select {|o| o.isKindOf(AbstractResponderFunc) or: { o.isKindOf(MIDIManager) } or: { alsoKeep.includes(o) } };
+		others = saved.reject {|o| keep.includes(o) };
+		CmdPeriod.objects = List.newFrom(keep);
+		CmdPeriod.freeServers = false;
+		CmdPeriod.run;
+		CmdPeriod.freeServers = freeServers;
+		// a List again (List ++ may answer an Array, whose add does not grow in place)
+		CmdPeriod.objects = List.newFrom(CmdPeriod.objects.asArray ++ others.asArray);
+	}
+
+	test_cmdPeriod_respondersSurvive_noDuplicates {
+		var cm = this.makeManager, t = I8TMixerTestTarget.new, keys = this.ccDefs.asArray.sort, funcs;
+		cm.map(this.knob(cm), t, \cutoff, [0, 1]);
+		funcs = this.liveFuncs;
+		this.realCmdPeriod;
+		this.assertEquals(this.turn(t, 9001), List[[\cutoff, 1.0]], "after Cmd-.: the mapped cc still reaches the target, once");
+		this.assertEquals(this.ccDefs.asArray.sort, keys, "same MIDIdefs after Cmd-.");
+		this.assert(keys.every {|k| MIDIdef.all[k].permanent and: { (CmdPeriod.objects ? #[]).includes(MIDIdef.all[k]).not } },
+			"the MIDIdefs are permanent (not CmdPeriod's to free)");
+		this.realCmdPeriod;
+		this.assertEquals(this.turn(t, 9001).size, 1, "double Cmd-.: one cc -> one set");
+		this.assertEquals(this.ccDefs.asArray.sort, keys, "double Cmd-.: no MIDIdef added");
+		this.assertEquals(this.liveFuncs, funcs, "double Cmd-.: no responder func added");
+		this.assertEquals(this.hooks(cm), 1, "the manager's one CmdPeriod hook stays");
+	}
+
+	test_cmdPeriodThenRescan_rebindsWithoutStrays {
+		var cm = this.makeManager, t = I8TMixerTestTarget.new, funcs;
+		cm.map(this.knob(cm), t, \cutoff, [0, 1]);
+		funcs = this.liveFuncs;
+		this.realCmdPeriod;
+		MIDIClient.i8tFake([MIDIEndPoint("HotplugPad", "HotplugPad MIDI 1", 7777)], []);
+		cm.midiRescan;
+		this.assertEquals(this.turn(t, 7777), List[[\cutoff, 1.0]], "Cmd-. then rescan: cc from the new uid reaches the target once");
+		this.assertEquals(this.ccDefs.size, 2, "two cc MIDIdefs, as before");
+		this.assertEquals(this.liveFuncs, funcs, "rescan adds no responder func");
+		this.assert(this.ccDefs.every {|k| MIDIdef.all[k].permanent }, "re-bound defs stay permanent");
+	}
+
+	test_free_leavesNoDefs {
+		var defs0 = MIDIdef.all.size, funcs0 = this.liveFuncs, cm = this.makeManager, t = I8TMixerTestTarget.new;
+		cm.map(this.knob(cm), t, \cutoff, [0, 1]);
+		this.assertEquals(MIDIdef.all.size - defs0, 2, "two MIDIdefs bound");
+		cm.free;
+		this.assertEquals(MIDIdef.all.size, defs0, "free: no MIDIdef left");
+		this.assertEquals(this.liveFuncs, funcs0, "free: no responder func left");
+		this.assertEquals(this.hooks(cm), 0, "free: no CmdPeriod hook");
+		this.assertEquals(this.turn(t, 9001).size, 0, "free: the cc reaches nothing");
+		cm.free;
+		this.assertEquals(MIDIdef.all.size, defs0, "free twice == once");
+	}
+
+	test_midiOnAgain_freesOldDefs {
+		var defs0 = MIDIdef.all.size, cm = this.makeManager;
+		cm.midi = true;
+		this.assertEquals(MIDIdef.all.size, defs0, "replacing the MIDI manager frees the old one's MIDIdefs");
+	}
+
+	// No I8TMain edit in this lane: I8TMain:kill does not reach the controllers, so
+	// a killed main's responders go on its watcher's next poll, or on the next Cmd-.
+	// (when main's non-permanent defs went too).
+	test_kill_thenCmdPeriod_leavesNoDefs {
+		var defs0 = MIDIdef.all.size, funcs0 = this.liveFuncs, main = I8TMain(I8TMixerTestEnv.fake, true), cm = main.controllerManager;
+		MIDIClient.i8tFake([MIDIEndPoint("HotplugPad", "HotplugPad MIDI 1", 9001)], []);
+		main.midi = true;
+		managers.add(cm);
+		cm.midi.client = I8TFakeMIDIClient.new;
+		cm.midi.addDevices(["HotplugPad"], (hotplugpad: this.class.spec));
+		this.assertEquals(MIDIdef.all.size - defs0, 2, "two MIDIdefs bound");
+		this.realCmdPeriod(main);
+		this.assertEquals(MIDIdef.all.size - defs0, 2, "a live main's Cmd-. keeps them");
+		this.assert(cm.midi.devices[\hotplugpad].notNil, "and its device");
+		main.kill;
+		this.realCmdPeriod;
+		this.assertEquals(MIDIdef.all.size, defs0, "killed main, then Cmd-.: no MIDIdef left");
+		this.assertEquals(this.liveFuncs, funcs0, "no responder func left");
+		this.assertEquals(this.hooks(cm), 0, "no CmdPeriod hook left");
+	}
+
+	test_kill_watcherOn_freesDefs {
+		var defs0 = MIDIdef.all.size, main = I8TMain(I8TMixerTestEnv.fake, true), cm = main.controllerManager;
+		MIDIClient.i8tFake([MIDIEndPoint("HotplugPad", "HotplugPad MIDI 1", 9001)], []);
+		main.midi = true;
+		managers.add(cm);
+		cm.midi.client = I8TFakeMIDIClient.new;
+		cm.midi.addDevices(["HotplugPad"], (hotplugpad: this.class.spec));
 		cm.midiWatch_(true, 0.05);
-		cm.midiWatch_(true, 0.05);
-		this.assertEquals((CmdPeriod.objects ? #[]).count {|o| o === cm.midi }, 1, "watch on twice = once");
+		main.kill;
+		0.4.wait;
+		this.assertEquals(MIDIdef.all.size, defs0, "killed main + watcher: its next poll frees the MIDIdefs");
+		this.assert(cm.midiWatch.not, "and stops");
+	}
+
+	test_watcher_survivesRealCmdPeriod_exactlyOne {
+		var cm = this.makeManager, t = I8TMixerTestTarget.new, polls;
+		cm.map(this.knob(cm), t, \cutoff, [0, 1]);
+		cm.midiWatch_(true, 0.1);
+		this.realCmdPeriod;
+		this.realCmdPeriod;
+		this.assert(cm.midiWatch, "Cmd-. (twice) keeps the watcher on");
+		this.assertEquals(this.hooks(cm), 1, "one CmdPeriod hook");
+		polls = cm.midi.client.lists;
+		1.0.wait;
+		this.assert((cm.midi.client.lists - polls).inclusivelyBetween(1, 13),
+			"still polling after Cmd-., one routine (~10 in 1 s; two would be ~20): %".format(cm.midi.client.lists - polls));
+		MIDIClient.i8tFake([MIDIEndPoint("HotplugPad", "HotplugPad MIDI 1", 7777)], []);
+		0.5.wait;
+		this.assertEquals(cm.midi.rescanCount, 1, "a replug after Cmd-. -> exactly one rescan");
+		this.assertEquals(this.turn(t, 7777).size, 1, "and the cc reaches the target once");
 	}
 
 	test_midiOnAgain_freesOldWatcher {
@@ -139,8 +269,8 @@ TestI8TMixerFixMIDIHotplug : UnitTest {
 		this.assert(old.watching.not, "replacing the MIDI manager stops the old watcher");
 	}
 
-	// Feature untouched: a session that never rescans binds exactly what main's
-	// code binds (keys, sources, numbers, channels) and schedules / registers nothing.
+	// Feature untouched (watcher off, no rescan, no Cmd-.): binds exactly what main's
+	// code binds (keys, sources, numbers, channels) and schedules / polls nothing.
 	// Written to pass on main too (new API only behind respondsTo): run on a main
 	// tree, it shows main binds the same.
 	test_untouched_bindsLikeMain {
@@ -157,8 +287,10 @@ TestI8TMixerFixMIDIHotplug : UnitTest {
 			this.assertEquals(cm.midi.client.reconnects + cm.midi.client.lists, 0, "OS MIDI side never called");
 			this.assert(cm.midiWatch.not, "no watcher");
 		};
-		this.assertEquals(nonDefs.value, cmdObjects, "CmdPeriod gets nothing but MIDIdefs (as main)");
-		this.assert(defs.every {|k| (CmdPeriod.objects ? #[]).includes(MIDIdef.all[k]) }, "the MIDIdefs are not permanent (Cmd-. frees them, as main)");
+		// main registers only its MIDIdefs; R10 makes them permanent and registers the
+		// manager instead (its Cmd-. hook), nothing else
+		this.assertEquals((CmdPeriod.objects ? #[]).reject {|o| o.isKindOf(MIDIFunc) or: { o === cm.midi } }.size, cmdObjects,
+			"CmdPeriod gets nothing but the MIDIdefs or this manager");
 	}
 }
 
