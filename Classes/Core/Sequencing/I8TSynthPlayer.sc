@@ -195,7 +195,7 @@ I8TSynthPlayer : I8TSynthInstrument
 
 	play {|position|
 		var r = super.play(position);
-		this.prVoicesDo({|v| v.play(position) });
+		this.prVoicesDo({|v| v.prFromParent(\play, position) });
 		^r
 	}
 	pause {|position|
@@ -853,7 +853,7 @@ I8TSynthPlayer : I8TSynthInstrument
 			synth.release;
 		});
 		r = super.stop(position);
-		this.prVoicesDo({|v| v.stop(position) });
+		this.prVoicesDo({|v| v.prFromParent(\stop, position) });
 		^r
 	}
 

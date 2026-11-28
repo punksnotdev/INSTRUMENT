@@ -19,11 +19,17 @@ Implemented **[m]** (`git log`, 2026-11-27):
   its voices. `voices = n` below the count removes the top voices (stop, `removeNode`, unregister the track,
   one notice naming them); a later grow makes fresh voices without the old patterns.
   The sequenced case is in `TestI8TVoices` (`test_c3_*`), not in an `S22` case file. Choices (**ASSUMED**):
-  - `i.play`/`i.stop` call every node, voices included, and the parent forwards to them as well. So a voice
-    skips a second `play` (or `stop`) at the same logical time with no position and nothing triggered in
-    between. Without that, `i.play` would restart a running voice track on the next bar, and `i.stop` would
-    release a mono voice twice. A voice with no sequencer yet (init's `play`, before `addNode`) marks nothing,
-    so `voices_`'s `play` of a voice made while the session plays still runs (`test_c3_voiceMadeWhilePlayingPlays`).
+  - `i.play`/`i.stop` call every node, voices included, and the parent forwards to them as well: one `i.play`
+    reaches a voice twice, once directly and once through its parent. The second call of such a pair is
+    skipped only when it would change nothing: one direct and one parent call (two direct or two parent calls
+    never pair), same selector, same logical time, no trigger in between, and the voice's track already where
+    the call puts it (play: the track and all its parameter tracks playing; stop: none). The pair clears the
+    mark. Without the skip, `i.play` would restart a running voice track on the next bar and `i.stop` would
+    release a mono voice twice. Review MED-1 (8969e98): the first version marked by logical time only, so
+    `main.play; p.pause; p.play` or `main.play; main.pause; main.play` at one time silenced every voice
+    (a pause, or `i.pause`, which stops tracks without calling the nodes, did not clear the mark). Pinned by
+    `test_c3_transportAtOneTimeAsPlain` (13 sequences, voices = a plain instrument) and
+    `test_c3_skipOnlyDropsANoOp` (one case per condition; each goes red when that condition is removed) **[m]**.
   - Pinned by `TestI8TVoices:test_c3_untouchedTransportAsMain`: on an instrument without voices, `note`,
     `clock_`, `setClock`, `go`, `pause`, `play`, `stop`, `i.play`/`i.stop` and a mono `stop` leave the track
     state and the OSC count main `f1b482f` gives (golden captured on a `git archive f1b482f` tree, 2026-11-28) **[m]**.

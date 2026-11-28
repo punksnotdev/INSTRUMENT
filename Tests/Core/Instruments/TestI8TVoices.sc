@@ -563,14 +563,120 @@ TestI8TVoices : UnitTest {
 		this.assertEquals(offs.size, 1, "i.stop releases mono voice 1 once (%)".format(I8TTestTrapAddr.gateOffs));
 	}
 
-	// C3's same-time play skip must not swallow voices_'s play of a new voice (init's play
-	// runs before addNode, at the same logical time): as on C2, a voice made while i.play'ing plays
+	// behaviour pin (as on C2): a voice made while i.play'ing plays. Not a guard test: the track
+	// is played by createTrack (I8TSequencer:createTrack) whatever the voice's play does
 	test_c3_voiceMadeWhilePlayingPlays {
 		var p = this.newPlayer(TestI8TSynthPlayerFixes.gated);
 		main.play;
 		p.voices = 2;
 		this.assertEquals(this.voiceTrack(p, 1).playing, true, "voice 1's track plays");
 		this.assertEquals(p.voice(1).playing, true, "and voice 1 is playing");
+		main.stop;
+	}
+
+	// review MED-1 on C3: transport sequences at ONE logical time play every voice as a plain
+	// instrument q plays (same counts: none silenced, none doubled). Each instrument has its
+	// own pitch; notes are counted by /s_new freq over the next 2 bars.
+	test_c3_transportAtOneTimeAsPlain {
+		var p = this.newPlayer(TestI8TSynthPlayerFixes.gated), q = this.newPlayer(TestI8TSynthPlayerFixes.gated);
+		var insts, freqs, count, tempo = main.tempo, run;
+		p.voices = 3;
+		insts = [q, p, p.voice(1), p.voice(2)];
+		freqs = insts.collect {|i, k| this.newArg(\freq, { i.trigger(\note, this.noteEvent(k * 5)) }) };
+		this.assert(freqs.asSet.size == 4 and: { freqs.every(_.notNil) }, "four distinct pitches %".format(freqs));
+		insts.do {|i, k| i.note(Array.fill(4, k * 5).join(" ")) };
+		main.stop;
+		main.tempo = 240;
+		count = { insts.collect {|i, k| this.gateNews.count {|e| this.argOf(e[2], \freq) == freqs[k] } } };
+		// pre: running first (1 bar) or not; f: the calls, with no wait between them
+		run = {|label, pre, f|
+			var got;
+			main.stop; 0.01.wait;
+			if( pre ) { main.play; this.waitBars(1) };
+			I8TTestTrapAddr.resetLog;
+			f.value;
+			this.waitBars(2);
+			got = count.value;
+			this.assert(got.every {|n| n == got[0] }, "%: q, pad, pad.1, pad.2 play % notes (%)".format(label, got[0], got));
+			got[0]
+		};
+		[
+			["main.play; p.pause; p.play", { main.play; p.pause; q.pause; p.play; q.play }],
+			["main.play; main.pause; main.play", { main.play; main.pause; main.play }],
+			["main.play; main.stop; main.play", { main.play; main.stop; main.play }],
+			["main.play; p.stop; p.play", { main.play; p.stop; q.stop; p.play; q.play }],
+			["main.play; main.play", { main.play; main.play }],
+			["p.play; p.play", { p.play; q.play; p.play; q.play }],
+			["main.play; p.pause; main.play", { main.play; p.pause; q.pause; main.play }]
+		].do {|c| this.assert(run.(c[0], false, c[1]) > 0, "% sounds".format(c[0])) };
+		[
+			["playing: main.pause; main.play", { main.pause; main.play }],
+			["playing: p.pause; p.play", { p.pause; q.pause; p.play; q.play }],
+			["playing: Cmd-.; main.play", { main.cmdPeriod; main.play }],
+			["playing: Cmd-.; main.stop; main.play", { main.cmdPeriod; main.stop; main.play }]
+		].do {|c| this.assert(run.(c[0], true, c[1]) > 0, "% sounds".format(c[0])) };
+		[
+			["playing: main.stop; main.play; main.stop", { main.stop; main.play; main.stop }],
+			["playing: p.stop; p.play; p.stop", { p.stop; q.stop; p.play; q.play; p.stop; q.stop }]
+		].do {|c| this.assertEquals(run.(c[0], true, c[1]), 0, "% is silent".format(c[0])) };
+		main.stop;
+		main.tempo = tempo;
+	}
+
+	// review MED-2 on C3: each condition of the same-time skip (I8TSynthVoice:prTransport) is
+	// needed; dropping any one of them changes what a voice does vs a plain instrument q
+	test_c3_skipOnlyDropsANoOp {
+		var p = this.newPlayer(TestI8TSynthPlayerFixes.gated), q = this.newPlayer(TestI8TSynthPlayerFixes.gated);
+		var v1, pending, offs;
+		p.voices = 2;
+		v1 = p.voice(1);
+		v1.note("0 2 4 5"); q.note("0 2 4 5");
+		pending = {|i| main.sequencer.sequencerTracks[i.name].parameterTracks[\note].pendingRestart == true };
+		main.stop; [p, q].do(_.stop);
+		// pairing: two direct calls are two calls (the second marks a running track for restart)
+		v1.play; v1.play; q.play; q.play;
+		this.assertEquals([pending.(v1), pending.(q)], [true, true], "v1.play twice = q.play twice (restart pending)");
+		main.stop; [p, q].do(_.stop);
+		p.play; p.play; q.play; q.play;
+		this.assertEquals([pending.(v1), pending.(q)], [true, true], "pad.play twice reaches voice 1 twice");
+		main.stop; [p, q].do(_.stop);
+		// track state: a pause in between (here the voice's own) leaves a play to run
+		v1.play; v1.pause; p.play;
+		this.assertEquals(this.voiceTrack(p, 1).parameterTracks[\note].playing, true, "v1.play; v1.pause; pad.play plays voice 1");
+		main.stop; [p, q].do(_.stop);
+		// selector: i.pause stops the track, not the voice; a stop after a play still runs
+		v1.play; q.play; main.pause; p.stop; q.stop;
+		this.assertEquals([v1.playing, q.playing], [false, false], "v1.play; i.pause; pad.stop stops voice 1 as q");
+		// trigger: a mono synth made between the two stops is released by the second
+		[v1, q].do {|i| i.mode = \mono };
+		main.stop; [p, q].do(_.stop);
+		offs = [v1, q].collect {|i|
+			var id;
+			0.01.wait;   // a new logical time: the stops above paired and marked nothing here
+			i.stop;
+			I8TTestTrapAddr.resetLog;
+			i.trigger(\note, this.noteEvent(0)); this.goLast;
+			id = i.synth.nodeID;
+			if( i === v1, { p.stop }, { q.stop });
+			I8TTestTrapAddr.gateOffs.count {|e| e[2][1] == id }
+		};
+		this.assertEquals(offs, [1, 1], "stop; trigger; pad.stop releases mono voice 1's new synth once, as q");
+		// logical time: a direct stop, then the parent's stop a moment later (a play would race
+		// the track's first note, whose trigger clears the mark): both release, as q's two stops
+		offs = [v1, q].collect {|i|
+			var id;
+			0.01.wait;
+			i.trigger(\note, this.noteEvent(0)); this.goLast;
+			id = i.synth.nodeID;
+			0.01.wait;
+			I8TTestTrapAddr.resetLog;
+			i.stop;
+			0.05.wait;
+			if( i === v1, { p.stop }, { q.stop });
+			I8TTestTrapAddr.gateOffs.count {|e| e[2][1] == id }
+		};
+		this.assertEquals(offs, [2, 2], "v1.stop, then pad.stop a moment later: both release mono voice 1, as q");
+		[v1, q].do {|i| i.mode = \poly };
 		main.stop;
 	}
 

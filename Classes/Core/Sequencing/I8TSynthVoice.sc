@@ -11,7 +11,7 @@ I8TSynthVoice : I8TSynthPlayer {
 
 	var <parent;
 	var <index;
-	var lastTransport; // [selector, logical time] of the last play / stop
+	var lastTransport; // [selector, logical time, via] of the last play / stop not yet paired
 
 	// main_: the parent's session. Pass it in: on a synth player the `main` getter
 	// (I8TInstrument's) is nil, since I8TSynthPlayer keeps its own `main` var.
@@ -104,27 +104,41 @@ I8TSynthVoice : I8TSynthPlayer {
 	}
 
 	// ------------------------------------------------------------ transport
-	// i.play / i.stop call play / stop on every node, and the parent's play / stop
-	// also reaches its voices: a second play (or stop) of a voice at the same logical
-	// time, with no position and nothing played on the voice in between, is the same
-	// call and is skipped. Otherwise a running track would be restarted on the next
-	// bar, and a mono voice released twice. trigger clears the mark. Before addNode
-	// (init's play, sequencer nil) nothing is marked: voices_'s play after addNode must run.
-	prSameTransport {|selector, position|
-		var now = [selector, thisThread.seconds];
-		if( this.sequencer.isNil ) { ^false };
-		if( position.isNil and: { lastTransport == now } ) { ^true };
-		lastTransport = now;
-		^false
+	// i.play / i.stop call play / stop on every node, voices included, and the parent's
+	// play / stop reaches its voices as well: one i.play reaches a voice twice, once
+	// directly (`play`) and once through its parent (prFromParent). Run twice, a running
+	// track would restart on the next bar and a mono voice would be released twice. So the
+	// second call of such a pair is skipped, and only when it would change nothing:
+	// - one direct and one parent call (two direct, or two parent, calls never pair),
+	// - of the same selector, at the same logical time,
+	// - with the voice's track already where the call puts it (play: the track and all its
+	//   parameter tracks playing; stop: none playing). A pause or stop in between (the
+	//   voice's own, i.pause, Cmd-.) leaves the track stopped: a play after it always runs.
+	// - and no trigger in between (a mono stop must release a synth made since).
+	// The pair clears the mark, so a later i.play at the same time runs again. position is
+	// not looked at: Sequencer:playInstrument / stopInstrument do not use it.
+	prTransport {|selector, position, via|
+		var now = thisThread.seconds, last = lastTransport;
+		lastTransport = nil;
+		if( last.notNil and: { last[1] == now } and: { last[0] == selector } and: { last[2] != via }
+			and: { this.prTrackIs(selector) } ) { ^this };
+		lastTransport = [selector, now, via];
+		^if( selector == \play, { super.play(position) }, { super.stop(position) })
 	}
-	play {|position|
-		if( this.prSameTransport(\play, position) ) { ^this };
-		^super.play(position)
+	// the voice's track is where `selector` puts it
+	prTrackIs {|selector|
+		var track = this.sequencer !? {|s| s.sequencerTracks[name] };
+		if( track.isNil ) { ^false };
+		^if( selector == \play, {
+			(track.playing == true) and: { track.parameterTracks.every {|p| p.playing == true } }
+		}, {
+			(track.playing != true) and: { track.parameterTracks.every {|p| p.playing != true } }
+		})
 	}
-	stop {|position|
-		if( this.prSameTransport(\stop, position) ) { ^this };
-		^super.stop(position)
-	}
+	play {|position| ^this.prTransport(\play, position, \direct) }
+	stop {|position| ^this.prTransport(\stop, position, \direct) }
+	// the parent's play / stop reaching this voice
+	prFromParent {|selector, position| ^this.prTransport(selector, position, \parent) }
 
 	group { ^parent.group }
 	group_ {|group_| }
