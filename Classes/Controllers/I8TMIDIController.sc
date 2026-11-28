@@ -83,6 +83,16 @@ MIDIController {
 
 
 
+	// L13(c): listen to a new source uid. Same MIDIdef keys, so redefining
+	// replaces the old responder (rebinding twice = once). Only \cc and \note
+	// controllers have responders.
+	rebind {|sourceId_|
+		if( (type == \cc) or: { type == \note } ) {
+			sourceId = sourceId_;
+			this.addResponder( type, sourceId, ctlNum, channel );
+		};
+	}
+
 	set {|param1,param2|
 		target.set(this, param1, param2);
 	}
