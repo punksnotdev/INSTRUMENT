@@ -62,16 +62,42 @@ MIDIManager {
 
     // Off by default. On: an AppClock routine (not the music clock) re-lists the
     // sources every watchInterval seconds and rescans once when the list changed.
-    // It stops on watch = false, free, Cmd-. and when the owning I8TMain is killed
-    // (I8TMain:kill takes it out of CmdPeriod).
+    // It stops on watch = false and free. R10: Cmd-. (which clears AppClock) re-arms
+    // it, one routine. When the owning I8TMain is killed (I8TMain:kill takes it out
+    // of CmdPeriod) the next poll frees the manager.
     watch_ {|on = false|
         if( on == true ) { this.prStartWatch } { this.prStopWatch };
     }
 
-    free { this.prStopWatch }
+    // stop the watcher and drop every device's responders (they are permanent,
+    // Cmd-. does not free them). Free twice == once.
+    free {
+        this.prStopWatch;
+        devices.do({|dev| dev.free });
+        devices = ();
+        CmdPeriod.remove(this);
+    }
 
-    // Cmd-. (CmdPeriod.run clears AppClock first): drop the routine, leave no hook
-    cmdPeriod { this.prStopWatch }
+    // R10: Cmd-. is a panic. The responders (permanent MIDIdefs) survive it; a
+    // watcher that was on is re-armed (CmdPeriod.run cleared AppClock), exactly one.
+    // A manager whose I8TMain was killed is freed here, as Cmd-. freed main's
+    // non-permanent responders.
+    cmdPeriod {
+        var old;
+        if( this.prOwnerGone ) { ^this.free };
+        if( watcher.notNil ) {
+            old = watcher;
+            watcher = nil;
+            if( old !== thisThread ) { old.stop };
+            this.prStartWatch;
+        };
+    }
+
+    // the I8TMain this manager belongs to, once it is seen in CmdPeriod.objects
+    prNoteOwner {
+        owner = controllerManager !? { controllerManager.owner };
+        if( owner.notNil and: { (CmdPeriod.objects ? #[]).includes(owner) } ) { ownerRegistered = true };
+    }
 
     prOwnerGone {
         ^ownerRegistered and: { (CmdPeriod.objects ? #[]).includes(owner).not }
@@ -80,8 +106,7 @@ MIDIManager {
     prStartWatch {
         var routine;
         if( watcher.notNil ) { ^this };
-        owner = controllerManager !? { controllerManager.owner };
-        ownerRegistered = owner.notNil and: { (CmdPeriod.objects ? #[]).includes(owner) };
+        this.prNoteOwner;
         lastSignature = this.sourceSignature;
         CmdPeriod.add(this);
         routine = Routine({
@@ -89,7 +114,7 @@ MIDIManager {
                 watchInterval.wait;
                 if( watcher === thisThread ) {
                     if( this.prOwnerGone, {
-                        this.prStopWatch;
+                        this.free;
                     }, {
                         client.list;
                         if( this.sourceSignature != lastSignature ) { this.rescan };
@@ -101,10 +126,11 @@ MIDIManager {
         routine.play(AppClock);
     }
 
+    // the CmdPeriod hook stays while devices are bound (see cmdPeriod)
     prStopWatch {
         var routine = watcher;
         watcher = nil;
-        CmdPeriod.remove(this);
+        if( devices.isEmpty ) { CmdPeriod.remove(this) };
         if( routine.notNil and: { routine !== thisThread } ) { routine.stop };
     }
 
@@ -152,14 +178,19 @@ MIDIManager {
 
         key = key.asSymbol;
 
+        // R10: re-adding a device under its key replaces it; its old responders go
+        devices[key] !? {|old| old.free };
         devices[key] = MIDIDevice(this,device,spec);
+        // the hook cmdPeriod needs (permanent responders, killed owner)
+        this.prNoteOwner;
+        CmdPeriod.add(this);
 
         ^devices[key]
 
     }
 
     removeDevice{|deviceName|
-        devices.removeAt( deviceName );
+        devices.removeAt( deviceName ) !? {|dev| dev.free };
     }
 
 
