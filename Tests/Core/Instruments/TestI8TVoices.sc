@@ -240,7 +240,6 @@ TestI8TVoices : UnitTest {
 			case
 			{ x.isKindOf(Integer) and: { x == p.group.nodeID } } { \g }
 			{ x.isKindOf(Integer) and: { ids[x].notNil } } { ids[x] }
-			{ x.isKindOf(Integer) and: { x == p.outbus.index } } { \out }
 			// a Float as text, so a literal compares exactly
 			{ x.isKindOf(Float) } { ("f" ++ x.round(0.0001).asString).asSymbol }
 			{ x.isKindOf(String) } { x.asSymbol }
@@ -249,7 +248,16 @@ TestI8TVoices : UnitTest {
 		^I8TTestTrapAddr.messages.collect {|e|
 			var m = e[2].copy;
 			if( I8TTestTrapAddr.isCmd(m, 9, "/s_new") ) { ids[m[2]] = ("n" ++ ids.size).asSymbol };
-			[e[1].isNil.if(\msg, \bundle), m.collect(norm)]
+			[e[1].isNil.if(\msg, \bundle), this.normOut(m, norm, p.outbus.index)]
+		}
+	}
+
+	// a golden's message with ids normalized by norm; the out bus index only right after an
+	// \out key: a note number can equal it (note 48 did once another test took one more bus)
+	normOut {|m, norm, outIndex|
+		^m.collect {|x, k|
+			if( (k > 0) and: { [Symbol, String].any {|c| m[k - 1].isKindOf(c) } } and: { m[k - 1].asString == "out" }
+				and: { x == outIndex }, { \out }, { norm.(x) })
 		}
 	}
 
@@ -924,6 +932,31 @@ TestI8TVoices : UnitTest {
 		p.mode = \poly;
 	}
 
+	// review LOW on 82f3f92: a \trigger step with no synthdef makes no node (createSynth only
+	// warns), so the mono line is not taken for the trigger's synth: it is not released, and
+	// the next mono note still slides it. Whole-bar wait, no sub-bar timing pinned.
+	test_bug2_nilSynthdefTriggerKeepsMonoLine {
+		var p = this.newPlayer(TestI8TSynthPlayerFixes.gated), line, def = p.synthdef;
+		p.mode = \mono;
+		p.trigger(\note, this.noteEvent(0)); this.goLast;
+		line = this.nodeOfLastNew;
+		I8TTestTrapAddr.resetLog;
+		p.prFollowSynthdef(nil);
+		"@@NILTRIG-BEGIN".postln;
+		p.trigger(\trigger, (val: 1, duration: 0.25));
+		"@@NILTRIG-END".postln;
+		p.prFollowSynthdef(def);
+		this.assertEquals(this.cmds(9, "/s_new").size, 0, "a trigger with no synthdef makes no synth");
+		this.waitBars(1);
+		this.assertEquals(I8TTestTrapAddr.gateOffs.count {|e| e[2][1] == line }, 0, "the mono line gets no gate-0");
+		I8TTestTrapAddr.resetLog;
+		p.trigger(\note, this.noteEvent(4));
+		this.assertEquals(this.cmds(9, "/s_new").size, 0, "the next mono note makes no synth");
+		this.assert(this.setsTo(line).any {|e| e[2].includes(\freq) }, "it slides the mono line (node %)".format(line));
+		[0, 4].do {|k| p.trigger(\note, (val: k, amplitude: 0, duration: 0.25)) };
+		p.mode = \poly;
+	}
+
 	// a gated \trigger synth made in mono gets its release, as in poly (no stuck synth);
 	// whole-bar wait, no sub-bar timing pinned
 	test_bug2_monoTriggerIsReleased {
@@ -967,7 +1000,6 @@ TestI8TVoices : UnitTest {
 			case
 			{ x.isKindOf(Integer) and: { x == p.group.nodeID } } { \g }
 			{ x.isKindOf(Integer) and: { ids[x].notNil } } { ids[x] }
-			{ x.isKindOf(Integer) and: { x == p.outbus.index } } { \out }
 			{ x.isKindOf(Float) } { ("f" ++ x.round(0.0001).asString).asSymbol }
 			{ x.isKindOf(String) } { x.asSymbol }
 			{ x }
@@ -975,7 +1007,7 @@ TestI8TVoices : UnitTest {
 		^I8TTestTrapAddr.messages.collect {|e|
 			var m = e[2].copy;
 			if( I8TTestTrapAddr.isCmd(m, 9, "/s_new") ) { ids[m[2]] = ("n" ++ ids.size).asSymbol };
-			m.collect(norm)
+			this.normOut(m, norm, p.outbus.index)
 		}.asArray
 	}
 	// captured 2026-11-28 on a git archive of 79080b7 (the class before the bug 2 fix); the

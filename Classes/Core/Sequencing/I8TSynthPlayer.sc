@@ -742,10 +742,14 @@ I8TSynthPlayer : I8TSynthInstrument
 							use_synth_parameters = computed_params;
 						});
 						this.createSynth([\t_trig,1,\amp,amp,\out,this.outbus]++this.createParametersArray(use_synth_parameters));
-						lastTriggerSynth = synth;
-						// a trigger is a one-shot: a gated def gets its release in either mode
-						// (one-shots are left alone, see schedulePolyGateRelease)
-						this.schedulePolyGateRelease(synth, value);
+						// only a node the trigger made is the trigger's: createSynth with no synthdef
+						// only warns and leaves `synth` as it was (the mono line, or the last synth)
+						if( synth !== monoLine ) {
+							lastTriggerSynth = synth;
+							// a trigger is a one-shot: a gated def gets its release in either mode
+							// (one-shots are left alone, see schedulePolyGateRelease)
+							this.schedulePolyGateRelease(synth, value);
+						};
 						// mono: the trigger does not replace the mono line (it would be left held,
 						// and the next note would slide the trigger synth instead)
 						if( this.mode == \mono ) { synth = monoLine };
