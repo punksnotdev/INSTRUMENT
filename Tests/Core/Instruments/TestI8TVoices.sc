@@ -687,4 +687,39 @@ TestI8TVoices : UnitTest {
 		twice.("pad.voices = 1 (shrink)", { p.voices = 1 });
 		main.stop;
 	}
+
+	// ---------------------------------------------------------------- pre-existing bug 1
+	// getPolyGateBeats: `gateDuration.isNil || (gateDuration.asFloat <= 0)` evaluates both sides,
+	// so a note with no duration (nil.asFloat) threw before the 0.25 default was taken
+	test_bug1_noDurationNoteDoesNotThrow {
+		var p = this.newPlayer(TestI8TSynthPlayerFixes.gated), cases;
+		cases = [
+			["no duration key", (val: 0, amplitude: 0.5)],
+			["duration 0", (val: 0, amplitude: 0.5, duration: 0)]
+		];
+		p.voices = 2;
+		[p, p.voice(1)].do {|who, w|
+			cases.do {|c|
+				var r;
+				I8TTestTrapAddr.resetLog;
+				r = I8TGuard.run({ who.trigger(\note, c[1]) });
+				this.assert(r[1].isNil, "voice %, %: trigger does not throw (%)".format(w, c[0], r[1].tryPerform(\errorString)));
+				this.assertEquals(this.cmds(9, "/s_new").size, 1, "voice %, %: one /s_new".format(w, c[0]));
+			};
+		};
+		this.assertFloatEquals((I8TGuard.run({ p.getPolyGateBeats((val: 0)) })[0] ? -1), 0.25 * 0.98, "no duration: the 0.25-beat default x legato 0.98", 1e-9);
+		this.assertFloatEquals((I8TGuard.run({ p.getPolyGateBeats(nil) })[0] ? -1), 0.25 * 0.98, "no event: the same default", 1e-9);
+	}
+
+	// bug 1 "untouched == main" pin: with a duration, the gate length is what main computes
+	// (duration or gateDuration, x event legato, else the synth's legato, else 0.98; at least 0.01)
+	test_bug1_withDurationAsMain {
+		var p = this.newPlayer(TestI8TSynthPlayerFixes.gated);
+		this.assertFloatEquals(p.getPolyGateBeats((duration: 1)), 0.98, "duration 1", 1e-9);
+		this.assertFloatEquals(p.getPolyGateBeats((duration: 1, gateDuration: 0.5)), 0.49, "gateDuration wins", 1e-9);
+		this.assertFloatEquals(p.getPolyGateBeats((duration: "0.5")), 0.49, "a String duration is read as a number", 1e-9);
+		this.assertFloatEquals(p.getPolyGateBeats((duration: -1)), 0.25 * 0.98, "a negative duration takes the default", 1e-9);
+		this.assertFloatEquals(p.getPolyGateBeats((duration: 2, legato: 0.5)), 1.0, "event legato", 1e-9);
+		this.assertFloatEquals(p.getPolyGateBeats((duration: 0.001, legato: 0.1)), 0.01, "at least 0.01", 1e-9);
+	}
 }

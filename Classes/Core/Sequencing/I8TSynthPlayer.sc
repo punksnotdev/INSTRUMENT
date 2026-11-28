@@ -411,7 +411,8 @@ I8TSynthPlayer : I8TSynthInstrument
 			legato = event.legato;
 		});
 
-		if(gateDuration.isNil || (gateDuration.asFloat <= 0)) {
+		// or: { }, not ||: `||` evaluates both sides, and nil.asFloat throws (no duration)
+		if( gateDuration.isNil or: { gateDuration.asFloat <= 0 } ) {
 			gateDuration = 0.25;
 		};
 
