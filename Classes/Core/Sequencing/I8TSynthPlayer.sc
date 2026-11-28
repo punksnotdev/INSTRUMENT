@@ -397,6 +397,13 @@ I8TSynthPlayer : I8TSynthInstrument
 		});
 	}
 
+	// the default value of a control of this synth (nil: no such control)
+	prControlDefault {|controlName|
+		var key = controlName.asSymbol;
+		var ctrl = this.collectControlNames.detect({|c| c.respondsTo(\name) and: { c.name.notNil } and: { c.name.asSymbol == key } });
+		^ctrl !? { ctrl.tryPerform(\defaultValue) }
+	}
+
 	hasGateControl {
 		^this.hasControl(\gate);
 	}
@@ -564,8 +571,10 @@ I8TSynthPlayer : I8TSynthInstrument
 									synth.set(\legato,0);
 
 								}, {
-
-									synth.set(\legato,use_synth_parameters[\legato]);
+									// glide: the instrument's legato, else the synth's own default
+									// (main sent nil when legato was never set); no legato control: nothing
+									var glide = (use_synth_parameters !? {|ps| ps[\legato] }) ?? { this.prControlDefault(\legato) };
+									if( glide.notNil ) { synth.set(\legato, glide) };
 
 								});
 

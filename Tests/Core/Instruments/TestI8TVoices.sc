@@ -4,7 +4,7 @@
 // Tests/Core/Instruments/runSynthTests.scd.
 // I8TSynthVoice is checked by class name so this file still compiles without it.
 TestI8TVoices : UnitTest {
-	classvar keyCount = 0;
+	classvar keyCount = 0, glideDef;
 	var main, created;
 
 	setUp {
@@ -312,11 +312,10 @@ TestI8TVoices : UnitTest {
 			// bug 2 fix, the one intended change from main 578158c: the first mono note no
 			// longer slides the poly \trigger synth n3 (main sent amp, gate 1, legato 0 and freq
 			// to n3); it makes its own mono line n4, and the rest goes to n4 instead of n3.
-			// ('legato', nil is bug 3, still open)
 			[ 'bundle', [ 9, 'i8tTestGate', 'n4', 0, 'g', 't_trig', 1, 'freq', 'f130.8128', 'note', 48, 'amp', 'f0.15', 'rel', nil, 'legato', 0, 'out', 'out', 'cutoff', 'f900.0' ] ],
 			[ 'msg', [ 15, 'n4', 'amp', 'f0.15' ] ],
 			[ 'msg', [ 15, 'n4', 'gate', 1 ] ],
-			[ 'msg', [ 15, 'n4', 'legato', nil ] ],
+			// bug 3 fix: the glide's [ 15, 'n4', 'legato', nil ] is gone (i8tTestGate has no legato control)
 			[ 'msg', [ 15, 'n4', 'freq', 'f164.8138' ] ],
 			[ 'msg', [ 15, 'n4', 'cutoff', 600 ] ],
 			[ 'msg', [ 15, 'n4', 'gate', 0 ] ]
@@ -805,13 +804,13 @@ TestI8TVoices : UnitTest {
 		}.asArray
 	}
 	// captured 2026-11-28 on a git archive of 79080b7 (the class before the bug 2 fix); the
-	// fixed class sends the same list (measured the same day)
+	// bug 2 class sent the same list. Bug 3 then removed one message (marked below)
 	*monoGolden {
 		^[
 			[ 9, 'i8tTestGate', 'n0', 0, 'g', 't_trig', 1, 'freq', 'f130.8128', 'note', 48, 'amp', 'f0.5', 'rel', nil, 'legato', 0, 'out', 'out' ],
 			[ 15, 'n0', 'amp', 'f0.5' ],
 			[ 15, 'n0', 'gate', 1 ],
-			[ 15, 'n0', 'legato', nil ],
+			// bug 3 fix: the glide's [ 15, 'n0', 'legato', nil ] is gone (i8tTestGate has no legato control)
 			[ 15, 'n0', 'freq', 'f164.8138' ],
 			[ 15, 'n0', 'cutoff', 600 ],
 			[ 15, 'n0', 'gate', 0 ],
@@ -825,5 +824,67 @@ TestI8TVoices : UnitTest {
 	test_bug2_monoWithoutTriggerAsMain {
 		var p = this.newPlayer(TestI8TSynthPlayerFixes.gated);
 		this.assertEquals(this.monoScript(p), this.class.monoGolden, "mono without a trigger: as on main");
+	}
+
+	// ---------------------------------------------------------------- pre-existing bug 3
+	// mono glide (a note while another key is held) sent `legato` = the instrument's legato
+	// parameter, nil when it was never set. Now: that parameter, else the synth's own
+	// default, and no legato n_set when the synth has no legato control
+	*glide {
+		if( glideDef.isNil ) {
+			TestI8TSynthPlayerFixes.setupMain;
+			glideDef = SynthDef(\i8tTestGlide, {|out=0, freq=440, amp=0.1, gate=1, legato=0.3|
+				Out.ar(out, Saw.ar(Lag2.kr(freq, legato)) * EnvGen.kr(Env.asr(0.01, 1, 0.1), gate, doneAction: 2) * amp ! 2)
+			});
+			glideDef.add;
+		};
+		^glideDef
+	}
+	legatoSetsTo {|id| ^this.setsTo(id).select {|e| e[2].includes(\legato) }.collect {|e| this.argOf(e[2], \legato) } }
+
+	test_bug3_monoGlideSendsALegato {
+		var p = this.newPlayer(this.class.glide), line, q, qline;
+		p.mode = \mono;
+		p.trigger(\note, this.noteEvent(0)); this.goLast;
+		line = this.nodeOfLastNew;
+		I8TTestTrapAddr.resetLog;
+		p.trigger(\note, this.noteEvent(4));   // key 0 still held: a glide
+		this.assertEquals(this.legatoSetsTo(line), [0.3], "the glide sends the synth's default legato 0.3, not nil");
+		// a synth without a legato control: no legato message at the glide
+		q = this.newPlayer(TestI8TSynthPlayerFixes.gated);
+		q.mode = \mono;
+		q.trigger(\note, this.noteEvent(0)); this.goLast;
+		qline = this.nodeOfLastNew;
+		I8TTestTrapAddr.resetLog;
+		q.trigger(\note, this.noteEvent(4));
+		this.assertEquals(this.legatoSetsTo(qline), [], "no legato control: no legato n_set (was nil)");
+		this.assert(this.setsTo(qline).any {|e| e[2].includes(\freq) }, "and the glide still slides freq");
+		[p, q].do {|x| x.mode = \poly };
+	}
+
+	// bug 3 "untouched == main" pin: with legato set on the instrument, the mono line sends
+	// what main sends (captured on 82f3f92's class)
+	// captured 2026-11-28 on a git archive of 82f3f92 (the class before the bug 3 fix);
+	// the fixed class sends the same list (measured the same day)
+	*monoLegatoGolden {
+		^[
+			[ 9, 'i8tTestGlide', 'n0', 0, 'g', 't_trig', 1, 'freq', 'f130.8128', 'note', 48, 'amp', 'f0.5', 'rel', nil, 'legato', 0, 'out', 'out', 'legato', 'f0.1' ],
+			[ 15, 'n0', 'amp', 'f0.5' ],
+			[ 15, 'n0', 'gate', 1 ],
+			[ 15, 'n0', 'legato', 'f0.1' ],
+			[ 15, 'n0', 'freq', 'f164.8138' ],
+			[ 15, 'n0', 'cutoff', 600 ],
+			[ 15, 'n0', 'gate', 0 ],
+			[ 15, 'n0', 'amp', 'f0.5' ],
+			[ 15, 'n0', 'gate', 1 ],
+			[ 15, 'n0', 'legato', 0 ],
+			[ 15, 'n0', 'freq', 'f195.9977' ],
+			[ 15, 'n0', 'gate', 0 ]
+		]
+	}
+	test_bug3_monoWithLegatoSetAsMain {
+		var p = this.newPlayer(this.class.glide);
+		p.legato = 0.1;
+		this.assertEquals(this.monoScript(p), this.class.monoLegatoGolden, "mono with legato = 0.1: as on main");
 	}
 }
