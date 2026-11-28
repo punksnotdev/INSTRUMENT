@@ -55,6 +55,25 @@ Implemented **[m]** (`git log`, 2026-11-27):
     gets one gate-0, not two (review LOW on c5cf3b2; `test_c3_shrinkReleasesMonoVoiceOnce`) **[m]**.
   - A removed voice's controller registration (`controllerManager.addInstrument`) is not removed.
     `I8TControllerManager:removeInstrument` compares the Symbol key with `-1`. That class is not a voices file.
+- **C4** on `i8t/w3-voices-c2` (uncommitted at write time): a replaced instrument's voices leave the session with it.
+  `I8TSynthPlayer:prDropVoices` removes every voice with C3's shrink code (ownership first, each voice stopped once)
+  and returns the removed keys. `I8TMain` calls it in `prReplaceOtherKind` (R11: an instrument replaced by a group,
+  and the members of a group replaced by an instrument) and in `prReplaceNodeType` (R15: synth player -> Proxy;
+  name, channel and track are kept). It runs **before** the old instrument is stopped, so the stops have no voices
+  to reach. The replace notice names the voices ("; its voices pad.1, pad.2 are removed with it"); without voices
+  it is main's notice. `put` refuses a key with a `.` (one warning, nothing changes); a nil `put` (a lookup) is as
+  on main. `voices`/`voices_`/`voice` on `I8TInstrument` (so on `Proxy`, `Looper`) warn and return an `I8TMissing`.
+  This closes review LOW 3 (a replaced parent left `'pad.1'` in `nodes`). Choices (**ASSUMED**):
+  - No `lane` stub yet: on `I8TInstrument` it would also shadow today's `i.x.lane` parameter proxy on synth players
+    before A2 exists. A2 adds it.
+  - The stubs warn on every call (one warning per call, R7), not once per instrument.
+  - A voice whose key another node took over (only `addNode` can do that now) is dropped from the parent, and named
+    in the notice, but the other node keeps the key, its track and its playing (as the C3 shrink).
+  - Not covered: `I8TMain:free(node)` drops the node but not its voices (`'pad.1'` stays in `nodes`) **[i]** (code
+    read). A member that a group update leaves out is only marked removed and stays in `nodes`, so its voices stay
+    with it **[i]** (`I8TInstrumentGroup:markRemoved`, read).
+  Tests: `TestI8TVoices` `test_c4_*`; the "untouched == main" pin is `test_c4_untouchedReplaceAsMain` (golden from
+  9efb787) **[m]**.
 
 Provenance tags, used on every claim:
 - **[m]** measured: I read the code or ran the command.

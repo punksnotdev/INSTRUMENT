@@ -170,18 +170,31 @@ I8TSynthPlayer : I8TSynthInstrument
 	}
 
 	// voices = n with n < voices: the voices n..(count - 1) stop and leave the session (node,
-	// sequencer track and patterns), highest first. n >= 1 and n < count here; the loop
-	// counts j up from 0 (an SC range would count DOWN if its bounds crossed).
+	// sequencer track and patterns), highest first, with one notice. n >= 1 and n < count here.
 	prRemoveVoices {|n|
+		var removed = this.prDropVoicesFrom(n);
+		this.prVoiceWarn("%.voices = %: removed % (their patterns are dropped)".format(name, n,
+			removed.collect(_.asString).join(", ")));
+	}
+
+	// C4: this instrument is replaced (R11 by a group, R15 by a Proxy): every voice leaves the
+	// session with it. No notice of its own: returns the removed keys (sorted, [] if none)
+	// for the caller's one notice.
+	prDropVoices { ^this.prDropVoicesFrom(1).asArray }
+
+	// the voices n..(count - 1) leave the session, highest first; returns their keys, lowest
+	// first. The loop counts j up from 0 (an SC range would count DOWN if its bounds crossed);
+	// n >= count (no voices: voiceList is nil, size 0) removes nothing: a negative .do runs 0 times.
+	prDropVoicesFrom {|n|
 		var count = voiceList.size, removed = List.new;
 		(count - n).do({|j|
 			var k = count - 1 - j, v = voiceList[k], key = v.name;
 			var node = main.nodes[key], track = main.sequencer.sequencerTracks[key];
 			// Everything under the key (node, sequencer track) is looked up by name, so it is
 			// touched only while it is the voice's (or empty). A key another node took over
-			// (C4 refuses 'pad.1' keys) keeps that node and its track playing: v.stop would stop
-			// that track (Sequencer:stopInstrument looks it up by v.name). Then only the voice's
-			// own mono synth is released.
+			// (put refuses 'pad.1' keys, but addNode does not) keeps that node and its track
+			// playing: v.stop would stop that track (Sequencer:stopInstrument looks it up by
+			// v.name). Then only the voice's own mono synth is released.
 			if( (node.isNil or: { node === v }) and: { track.isNil or: { track.instrument === v } } ) {
 				// stopped exactly once: removeNode stops the node itself (I8TMain:removeNode)
 				if( node.notNil, { main.removeNode(key) }, { v.stop });
@@ -193,8 +206,7 @@ I8TSynthPlayer : I8TSynthInstrument
 			removed.addFirst(key);
 		});
 		if( voiceList.size <= 1 ) { voiceList = nil };
-		this.prVoiceWarn("%.voices = %: removed % (their patterns are dropped)".format(name, n,
-			removed.collect(_.asString).join(", ")));
+		^removed
 	}
 
 	// transport on the instrument reaches its voices

@@ -871,6 +871,276 @@ TestI8TVoices : UnitTest {
 		main.stop;
 	}
 
+	// ---------------------------------------------------------------- C4
+	// keys under p that look like its voices ('v7.1', ...) in the nodes and in the sequencer
+	dotKeys {|p| var prefix = p.name.asString ++ "."; ^[this.voiceKeys(p),
+		main.sequencer.sequencerTracks.keys.asArray.select {|k| k.asString.beginsWith(prefix) }.sort] }
+	// a NodeProxy on the fake server (TestI8TW1Api:makeProxy: builds and takes a source headless)
+	makeProxy {
+		var np = NodeProxy.audio(main.server, 2);
+		np.source = { SinOsc.ar(\freq.kr(440)) * \amp.kr(0.1) };
+		^np
+	}
+	// the error `f` throws, or nil
+	threw {|f| ^I8TGuard.run(f)[1] }
+
+	// C4 (1), R11: i.pad = [..] over an instrument with voices leaves no 'pad.*' node or track,
+	// no note from a voice afterwards, and one notice naming them. R32: pad's channel is freed;
+	// the voices had none of their own (no channel made, and they report pad's)
+	test_c4_r11DropsVoices {
+		var p = this.newPlayer(TestI8TSynthPlayerFixes.gated), key = p.name, v1, v2, ch, live, err;
+		live = main.mixer.liveChannels.size;
+		p.voices = 3;
+		v1 = p.voice(1); v2 = p.voice(2);
+		ch = p.channel;
+		this.assertEquals(main.mixer.liveChannels.size, live, "voices = 3 made no channel");
+		this.assert(v1.channel === ch and: { v2.channel === ch }, "the voices report pad's channel");
+		v1.note("0 2 4 5"); v2.mode = \mono; v2.note("7 5");
+		main.play;
+		this.waitBars(1);
+		this.assert(this.gateNews.size > 0, "(setup) the voices sound (% notes)".format(this.gateNews.size));
+		err = this.threw { main.put(key, [TestI8TSynthPlayerFixes.gated, TestI8TSynthPlayerFixes.perc]) };
+		this.assert(err.isNil, "i.pad = [..] does not throw (%)".format(err.tryPerform(\errorString)));
+		this.assert(main.groups[key].isKindOf(InstrumentGroup), "i.pad is now a group");
+		this.assertEquals(this.dotKeys(p), [[], []], "no 'pad.*' node or track left");
+		this.assert(main.nodes.values.includes(v1).not and: { main.nodes.values.includes(v2).not }, "i.play can't reach the voices");
+		this.assert(v1.playing != true and: { v2.playing != true }, "the voices are stopped");
+		this.assert(main.lastWarning.asString.contains("replaced")
+			and: { [v1, v2].every {|v| main.lastWarning.asString.contains(v.name.asString) } },
+			"one notice, naming the voices: %".format(main.lastWarning));
+		this.assert(main.mixer.liveChannels.includes(ch).not and: { ch.getchannelGroup.isNil }, "R32: pad's channel is freed");
+		// i.play after the replace reaches every node: a voice left in the nodes would sound again
+		main.stop; I8TTestTrapAddr.resetLog; main.play;
+		this.waitBars(2);
+		this.assertEquals(this.gateNews.size, 0, "no /s_new from a voice after the replace and i.play");
+		main.stop;
+		// back to an instrument (an R11 the other way): the group and its members go
+		main.put(key, TestI8TSynthPlayerFixes.gated);
+	}
+
+	// C4, R11 the other way: a group replaced by an instrument drops its members' voices too
+	test_c4_r11GroupMembersDropVoices {
+		var key, g, m, mk, err;
+		keyCount = keyCount + 1; key = ("v" ++ keyCount).asSymbol; created = created.add(key);
+		main.put(key, [TestI8TSynthPlayerFixes.gated, TestI8TSynthPlayerFixes.gated]);
+		g = main.groups[key];
+		m = g.dictionary.values.detect {|x| x.isKindOf(I8TSynthPlayer) };
+		mk = (m.name.asString ++ ".1").asSymbol;
+		m.voices = 2;
+		this.assert(main.nodes[mk] === m.voice(1), "(setup) the member % has voice %".format(m.name, mk));
+		err = this.threw { main.put(key, TestI8TSynthPlayerFixes.gated) };
+		this.assert(err.isNil, "i.g = <synth> does not throw (%)".format(err.tryPerform(\errorString)));
+		this.assert(main.nodes[key].isKindOf(I8TSynthPlayer) and: { main.groups[key].isNil }, "i.g is now an instrument");
+		this.assertEquals(this.dotKeys(m), [[], []], "no '%.*' node or track left".format(m.name));
+		this.assert(main.lastWarning.asString.contains(mk.asString), "the notice names it: %".format(main.lastWarning));
+	}
+
+	// C4, R11: the drop touches only keys the voices own (as the C3 shrink): another node that
+	// took 'pad.2' over keeps its node and its track, and keeps playing
+	test_c4_dropLeavesAnotherNodesKey {
+		var p = this.newPlayer(TestI8TSynthPlayerFixes.gated), key = p.name, k1, k2, other, t;
+		p.voices = 3;
+		k1 = (key.asString ++ ".1").asSymbol; k2 = (key.asString ++ ".2").asSymbol;
+		other = this.newPlayer(TestI8TSynthPlayerFixes.gated);
+		main.nodes.removeAt(other.name); main.sequencer.sequencerTracks.removeAt(other.name);
+		main.addNode(other, k2);
+		created = created.add(k2);
+		other.note("0 2 4 5");
+		main.play;
+		this.waitBars(1);
+		t = main.sequencer.sequencerTracks[k2];
+		main.put(key, [TestI8TSynthPlayerFixes.gated]);
+		this.assert(main.nodes[k1].isNil and: { main.sequencer.sequencerTracks[k1].isNil }, "% (the voice's) is gone".format(k1));
+		this.assert(main.nodes[k2] === other and: { main.sequencer.sequencerTracks[k2] === t }, "% keeps the other node and its track".format(k2));
+		this.assert(t.playing == true and: { t.parameterTracks[\note].playing == true }, "and its track still plays");
+		I8TTestTrapAddr.resetLog;
+		this.waitBars(1);
+		this.assert(this.gateNews.size >= 1, "it still sounds (% notes)".format(this.gateNews.size));
+		main.stop;
+		main.put(key, TestI8TSynthPlayerFixes.gated);
+	}
+
+	// C4, R11: each dropped voice is stopped once: a mono voice's synth gets one gate-0
+	test_c4_dropReleasesMonoVoiceOnce {
+		var p = this.newPlayer(TestI8TSynthPlayerFixes.gated), key = p.name, ids;
+		p.voices = 3;
+		main.play;
+		ids = [1, 2].collect {|k|
+			var v = p.voice(k);
+			v.mode = \mono;
+			v.trigger(\note, this.noteEvent(k)); this.goLast;
+			v.synth.nodeID
+		};
+		0.01.wait;
+		I8TTestTrapAddr.resetLog;
+		main.put(key, [TestI8TSynthPlayerFixes.gated]);
+		this.assertEquals(ids.collect {|id| I8TTestTrapAddr.gateOffs.count {|e| e[2][1] == id } }, [1, 1],
+			"R11 while playing: one gate-0 per dropped mono voice's synth");
+		main.stop;
+		main.put(key, TestI8TSynthPlayerFixes.gated);
+	}
+
+	// C4, R15: synth player -> Proxy keeps the name, the channel and the track (patterns),
+	// and drops the voices (a Proxy has none); Proxy -> synth player has nothing to drop
+	test_c4_r15DropsVoicesKeepsNameAndChannel {
+		var p = this.newPlayer(TestI8TSynthPlayerFixes.gated), key = p.name, np = this.makeProxy, v1, ch, track, q, err;
+		p.voices = 3;
+		v1 = p.voice(1);
+		v1.note("0 2 4 5"); p.note("0");
+		ch = p.channel; track = main.sequencer.sequencerTracks[key];
+		main.play;
+		this.waitBars(1);
+		err = this.threw { main.put(key, np) };
+		this.assert(err.isNil, "i.pad = <NodeProxy> does not throw (%)".format(err.tryPerform(\errorString)));
+		q = main.nodes[key];
+		this.assert(q.isKindOf(Proxy) and: { q.name == key }, "i.pad is a Proxy under the same name");
+		this.assert(q.channel === ch and: { main.mixer.liveChannels.includes(ch) }, "R15: with the same, live, channel");
+		this.assert(main.sequencer.sequencerTracks[key] === track and: { track.parameterTracks[\note].notNil }, "and the same track and patterns");
+		this.assertEquals(this.dotKeys(p), [[], []], "no 'pad.*' node or track left");
+		this.assert(v1.playing != true, "the voice is stopped");
+		this.assert(main.lastWarning.asString.contains("carried over") and: { main.lastWarning.asString.contains(v1.name.asString) },
+			"one notice, naming the voices: %".format(main.lastWarning));
+		main.stop; I8TTestTrapAddr.resetLog; main.play;
+		this.waitBars(2);
+		this.assertEquals(this.gateNews.size, 0, "no /s_new from a voice after the swap and i.play");
+		main.stop;
+		main.put(key, TestI8TSynthPlayerFixes.gated);
+		this.assert(main.nodes[key].isKindOf(I8TSynthPlayer) and: { main.nodes[key].voices == 1 }, "back to a synth: one voice");
+		this.assert(main.nodes[key].channel === ch, "still the same channel");
+		np.clear;
+	}
+
+	// C4 (2): put refuses a key with a '.' (a voice's key); nothing changes. A nil put (a lookup) is main's.
+	test_c4_putRefusesDotKeys {
+		var p = this.newPlayer(TestI8TSynthPlayerFixes.gated), k1, v1, t1, before, r, err;
+		p.voices = 2;
+		k1 = (p.name.asString ++ ".1").asSymbol; v1 = p.voice(1); t1 = main.sequencer.sequencerTracks[k1];
+		before = [main.nodes.keys.asArray.sort, main.sequencer.sequencerTracks.keys.asArray.sort, main.groups.keys.asArray.sort];
+		I8TTestTrapAddr.resetLog;
+		err = this.threw { r = main.put(k1, TestI8TSynthPlayerFixes.perc) };
+		this.assert(err.isNil and: { r.isNil }, "put('pad.1', <synth>) returns nil and does not throw (%)".format(err.tryPerform(\errorString)));
+		this.assert(main.lastWarning.asString.contains(k1.asString) and: { main.lastWarning.asString.contains("'.'") },
+			"one warning: %".format(main.lastWarning));
+		this.assert(main.nodes[k1] === v1 and: { main.sequencer.sequencerTracks[k1] === t1 } and: { t1.instrument === v1 },
+			"the voice keeps its node and track");
+		this.assert(v1.synthdef.name.asSymbol == \i8tTestGate, "and pad's synth");
+		r = main.put('c4nope.1', [TestI8TSynthPlayerFixes.gated]);
+		this.assert(r.isNil, "put('x.1', [..]) is refused too");
+		this.assertEquals([main.nodes.keys.asArray.sort, main.sequencer.sequencerTracks.keys.asArray.sort, main.groups.keys.asArray.sort],
+			before, "no node, track or group added or removed");
+		this.assertEquals(I8TTestTrapAddr.messages.size, 0, "no OSC sent");
+		this.assert(main.put(k1, nil) === v1, "put('pad.1', nil) is a lookup, as on main");
+		this.assert(main.put('c4nope.1', nil).isNil, "put('x.1', nil): nil, as on main");
+	}
+
+	// C4 (3): a group (or instrument) named voices is still a legal name (R8 refuses only I8TMain methods)
+	test_c4_groupNamedVoicesAccepted {
+		var err;
+		created = created.add(\voices);
+		err = this.threw { main.voices = [TestI8TSynthPlayerFixes.gated, TestI8TSynthPlayerFixes.perc] };
+		this.assert(err.isNil, "i.voices = [..] does not throw (%)".format(err.tryPerform(\errorString)));
+		this.assert(main.groups[\voices].isKindOf(InstrumentGroup), "i.voices is a group");
+		this.assert(main.voices === main.groups[\voices], "and i.voices reads it back");
+		main.voices = TestI8TSynthPlayerFixes.gated;
+		this.assert(main.nodes[\voices].isKindOf(I8TSynthPlayer), "i.voices = <synth> is an instrument named voices");
+	}
+
+	// C4 (4): a Proxy has no voices: voices / voices = n / voice(k) warn once each and return a
+	// do-nothing stand-in (R7), so i.p.voice(1).note("0") neither throws nor makes anything
+	test_c4_proxyVoicesStub {
+		var np = this.makeProxy, key, q, r, err, before, w;
+		keyCount = keyCount + 1; key = ("v" ++ keyCount).asSymbol; created = created.add(key);
+		main.put(key, np);
+		q = main.nodes[key];
+		this.assert(q.isKindOf(Proxy), "(setup) i.p is a Proxy");
+		before = [main.nodes.keys.asArray.sort, main.sequencer.sequencerTracks.keys.asArray.sort,
+			main.sequencer.sequencerTracks[key].parameterTracks.keys.asArray.sort];
+		w = I8TMissing.warnCount;
+		err = this.threw { r = q.voices_(2) };
+		this.assert(err.isNil and: { r.class.name == \I8TMissing }, "i.p.voices = 2: a stand-in, no throw (%)".format(err.tryPerform(\errorString)));
+		this.assert(main.lastWarning.asString.contains("only a synth instrument has voices"), "one warning: %".format(main.lastWarning));
+		this.assert(q.parameters.isNil or: { q.parameters[\voices].isNil }, "no proxy control named voices was set");
+		main.prWarn("(test mark)");
+		err = this.threw { r = q.voice(1).note("0") };
+		this.assert(err.isNil and: { r.class.name == \I8TMissing }, "i.p.voice(1).note(\"0\") is absorbed (%)".format(err.tryPerform(\errorString)));
+		this.assert(main.lastWarning.asString.contains("voice(1)"), "with one warning: %".format(main.lastWarning));
+		this.assertEquals(q.voices.class.name, \I8TMissing, "i.p.voices: a stand-in too");
+		this.assertEquals([main.nodes.keys.asArray.sort, main.sequencer.sequencerTracks.keys.asArray.sort,
+			main.sequencer.sequencerTracks[key].parameterTracks.keys.asArray.sort], before, "no node, track or pattern made");
+		main.put(key, TestI8TSynthPlayerFixes.gated);
+		np.clear;
+	}
+
+	// C4: set twice == set once (the refused put, the R11 and R15 replaces, the drop itself)
+	test_c4_settersTwiceEqualOnce {
+		var p = this.newPlayer(TestI8TSynthPlayerFixes.gated), key = p.name, k1, np = this.makeProxy, state, twice;
+		state = { [main.nodes.keys.asArray.sort, main.sequencer.sequencerTracks.keys.asArray.sort,
+			main.groups.keys.asArray.sort, (main.nodes[key] ? main.groups[key]).class.name] };
+		twice = {|label, f|
+			var once;
+			f.value; once = state.value;
+			f.value;
+			this.assertEquals(state.value, once, "% twice = once".format(label));
+		};
+		p.voices = 3;
+		k1 = (key.asString ++ ".1").asSymbol;
+		twice.("put('pad.1', <synth>)", { main.put(k1, TestI8TSynthPlayerFixes.perc) });
+		this.assertEquals(p.prDropVoices.size, 2, "prDropVoices drops 2");
+		this.assertEquals(p.prDropVoices, [], "and again: none");
+		p.voices = 3;
+		twice.("i.pad = <NodeProxy> (R15)", { main.put(key, np) });
+		main.put(key, TestI8TSynthPlayerFixes.gated);
+		main.nodes[key].voices = 3;
+		twice.("i.pad = [..] (R11)", { main.put(key, [TestI8TSynthPlayerFixes.gated]) });
+		main.put(key, TestI8TSynthPlayerFixes.gated);
+		np.clear;
+	}
+
+	// C4 "feature untouched == main" pin: an instrument without voices is replaced (R11 both
+	// ways, R15 both ways) and refused (R8, a dotted key) with main's notices, state and OSC
+	// commands. Ids differ by test order, so only the command of each message is kept.
+	untouchedReplace {|key|
+		var np = this.makeProxy, log = List.new, mark, norm;
+		norm = {|x| x !? { x.asString.replace(key.asString, "K") } };
+		mark = {|label|
+			var item = main.nodes[key] ? main.groups[key];
+			log.add([label, norm.(main.lastWarning), item.class.name,
+				main.sequencer.sequencerTracks[key] !? {|t| t.parameterTracks.keys.asArray.sort },
+				I8TTestTrapAddr.messages.collect {|e| e[2][0].asString }]);
+			I8TTestTrapAddr.resetLog; main.prWarn("(test mark)");
+		};
+		I8TTestTrapAddr.resetLog; main.prWarn("(test mark)");
+		main.put(key, TestI8TSynthPlayerFixes.gated); main.nodes[key].note("0 2"); mark.(\synth);
+		main.put(key, [TestI8TSynthPlayerFixes.gated, TestI8TSynthPlayerFixes.perc]); mark.(\r11ToGroup);
+		main.put(key, TestI8TSynthPlayerFixes.gated); main.nodes[key].note("0 2"); mark.(\r11ToSynth);
+		main.put(key, np); mark.(\r15ToProxy);
+		main.put(key, TestI8TSynthPlayerFixes.gated); mark.(\r15ToSynth);
+		main.put(\play, TestI8TSynthPlayerFixes.gated); mark.(\r8);
+		main.put(key, nil); mark.(\lookup);
+		np.clear;
+		^log
+	}
+	// captured 2026-11-28 by running untouchedReplace on 9efb787's Classes (git archive into a
+	// scratch tree, headless sclang, I8T_TEST=c4_). [label, the step's notice (key as K; "(test
+	// mark)": none), node or group class, track's pattern keys, OSC command of each message]
+	*untouchedReplaceGolden {
+		^[
+			[ 'synth', "(test mark)", 'I8TSynthPlayer', [ 'note' ], [ "21", "21", "9", "9", "9", "9", "9", "9" ] ],
+			[ 'r11ToGroup', "INSTRUMENT: i.K was an instrument and is replaced by a group; the old one is stopped and its patterns are not carried", 'InstrumentGroup', [  ], [ "21", "21", "9", "9", "9", "9", "9", "9", "21", "21", "9", "9", "9", "9", "9", "9", "21", "9", "9", "9", "9", "9", "9", "15", "15", "11", "11", "11", "11", "11", "11", "11" ] ],
+			[ 'r11ToSynth', "INSTRUMENT: i.K was a group and is replaced by an instrument; the old one is stopped and its patterns are not carried", 'I8TSynthPlayer', [ 'note' ], [ "21", "21", "9", "9", "9", "9", "9", "9", "11", "11", "11", "11", "11", "11", "11", "11", "11", "11", "11", "11", "11", "11" ] ],
+			[ 'r15ToProxy', "INSTRUMENT: i.K is now a Proxy (was a I8TSynthPlayer); patterns carried over", 'Proxy', [ 'note' ], [  ] ],
+			[ 'r15ToSynth', "INSTRUMENT: i.K is now a I8TSynthPlayer (was a Proxy); patterns carried over", 'I8TSynthPlayer', [ 'note' ], [ "21" ] ],
+			[ 'r8', "INSTRUMENT: 'play' is reserved (i.play is an INSTRUMENT method). Choose another name for the instrument.", 'I8TSynthPlayer', [ 'note' ], [  ] ],
+			[ 'lookup', "(test mark)", 'I8TSynthPlayer', [ 'note' ], [  ] ]
+		]
+	}
+	test_c4_untouchedReplaceAsMain {
+		var key, got;
+		keyCount = keyCount + 1; key = ("v" ++ keyCount).asSymbol; created = created.add(key);
+		got = this.untouchedReplace(key).asArray;
+		this.assertEquals(got, this.class.untouchedReplaceGolden, "replace without voices: as on main");
+	}
+
 	// ---------------------------------------------------------------- pre-existing bug 1
 	// getPolyGateBeats: `gateDuration.isNil || (gateDuration.asFloat <= 0)` evaluates both sides,
 	// so a note with no duration (nil.asFloat) threw before the 0.25 default was taken

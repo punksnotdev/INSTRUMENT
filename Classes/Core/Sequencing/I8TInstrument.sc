@@ -38,6 +38,21 @@ I8TInstrument : Sequenceable
 
 	}
 
+	// ------------------------------------------------------------ voices (C4)
+	// Only a synth player has voices (I8TSynthPlayer overrides these). On any other
+	// instrument (a Proxy, ...) each call posts one warning and returns a do-nothing
+	// stand-in (R7), so i.p.voice(1).note("0") does not throw. Defined here and not on
+	// Sequenceable, so a group keeps its members named voice / voices (R8).
+	voices { ^this.prVoicesStub("voices") }
+	voices_ {|n| ^this.prVoicesStub("voices = %".format(n.cs)) }
+	voice {|k| ^this.prVoicesStub("voice(%)".format(k.cs)) }
+	prVoicesStub {|what|
+		var m = main ? I8TNode.graph;
+		var message = "%.%: ignored, only a synth instrument has voices (% is a %)".format(name, what, name, this.class.name);
+		if( m.isKindOf(I8TMain), { m.prWarn(message) }, { message.warn });
+		^I8TMissing("%.%".format(name, what).asSymbol)
+	}
+
 	set {|parameter,value|
 
 	}

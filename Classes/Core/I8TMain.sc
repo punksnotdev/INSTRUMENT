@@ -323,6 +323,9 @@ I8TMain : Event
 	prReplaceNodeType {|old, node, key|
 		var wasPlaying = old.playing == true, item;
 		var oldChannel = this.prChannelOf(old);
+		// C4: a Proxy has no voices: the old player's voices leave first (each stopped once,
+		// by removeNode), so old.stop below has none to reach
+		var dropped = this.prDropVoicesOf(old);
 		old.stop;
 		nodes.removeAt(key);
 		item = this.addNode(node, key);
@@ -337,8 +340,19 @@ I8TMain : Event
 			node.channel = oldChannel;
 		};
 		if( wasPlaying or: { playing == true } ) { item.play };
-		this.prWarn("INSTRUMENT: i.% is now a % (was a %); patterns carried over".format(key, node.class.name, old.class.name));
+		this.prWarn("INSTRUMENT: i.% is now a % (was a %); patterns carried over".format(key, node.class.name, old.class.name)
+			++ this.prDroppedVoicesNotice(dropped));
 		^item
+	}
+
+	// C4: the voices of an instrument that is replaced (R11 / R15) leave the session with it
+	// (I8TSynthPlayer:prDropVoices; any other node has none). Returns their keys.
+	prDropVoicesOf {|node| ^(node.tryPerform(\prDropVoices) ? []) }
+	// the part of the replace notice naming the dropped voices ("" when there were none,
+	// so an instrument without voices gets main's notice)
+	prDroppedVoicesNotice {|keys|
+		^if( keys.isEmpty, { "" }, {
+			"; its voices % are removed with it".format(keys.collect(_.asString).join(", ")) })
 	}
 
 	// a node's mixer channel for INSTRUMENT's own reads: a Proxy's channel is lazy (L13(d)),
@@ -936,6 +950,13 @@ I8TMain : Event
 			^nil
 		};
 
+		// C4: 'pad.1', 'pad.2', ... are the keys of pad's voices (i.pad.voices = n); a user
+		// instrument under such a key would take a voice's node and track
+		if( something.notNil and: { key.asString.includes($.) } ) {
+			this.prWarn("INSTRUMENT: '%' has a '.': such names are kept for voices (i.pad.voices = 3 makes 'pad.1', 'pad.2'). Choose another name for the instrument.".format(key));
+			^nil
+		};
+
 		nextKey = key;
 		putWarned = false;
 
@@ -1127,10 +1148,16 @@ I8TMain : Event
 	// the old one's patterns). An old instrument's mixer channel is killed (R32);
 	// so are an old group's members' channels (ruling 4a, ASSUMED).
 	prReplaceOtherKind {|key, item|
-		var old = if( item.isKindOf(InstrumentGroup), { nodes[key] }, { groups[key] });
+		var old = if( item.isKindOf(InstrumentGroup), { nodes[key] }, { groups[key] }), dropped;
 		if( old.isNil or: { old === item } ) { ^this };
+		// C4: the voices of the old instrument (or of an old group's members) go first, each
+		// stopped once (by removeNode), so the stops below have none to reach
+		dropped = if( old.isKindOf(InstrumentGroup), {
+			old.dictionary.values.collect {|m| this.prDropVoicesOf(m) }.flatten
+		}, { this.prDropVoicesOf(old) });
 		this.prWarn("INSTRUMENT: i.% was % and is replaced by %; the old one is stopped and its patterns are not carried".format(
-			key, if( old.isKindOf(InstrumentGroup), "a group", "an instrument" ), if( item.isKindOf(InstrumentGroup), "a group", "an instrument" )));
+			key, if( old.isKindOf(InstrumentGroup), "a group", "an instrument" ), if( item.isKindOf(InstrumentGroup), "a group", "an instrument" ))
+			++ this.prDroppedVoicesNotice(dropped));
 		if( old.isKindOf(InstrumentGroup), {
 			old.stop;
 			old.dictionary.values.do {|m|
