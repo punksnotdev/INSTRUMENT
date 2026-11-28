@@ -63,8 +63,8 @@ MIDIManager {
     // Off by default. On: an AppClock routine (not the music clock) re-lists the
     // sources every watchInterval seconds and rescans once when the list changed.
     // It stops on watch = false and free. R10: Cmd-. (which clears AppClock) re-arms
-    // it, one routine. When the owning I8TMain is killed (I8TMain:kill takes it out
-    // of CmdPeriod) the next poll frees the manager.
+    // it, one routine. I8TMain:kill and free free the manager (and so stop it); a
+    // manager whose main left CmdPeriod some other way is freed on its next poll.
     watch_ {|on = false|
         if( on == true ) { this.prStartWatch } { this.prStopWatch };
     }
@@ -172,13 +172,26 @@ MIDIManager {
 
     }
 
+    // The devices key of a source (device + port). A device's first port gets the
+    // device-name slug, as main keyed every device; the same device + port again
+    // gets its key back (re-adding replaces it). Another port of a device already
+    // bound gets device_port, so it no longer replaces port 1 (and frees its defs).
+    prDeviceKey {|endpoint|
+        var slug = {|s| s.asString.replace(" ","_").toLower };
+        var key = slug.(endpoint.device).asSymbol;
+        var same = devices.findKeyForValue(devices.detect({|dev|
+            (dev.deviceName == endpoint.device) and: { dev.portName == endpoint.name }
+        }));
+        if( same.notNil ) { ^same };
+        if( devices[key].isNil ) { ^key };
+        ^(slug.(endpoint.device) ++ "_" ++ slug.(endpoint.name)).asSymbol
+    }
+
     addDevice{|device,spec|
 
-        var key = device.device.replace(" ","_").toLower();
+        var key = this.prDeviceKey(device);
 
-        key = key.asSymbol;
-
-        // R10: re-adding a device under its key replaces it; its old responders go
+        // R10: re-adding a device (same device + port) replaces it; its old responders go
         devices[key] !? {|old| old.free };
         devices[key] = MIDIDevice(this,device,spec);
         // the hook cmdPeriod needs (permanent responders, killed owner)
