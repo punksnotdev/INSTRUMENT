@@ -18,6 +18,9 @@ I8TSynthPlayer : I8TSynthInstrument
 
 	var creatingSynth;
 
+	// the last synth a \trigger step made: a mono note never adopts it as its line
+	var lastTriggerSynth;
+
 	var main;
 
 	var voiceList; // nil, or [this, voice 1, voice 2, ...] (I8TSynthVoice)
@@ -522,6 +525,8 @@ I8TSynthPlayer : I8TSynthInstrument
 								synth = nil;
 							});
 						});
+						// a \trigger synth (made in poly before a switch to mono) is not a mono line
+						if( synth.notNil and: { synth === lastTriggerSynth } ) { synth = nil };
 
 						pressedKeys[note] = true;
 
@@ -708,6 +713,7 @@ I8TSynthPlayer : I8TSynthInstrument
 						var amp = floatValue;
 						var use_synth_parameters;
 						var params = this.effectiveSynthParameters;
+						var monoLine = synth;
 						use_synth_parameters = params;
 						// ["should create synth", floatValue.isKindOf(String),floatValue>0].postln;
 
@@ -720,10 +726,13 @@ I8TSynthPlayer : I8TSynthInstrument
 							use_synth_parameters = computed_params;
 						});
 						this.createSynth([\t_trig,1,\amp,amp,\out,this.outbus]++this.createParametersArray(use_synth_parameters));
-						// as on the \note path: poly gated defs get a release, one-shots are left alone
-						if( this.mode == \poly ) {
-							this.schedulePolyGateRelease(synth, value);
-						};
+						lastTriggerSynth = synth;
+						// a trigger is a one-shot: a gated def gets its release in either mode
+						// (one-shots are left alone, see schedulePolyGateRelease)
+						this.schedulePolyGateRelease(synth, value);
+						// mono: the trigger does not replace the mono line (it would be left held,
+						// and the next note would slide the trigger synth instead)
+						if( this.mode == \mono ) { synth = monoLine };
 					}
 				},
 				// \t_trig, { this.createSynth([\t_trig,1,\note,(octave*12)+value.val]); },

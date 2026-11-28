@@ -309,16 +309,17 @@ TestI8TVoices : UnitTest {
 			[ 'bundle', [ 9, 'i8tTestGate', 'n1', 0, 'g', 't_trig', 1, 'freq', 'f293.6648', 'note', 62, 'amp', 'f0.15', 'out', 'out', 'cutoff', 'f900.0' ] ],
 			[ 'bundle', [ 9, 'i8tTestGate', 'n2', 0, 'g', 't_trig', 1, 'freq', 'f164.8138', 'note', 52, 'amp', 'f0.15', 'out', 'out', 'cutoff', 'f900.0' ] ],
 			[ 'bundle', [ 9, 'i8tTestGate', 'n3', 0, 'g', 't_trig', 1, 'amp', 'f0.3', 'out', 'out', 'cutoff', 'f900.0' ] ],
-			[ 'msg', [ 15, 'n3', 'amp', 'f0.15' ] ],
-			[ 'msg', [ 15, 'n3', 'gate', 1 ] ],
-			[ 'msg', [ 15, 'n3', 'legato', 0 ] ],
-			[ 'msg', [ 15, 'n3', 'freq', 'f130.8128' ] ],
-			[ 'msg', [ 15, 'n3', 'amp', 'f0.15' ] ],
-			[ 'msg', [ 15, 'n3', 'gate', 1 ] ],
-			[ 'msg', [ 15, 'n3', 'legato', nil ] ],
-			[ 'msg', [ 15, 'n3', 'freq', 'f164.8138' ] ],
-			[ 'msg', [ 15, 'n3', 'cutoff', 600 ] ],
-			[ 'msg', [ 15, 'n3', 'gate', 0 ] ]
+			// bug 2 fix, the one intended change from main 578158c: the first mono note no
+			// longer slides the poly \trigger synth n3 (main sent amp, gate 1, legato 0 and freq
+			// to n3); it makes its own mono line n4, and the rest goes to n4 instead of n3.
+			// ('legato', nil is bug 3, still open)
+			[ 'bundle', [ 9, 'i8tTestGate', 'n4', 0, 'g', 't_trig', 1, 'freq', 'f130.8128', 'note', 48, 'amp', 'f0.15', 'rel', nil, 'legato', 0, 'out', 'out', 'cutoff', 'f900.0' ] ],
+			[ 'msg', [ 15, 'n4', 'amp', 'f0.15' ] ],
+			[ 'msg', [ 15, 'n4', 'gate', 1 ] ],
+			[ 'msg', [ 15, 'n4', 'legato', nil ] ],
+			[ 'msg', [ 15, 'n4', 'freq', 'f164.8138' ] ],
+			[ 'msg', [ 15, 'n4', 'cutoff', 600 ] ],
+			[ 'msg', [ 15, 'n4', 'gate', 0 ] ]
 		]
 	}
 
@@ -721,5 +722,108 @@ TestI8TVoices : UnitTest {
 		this.assertFloatEquals(p.getPolyGateBeats((duration: -1)), 0.25 * 0.98, "a negative duration takes the default", 1e-9);
 		this.assertFloatEquals(p.getPolyGateBeats((duration: 2, legato: 0.5)), 1.0, "event legato", 1e-9);
 		this.assertFloatEquals(p.getPolyGateBeats((duration: 0.001, legato: 0.1)), 0.01, "at least 0.01", 1e-9);
+	}
+
+	// ---------------------------------------------------------------- pre-existing bug 2
+	// mono reused a \trigger synth: the \trigger step wrote its synth into the mono line's
+	// slot, so the held mono synth was never released and the next note slid the trigger synth
+	nodeOfLastNew { ^I8TTestTrapAddr.sNews.last !? {|e| e[2][2] } }
+	setsTo {|id| ^I8TTestTrapAddr.nSets.select {|e| e[2][1] == id } }
+
+	test_bug2_monoTriggerKeepsMonoLine {
+		var p = this.newPlayer(TestI8TSynthPlayerFixes.gated), line, trig;
+		p.mode = \mono;
+		p.trigger(\note, this.noteEvent(0)); this.goLast;
+		line = this.nodeOfLastNew;
+		p.trigger(\trigger, (val: 1, duration: 0.25)); this.goLast;
+		trig = this.nodeOfLastNew;
+		this.assert(trig != line, "the trigger makes its own synth");
+		I8TTestTrapAddr.resetLog;
+		p.trigger(\note, this.noteEvent(4));
+		this.assertEquals(this.cmds(9, "/s_new").size, 0, "the next mono note makes no synth");
+		this.assert(this.setsTo(line).any {|e| e[2].includes(\freq) }, "it slides the mono line (freq to node %)".format(line));
+		this.assertEquals(this.setsTo(trig).size, 0, "and leaves the trigger synth alone");
+		I8TTestTrapAddr.resetLog;
+		// mono tracks pressed keys: both notes need their note-off before the line is released
+		[0, 4].do {|k| p.trigger(\note, (val: k, amplitude: 0, duration: 0.25)) };
+		this.assert(I8TTestTrapAddr.gateOffs.any {|e| e[2][1] == line }, "the note-offs release the mono line");
+		p.mode = \poly;
+	}
+
+	// a gated \trigger synth made in mono gets its release, as in poly (no stuck synth);
+	// whole-bar wait, no sub-bar timing pinned
+	test_bug2_monoTriggerIsReleased {
+		var p = this.newPlayer(TestI8TSynthPlayerFixes.gated), trig;
+		p.mode = \mono;
+		I8TTestTrapAddr.resetLog;
+		p.trigger(\trigger, (val: 1, duration: 0.25)); this.goLast;
+		trig = this.nodeOfLastNew;
+		this.waitBars(1);
+		this.assert(I8TTestTrapAddr.gateOffs.any {|e| e[2][1] == trig }, "the trigger synth % is released".format(trig));
+		p.mode = \poly;
+	}
+
+	// a \trigger synth left from poly is not adopted by the first mono note
+	test_bug2_monoAfterPolyTriggerMakesOwnLine {
+		var p = this.newPlayer(TestI8TSynthPlayerFixes.gated), trig;
+		p.trigger(\trigger, (val: 1, duration: 0.25)); this.goLast;
+		trig = this.nodeOfLastNew;
+		p.mode = \mono;
+		I8TTestTrapAddr.resetLog;
+		p.trigger(\note, this.noteEvent(0));
+		this.assertEquals(this.cmds(9, "/s_new").size, 1, "the first mono note makes its own synth");
+		this.assertEquals(this.setsTo(trig).size, 0, "and does not set the trigger synth");
+		p.mode = \poly;
+	}
+
+	// bug 2 "untouched == main" pin: a mono line with no \trigger step sends what main's
+	// library (79080b7's I8TSynthPlayer) sends. Node IDs as their creation order (\n0, ...)
+	monoScript {|p|
+		var ids = IdentityDictionary.new, norm;
+		I8TTestTrapAddr.resetLog;
+		p.mode = \mono;
+		p.trigger(\note, this.noteEvent(0)); this.goLast;
+		p.trigger(\note, this.noteEvent(4));
+		p.cutoff = 600;
+		[0, 4].do {|k| p.trigger(\note, (val: k, amplitude: 0, duration: 0.25)) };
+		p.trigger(\note, this.noteEvent(7)); this.goLast;
+		p.stop;
+		p.mode = \poly;
+		norm = {|x|
+			case
+			{ x.isKindOf(Integer) and: { x == p.group.nodeID } } { \g }
+			{ x.isKindOf(Integer) and: { ids[x].notNil } } { ids[x] }
+			{ x.isKindOf(Integer) and: { x == p.outbus.index } } { \out }
+			{ x.isKindOf(Float) } { ("f" ++ x.round(0.0001).asString).asSymbol }
+			{ x.isKindOf(String) } { x.asSymbol }
+			{ x }
+		};
+		^I8TTestTrapAddr.messages.collect {|e|
+			var m = e[2].copy;
+			if( I8TTestTrapAddr.isCmd(m, 9, "/s_new") ) { ids[m[2]] = ("n" ++ ids.size).asSymbol };
+			m.collect(norm)
+		}.asArray
+	}
+	// captured 2026-11-28 on a git archive of 79080b7 (the class before the bug 2 fix); the
+	// fixed class sends the same list (measured the same day)
+	*monoGolden {
+		^[
+			[ 9, 'i8tTestGate', 'n0', 0, 'g', 't_trig', 1, 'freq', 'f130.8128', 'note', 48, 'amp', 'f0.5', 'rel', nil, 'legato', 0, 'out', 'out' ],
+			[ 15, 'n0', 'amp', 'f0.5' ],
+			[ 15, 'n0', 'gate', 1 ],
+			[ 15, 'n0', 'legato', nil ],
+			[ 15, 'n0', 'freq', 'f164.8138' ],
+			[ 15, 'n0', 'cutoff', 600 ],
+			[ 15, 'n0', 'gate', 0 ],
+			[ 15, 'n0', 'amp', 'f0.5' ],
+			[ 15, 'n0', 'gate', 1 ],
+			[ 15, 'n0', 'legato', 0 ],
+			[ 15, 'n0', 'freq', 'f195.9977' ],
+			[ 15, 'n0', 'gate', 0 ]
+		]
+	}
+	test_bug2_monoWithoutTriggerAsMain {
+		var p = this.newPlayer(TestI8TSynthPlayerFixes.gated);
+		this.assertEquals(this.monoScript(p), this.class.monoGolden, "mono without a trigger: as on main");
 	}
 }
