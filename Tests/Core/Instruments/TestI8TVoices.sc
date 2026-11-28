@@ -680,6 +680,56 @@ TestI8TVoices : UnitTest {
 		main.stop;
 	}
 
+	// review LOW 4 on C3: a shrink touches a removed voice's key (node, track) only while it is
+	// the voice's: another node that took 'pad.2' over keeps playing, and keeps its node and track
+	test_c3_shrinkLeavesAnotherNodesKey {
+		var p = this.newPlayer(TestI8TSynthPlayerFixes.gated), k2, other, t;
+		p.voices = 3;
+		k2 = (p.name.asString ++ ".2").asSymbol;
+		// a takeover as addNode does it (C4 will refuse such keys): another player moved onto
+		// 'pad.2' takes the node and the track (Sequencer:createTrack sets the track's instrument)
+		other = this.newPlayer(TestI8TSynthPlayerFixes.gated);
+		main.nodes.removeAt(other.name); main.sequencer.sequencerTracks.removeAt(other.name);
+		main.addNode(other, k2);
+		this.assert(main.sequencer.sequencerTracks[k2].instrument === other, "the track is the other node's");
+		this.assert(other.notNil and: { other !== p.voice(2) }, "another node owns %".format(k2));
+		other.note("0 2 4 5");
+		main.play;
+		this.waitBars(1);
+		t = main.sequencer.sequencerTracks[k2];
+		this.assert(t.playing == true and: { t.parameterTracks[\note].playing == true }, "its track plays before the shrink");
+		p.voices = 2;
+		this.assertEquals(p.voices, 2, "3 -> 2");
+		this.assert(main.nodes[k2] === other, "% is still the other node".format(k2));
+		this.assert(main.sequencer.sequencerTracks[k2] === t, "with its track");
+		this.assert(t.playing == true and: { t.parameterTracks[\note].playing == true }, "and its track still plays");
+		this.assert(other.playing == true, "and the node is playing");
+		I8TTestTrapAddr.resetLog;
+		this.waitBars(1);
+		this.assert(this.gateNews.size >= 1, "it still sounds after the shrink (% notes)".format(this.gateNews.size));
+		main.stop;
+	}
+
+	// review LOW on c5cf3b2: a shrink stops each removed voice once (removeNode stops the node
+	// itself): a removed mono voice's synth gets exactly one gate-0
+	test_c3_shrinkReleasesMonoVoiceOnce {
+		var p = this.newPlayer(TestI8TSynthPlayerFixes.gated), ids;
+		p.voices = 3;
+		main.play;
+		ids = [1, 2].collect {|k|
+			var v = p.voice(k);
+			v.mode = \mono;
+			v.trigger(\note, this.noteEvent(k)); this.goLast;
+			v.synth.nodeID
+		};
+		0.01.wait;
+		I8TTestTrapAddr.resetLog;
+		p.voices = 1;
+		this.assertEquals(ids.collect {|id| I8TTestTrapAddr.gateOffs.count {|e| e[2][1] == id } }, [1, 1],
+			"3 -> 1 while playing: one gate-0 per removed mono voice's synth");
+		main.stop;
+	}
+
 	// C3: voices = n below the count removes the top voices: node, track and patterns
 	test_c3_shrinkRemovesVoices {
 		var p = this.newPlayer(TestI8TSynthPlayerFixes.gated), v1, v2, k1, k2, news;

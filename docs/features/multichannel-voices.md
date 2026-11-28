@@ -37,8 +37,14 @@ Implemented **[m]** (`git log`, 2026-11-27):
     voice 2). Within `i.play` after Cmd-., a voice stopped by hand while panicked is played again if its
     parent is played: I8TMain's hand-stopped set is cleared by `resume` before its node loop, and C3 does not
     touch I8TMain (handoff open question 22 is unruled).
-  - A shrink unregisters a removed voice's track only if `main.nodes['pad.k']` is that voice or empty: a node
-    that took the key over (C4 will refuse such keys) keeps its node and its track.
+  - A shrink touches a removed voice's key only if `main.nodes['pad.k']` is that voice or empty and the track
+    `'pad.k'` is the voice's or absent: then it stops the voice, removes the node and unregisters the track.
+    A node that took the key over (C4 will refuse such keys) keeps its node and its track, and keeps playing;
+    only the voice's own mono synth is released. Review LOW 4 (8969e98): the first version called `v.stop`
+    before that check, and `Sequencer:stopInstrument` looks the track up by name, so it stopped the other
+    node's track. Pinned by `test_c3_shrinkLeavesAnotherNodesKey` **[m]**. A removed voice is stopped once
+    (`removeNode` stops the node itself; `v.stop` only when there is no node), so a removed mono voice's synth
+    gets one gate-0, not two (review LOW on c5cf3b2; `test_c3_shrinkReleasesMonoVoiceOnce`) **[m]**.
   - A removed voice's controller registration (`controllerManager.addInstrument`) is not removed.
     `I8TControllerManager:removeInstrument` compares the Symbol key with `-1`. That class is not a voices file.
 

@@ -176,11 +176,18 @@ I8TSynthPlayer : I8TSynthInstrument
 		var count = voiceList.size, removed = List.new;
 		(count - n).do({|j|
 			var k = count - 1 - j, v = voiceList[k], key = v.name;
-			v.stop;
-			// a key another node took over (C4 refuses 'pad.1' keys) keeps that node and its track
-			if( main.nodes[key].isNil or: { main.nodes[key] === v } ) {
-				if( main.nodes[key].notNil ) { main.removeNode(key) };
+			var node = main.nodes[key], track = main.sequencer.sequencerTracks[key];
+			// Everything under the key (node, sequencer track) is looked up by name, so it is
+			// touched only while it is the voice's (or empty). A key another node took over
+			// (C4 refuses 'pad.1' keys) keeps that node and its track playing: v.stop would stop
+			// that track (Sequencer:stopInstrument looks it up by v.name). Then only the voice's
+			// own mono synth is released.
+			if( (node.isNil or: { node === v }) and: { track.isNil or: { track.instrument === v } } ) {
+				// stopped exactly once: removeNode stops the node itself (I8TMain:removeNode)
+				if( node.notNil, { main.removeNode(key) }, { v.stop });
 				main.sequencer.unregisterInstrument(v);
+			} {
+				if( v.mode == \mono ) { v.synth !? {|s| s.release } };
 			};
 			voiceList.removeAt(k);
 			removed.addFirst(key);
