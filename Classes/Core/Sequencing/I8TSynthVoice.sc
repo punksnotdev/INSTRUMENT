@@ -44,6 +44,62 @@ I8TSynthVoice : I8TSynthPlayer {
 	prInitVoice {|parent_, index_|
 		parent = parent_;
 		index = index_;
+		// nil: inherit the parent's (see the overrides below)
+		mode = nil;
+		octave = nil;
+	}
+
+	// ------------------------------------------------------------ shared settings
+	// A voice shares the parent's settings; whatever is set on the voice overrides
+	// the shared value for it alone, and setting it to nil drops the override.
+	// Synth parameters (cutoff, amp, ...) are overrides in this voice's own
+	// synth_parameters; octave, mode and key/scale are nil until overridden.
+
+	effectiveSynthParameters {
+		^parent.effectiveSynthParameters.copy.putAll(synth_parameters)
+	}
+
+	// the parent changed a shared parameter live: follow it unless overridden
+	prFollowShared {|parameter, value|
+		if( synth_parameters[parameter].isNil and: { synth.isKindOf(Synth) } and: { synth.isPlaying } ) {
+			synth.set(parameter, value);
+		};
+	}
+
+	// drop an override; the last synth goes back to the shared value
+	prDropOverride {|parameter|
+		var shared;
+		if( synth_parameters[parameter].isNil ) { ^this };
+		synth_parameters.removeAt(parameter);
+		shared = parent.effectiveSynthParameters[parameter];
+		if( shared.notNil and: { synth.isKindOf(Synth) } and: { synth.isPlaying } ) {
+			synth.set(parameter, shared);
+		};
+	}
+
+	mode { ^mode ?? { parent.mode } }
+
+	octave { ^octave ?? { parent.octave } }
+	octave_ {|value|
+		if( value.isNil ) { octave = nil; ^this };
+		^super.octave_(value)
+	}
+	midiNotesFor {|val, kind = \note|
+		^this.resolvePitches(val, kind) !? {|p| p + (this.octave * 12) };
+	}
+
+	amp_ {|value|
+		if( value.isNil ) { ^this.prDropOverride(\amp) };
+		^super.amp_(value)
+	}
+
+	// the parent's effective scale, then this voice's own parts (key_/scale_ = nil: inherit again)
+	scale { ^parent.scale.applySpec(scaleOverride).live_(true) }
+	scaleIfSet {
+		^(scaleOverride.notNil or: { parent.scaleIfSet.notNil }).if({ this.scale }, { nil });
+	}
+	resolvePitches {|val, kind = \note|
+		^I8TScale.pitchesFor(val, kind, parent.scale.applySpec(scaleOverride).live_(false));
 	}
 
 	group { ^parent.group }
@@ -65,13 +121,14 @@ I8TSynthVoice : I8TSynthPlayer {
 	prSharedNotice {|what|
 		"%: % acts on %'s channel, shared by all its voices".format(name, what, parent.name).postln;
 	}
-	fx {|fx|
+	// same signature as Sequenceable:fx(pattern, test): test is passed on
+	fx {|fx, test|
 		if( fx.notNil ) { this.prSharedNotice("fx") };
-		^parent.fx(fx)
+		^parent.fx(fx, test)
 	}
-	fx_ {|fx|
+	fx_ {|fx, test|
 		this.prSharedNotice("fx");
-		^parent.fx_(fx)
+		^parent.fx_(fx, test)
 	}
 	fxSet {|parameter, value|
 		this.prSharedNotice("fxSet");
@@ -92,6 +149,8 @@ I8TSynthVoice : I8TSynthPlayer {
 	set {|parameter, value|
 		// channel EQ
 		if( [\low, \middle, \high].includes(parameter.asSymbol) ) { ^parent.set(parameter, value) };
+		// i.pad.voice(1).cutoff = nil: back to the shared value
+		if( value.isNil ) { ^this.prDropOverride(parameter.asSymbol) };
 		^super.set(parameter, value)
 	}
 	trigger {|parameter, value_|

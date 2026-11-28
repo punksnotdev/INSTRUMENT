@@ -1,7 +1,20 @@
 # Feature plan: voices (C) and lanes (A) on one instrument
 
-Status: **design for implementation, nothing implemented.** Updated 2026-11-20
+Status: **design for implementation.** Updated 2026-11-20
 (wave 3, lane V0) from the 2026-11-14 plan, to encode Rodrigo's rulings R18 and R19.
+V1–V8 take their recommended defaults (coordinator handoff 2026-11-14 §4 item 11) **[q]**.
+
+Implemented **[m]** (`git log`, 2026-11-27):
+- **C1** landed on main (`d270287`, `8c0ffff`).
+- **C2** on `i8t/w3-voices-c2`, as in the C2 row below. Choices made there (R34 minimal safe default, **ASSUMED**):
+  - `= nil` drops an override on a **voice** only (and the voice's last synth is `.set` back to the shared value).
+    On the instrument itself `i.pad.cutoff = nil` / `amp = nil` keep main's behaviour (nothing happens),
+    and `octave = nil` still resets to 4.
+  - A voice's `fx`/`fx_` take `(pattern, test)` like `Sequenceable:fx` and pass `test` on. The parent's
+    `I8TSynthInstrument:fx {|fx|}` takes one argument on main, so the parent still ignores `test`;
+    making a synth instrument sequence `fx` patterns is outside the voices items.
+  - Pinned by `TestI8TVoices:test_c2_untouchedPlayerSendsWhatMainSends`: an instrument without voices
+    (or with voices that never play) sends exactly the OSC main `578158c` sends for a fixed script.
 
 Provenance tags, used on every claim:
 - **[m]** measured: I read the code or ran the command.

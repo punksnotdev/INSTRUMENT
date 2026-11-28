@@ -206,6 +206,53 @@ TestI8TVoices : UnitTest {
 			"the warning names the def: %".format(main.lastWarning));
 	}
 
+	// The OSC of a fixed script on an instrument that never has voices, with node IDs
+	// replaced by their order of creation (\n0, \n1, ...), pad's group by \g, its outbus by \out.
+	// Each entry: [plain message or bundle, msg]. Synchronous only (no gate release waits).
+	untouchedScript {|p|
+		var w = NodeWatcher.newFrom(main.server), go, ids = IdentityDictionary.new, norm;
+		go = { I8TTestTrapAddr.sNews.last !? {|e| w.n_go(NodeWatcher.newFrom(main.server).nodes[e[2][2]]) } };
+		I8TTestTrapAddr.resetLog;
+		p.cutoff = 500;
+		p.trigger(\note, this.noteEvent(0)); go.value;
+		p.cutoff = 700;
+		p.set(\cutoff, 750);
+		p.amp = 0.3;
+		p.trigger(\cutoff, (val: 800));
+		p.trigger(\cutoff, (val: "900"));
+		p.cutoff = nil;
+		p.amp = nil;
+		p.octave = 5;
+		p.trigger(\note, this.noteEvent(2)); go.value;
+		p.octave = nil;
+		p.key = 'D';
+		p.trigger(\degree, this.noteEvent(1)); go.value;
+		p.key = nil;
+		p.trigger(\trigger, (val: 1, duration: 0.25)); go.value;
+		p.mode = \mono;
+		p.trigger(\note, this.noteEvent(0)); go.value;
+		p.trigger(\note, this.noteEvent(4));
+		p.cutoff = 600;
+		p.trigger(\note, (val: 4, amplitude: 0, duration: 0.25));
+		p.stop;
+		p.mode = \poly;
+		norm = {|x|
+			case
+			{ x.isKindOf(Integer) and: { x == p.group.nodeID } } { \g }
+			{ x.isKindOf(Integer) and: { ids[x].notNil } } { ids[x] }
+			{ x.isKindOf(Integer) and: { x == p.outbus.index } } { \out }
+			// a Float as text, so a literal compares exactly
+			{ x.isKindOf(Float) } { ("f" ++ x.round(0.0001).asString).asSymbol }
+			{ x.isKindOf(String) } { x.asSymbol }
+			{ x }
+		};
+		^I8TTestTrapAddr.messages.collect {|e|
+			var m = e[2].copy;
+			if( I8TTestTrapAddr.isCmd(m, 9, "/s_new") ) { ids[m[2]] = ("n" ++ ids.size).asSymbol };
+			[e[1].isNil.if(\msg, \bundle), m.collect(norm)]
+		}
+	}
+
 	// C1 delta (coordinator sweep): every setter C1 adds or changes, set twice = set once
 	test_c1_settersTwiceEqualOnce {
 		var p = this.newPlayer(TestI8TSynthPlayerFixes.gated), v1, k1, fx, state, twice, made;
@@ -245,5 +292,189 @@ TestI8TVoices : UnitTest {
 		twice.("voice(1).set(\\low, 0.5)", { v1.set(\low, 0.5) });
 		twice.("voice(1).cutoff = 900", { v1.cutoff = 900 });
 		twice.("voice(1) group_/outbus_/channel_ (no-ops)", { v1.group = nil; v1.outbus = nil; v1.channel = nil });
+	}
+
+	// ---------------------------------------------------------------- C2
+	// what untouchedScript sends with the library of main 578158c: measured 2026-11-27 on this
+	// fake server (a one-off script that runs untouchedScript on a fresh newPlayer and posts
+	// each entry's .cs). Regenerate it the same way, from main's Classes, if main changes.
+	*untouchedGolden {
+		^[
+			[ 'bundle', [ 9, 'i8tTestGate', 'n0', 0, 'g', 't_trig', 1, 'freq', 'f130.8128', 'note', 48, 'amp', 'f0.5', 'out', 'out', 'cutoff', 500 ] ],
+			[ 'msg', [ 15, 'n0', 'cutoff', 700 ] ],
+			[ 'msg', [ 15, 'n0', 'cutoff', 750 ] ],
+			[ 'msg', [ 15, 'n0', 'amp', 'f0.3' ] ],
+			[ 'msg', [ 15, 'n0', 'cutoff', 800 ] ],
+			[ 'msg', [ 15, 'n0', 'cutoff', 'f900.0' ] ],
+			[ 'bundle', [ 9, 'i8tTestGate', 'n1', 0, 'g', 't_trig', 1, 'freq', 'f293.6648', 'note', 62, 'amp', 'f0.15', 'out', 'out', 'cutoff', 'f900.0' ] ],
+			[ 'bundle', [ 9, 'i8tTestGate', 'n2', 0, 'g', 't_trig', 1, 'freq', 'f164.8138', 'note', 52, 'amp', 'f0.15', 'out', 'out', 'cutoff', 'f900.0' ] ],
+			[ 'bundle', [ 9, 'i8tTestGate', 'n3', 0, 'g', 't_trig', 1, 'amp', 'f0.3', 'out', 'out', 'cutoff', 'f900.0' ] ],
+			[ 'msg', [ 15, 'n3', 'amp', 'f0.15' ] ],
+			[ 'msg', [ 15, 'n3', 'gate', 1 ] ],
+			[ 'msg', [ 15, 'n3', 'legato', 0 ] ],
+			[ 'msg', [ 15, 'n3', 'freq', 'f130.8128' ] ],
+			[ 'msg', [ 15, 'n3', 'amp', 'f0.15' ] ],
+			[ 'msg', [ 15, 'n3', 'gate', 1 ] ],
+			[ 'msg', [ 15, 'n3', 'legato', nil ] ],
+			[ 'msg', [ 15, 'n3', 'freq', 'f164.8138' ] ],
+			[ 'msg', [ 15, 'n3', 'cutoff', 600 ] ],
+			[ 'msg', [ 15, 'n3', 'gate', 0 ] ]
+		]
+	}
+
+	// feature untouched = main: an instrument without voices sends exactly what main sends;
+	// one whose voices never play sends the same (the voices have no synth to follow)
+	test_c2_untouchedPlayerSendsWhatMainSends {
+		var p = this.newPlayer(TestI8TSynthPlayerFixes.gated), q, got;
+		got = this.untouchedScript(p);
+		this.assertEquals(got.size, this.class.untouchedGolden.size, "as many messages as main (%)".format(got));
+		got.do {|e, i| this.assertEquals(e, this.class.untouchedGolden[i], "message % as on main".format(i)) };
+		q = this.newPlayer(TestI8TSynthPlayerFixes.gated);
+		q.voices = 3;
+		got = this.untouchedScript(q);
+		this.assertEquals(got, this.class.untouchedGolden, "with 3 silent voices: still what main sends");
+	}
+
+	// the last /s_new's value of argName, after f
+	newArg {|argName, f| I8TTestTrapAddr.resetLog; f.value; ^I8TTestTrapAddr.sNews.last !? {|e| this.argOf(e[2], argName) } }
+	// mark the last /s_new as running (what scsynth's /n_go does), so live .set reaches it
+	goLast { I8TTestTrapAddr.sNews.last !? {|e| NodeWatcher.newFrom(main.server).n_go(NodeWatcher.newFrom(main.server).nodes[e[2][2]]) } }
+	lastNodeOf {|v| ^v.synth !? {|s| s.nodeID } }
+	nSetsOf {|param| ^I8TTestTrapAddr.nSets.select {|e| e[2].drop(2).clump(2).any {|kv| kv[0].asSymbol == param } } }
+
+	// C2: a shared parameter reaches every voice that has not overridden it; = nil drops the override
+	test_c2_voiceOverridesSharedParameter {
+		var p = this.newPlayer(TestI8TSynthPlayerFixes.gated), cut, sets, ids;
+		p.voices = 3;
+		p.cutoff = 500;
+		p.voice(1).cutoff = 900;
+		cut = (0..2).collect {|k| this.newArg(\cutoff, { p.voice(k).trigger(\note, this.noteEvent) }) };
+		this.assertEquals(cut, [500, 900, 500], "/s_new cutoff of voices 0, 1, 2");
+		p.voice(1).cutoff = nil;
+		this.assertEquals(this.newArg(\cutoff, { p.voice(1).trigger(\note, this.noteEvent) }), 500, "voice(1).cutoff = nil: back to 500");
+		// live: one running synth per voice
+		p.voice(1).cutoff = 900;
+		(0..2).do {|k| p.voice(k).trigger(\note, this.noteEvent); this.goLast };
+		ids = (0..2).collect {|k| this.lastNodeOf(p.voice(k)) };
+		this.assertEquals(ids.asSet.size, 3, "three distinct last synths");
+		I8TTestTrapAddr.resetLog;
+		p.cutoff = 600;
+		sets = this.nSetsOf(\cutoff).collect {|e| e[2][1] };
+		this.assertEquals(sets.asSet, [ids[0], ids[2]].asSet, "/n_set cutoff to the last synth of voices 0 and 2 only");
+		this.assert(this.nSetsOf(\cutoff).every {|e| this.argOf(e[2].drop(1), \cutoff) == 600 }, "with 600");
+		I8TTestTrapAddr.resetLog;
+		p.trigger(\cutoff, (val: 650));
+		this.assertEquals(this.nSetsOf(\cutoff).collect {|e| e[2][1] }.asSet, [ids[0], ids[2]].asSet, "a sequenced cutoff step on pad: same fan-out");
+		I8TTestTrapAddr.resetLog;
+		p.voice(1).cutoff = nil;
+		sets = this.nSetsOf(\cutoff);
+		this.assertEquals(sets.collect {|e| [e[2][1], e[2][3]] }, [[ids[1], 650]], "dropping voice(1)'s override sets its synth back to the shared 650");
+		I8TTestTrapAddr.resetLog;
+		p.voice(2).trigger(\cutoff, (val: 300));
+		this.assertEquals(this.nSetsOf(\cutoff).collect {|e| e[2][1] }, [ids[2]], "a sequenced step on voice(2) sets voice 2 only");
+		this.assertEquals(this.newArg(\cutoff, { p.voice(2).trigger(\note, this.noteEvent) }), 300, "and is voice 2's override");
+		this.assertEquals(this.newArg(\cutoff, { p.trigger(\note, this.noteEvent) }), 650, "pad keeps the shared 650");
+	}
+
+	// C2: amp, octave, key/scale and mode follow the same rule
+	test_c2_ampOctaveKeyModeOverrides {
+		var p = this.newPlayer(TestI8TSynthPlayerFixes.gated), v1, v2, amps, notes, ids, fsets;
+		p.voices = 3;
+		v1 = p.voice(1); v2 = p.voice(2);
+		p.amp = 0.5;
+		v1.amp = 0.2;
+		amps = [p, v1, v2].collect {|v| this.newArg(\amp, { v.trigger(\note, this.noteEvent) }) };
+		this.assertEquals(amps.collect(_.round(0.0001)), [0.25, 0.1, 0.25], "amp: shared 0.5, voice(1) 0.2 (note amp 0.5)");
+		v1.amp = nil;
+		this.assertEquals(this.newArg(\amp, { v1.trigger(\note, this.noteEvent) }).round(0.0001), 0.25, "voice(1).amp = nil: shared again");
+
+		p.octave = 5;
+		v2.octave = 3;
+		notes = [p, v1, v2].collect {|v| this.newArg(\note, { v.trigger(\note, this.noteEvent) }) };
+		this.assertEquals(notes, [60, 60, 36], "octave: shared 5, voice(2) 3");
+		this.assertEquals([v1.octave, v2.octave], [5, 3], "octave getters");
+		v2.octave = nil;
+		this.assertEquals(this.newArg(\note, { v2.trigger(\note, this.noteEvent) }), 60, "voice(2).octave = nil: shared 5");
+		this.assertEquals(v2.midiNotesFor(0), [60], "midiNotesFor uses the shared octave");
+		p.octave = 4;
+
+		p.key = 'D';
+		v1.key = 'E';
+		notes = [p, v1, v2].collect {|v| this.newArg(\note, { v.trigger(\degree, this.noteEvent(0)) }) };
+		this.assertEquals(notes, [50, 52, 50], "key: shared D, voice(1) E");
+		v1.scale = \minor;
+		this.assertEquals(this.newArg(\note, { v1.trigger(\degree, this.noteEvent(2)) }), 55, "voice(1).scale = minor keeps its root E: degree 2 = G");
+		this.assertEquals(this.newArg(\note, { v2.trigger(\degree, this.noteEvent(2)) }), 54, "voice(2) shares D major: degree 2 = F#");
+		this.assert(v2.scaleIfSet.notNil and: { v2.scale.root == 2 }, "voice(2).scaleIfSet is pad's D");
+		v1.key = nil;
+		this.assertEquals(this.newArg(\note, { v1.trigger(\degree, this.noteEvent(0)) }), 50, "voice(1).key = nil: shared D again");
+		p.key = nil;
+		this.assert(v1.scaleIfSet.isNil, "nothing set anywhere: scaleIfSet nil");
+
+		p.mode = \mono;
+		v2.mode = \poly;
+		this.assertEquals([v1.mode, v2.mode], [\mono, \poly], "mode: voice(1) inherits mono, voice(2) overrides poly");
+		[p, v1].do {|v| v.trigger(\note, this.noteEvent(0)); this.goLast };
+		ids = [p, v1].collect {|v| this.lastNodeOf(v) };
+		I8TTestTrapAddr.resetLog;
+		[p, v1].do {|v| v.trigger(\note, this.noteEvent(4)) };
+		this.assertEquals(I8TTestTrapAddr.sNews.size, 0, "mono voices 0 and 1 glide: no /s_new");
+		fsets = this.nSetsOf(\freq).collect {|e| e[2][1] };
+		this.assertEquals(fsets.size, 2, "two /n_set freq");
+		this.assertEquals(fsets.asSet, ids.asSet, "to two distinct nodes, one per voice");
+		this.assertEquals(ids.asSet.size, 2, "two mono synths");
+		I8TTestTrapAddr.resetLog;
+		v2.trigger(\note, this.noteEvent(0)); v2.trigger(\note, this.noteEvent(4));
+		this.assertEquals(I8TTestTrapAddr.sNews.size, 2, "poly voice(2): one /s_new per note");
+		v2.mode = nil;
+		this.assertEquals(v2.mode, \mono, "voice(2).mode = nil: inherits mono again");
+		p.mode = \poly;
+		this.assertEquals(v1.mode, \poly, "and follows pad");
+	}
+
+	// C2: every setter C2 adds or changes, set twice = set once (live synths running).
+	// A value sends the same again; dropping an override (= nil) a second time sends nothing.
+	test_c2_settersTwiceEqualOnce {
+		var p = this.newPlayer(TestI8TSynthPlayerFixes.gated), v1, v2, state, twice;
+		p.voices = 3;
+		v1 = p.voice(1); v2 = p.voice(2);
+		[p, v1, v2].do {|v| v.trigger(\note, this.noteEvent); this.goLast };
+		state = { [p, v1, v2].collect {|v| [
+			v.effectiveSynthParameters.asSortedArray, v.octave, v.mode,
+			v.scale.root, v.scale.degrees, v.scaleIfSet.isNil, v.synth.nodeID
+		] } ++ [this.voiceKeys(p), this.trackKeys(p)] };
+		twice = {|label, again, f|
+			var once, m1, m2;
+			I8TTestTrapAddr.resetLog; f.value; once = state.value;
+			m1 = I8TTestTrapAddr.messages.collect {|e| e[2] };
+			I8TTestTrapAddr.resetLog; f.value;
+			m2 = I8TTestTrapAddr.messages.collect {|e| e[2] };
+			this.assertEquals(state.value, once, "% twice = once".format(label));
+			this.assertEquals(m2, if( again == \same, { m1 }, { [] }), "% again sends % (once: %)".format(label, m2, m1));
+		};
+		twice.("pad.cutoff = 600 (fan-out)", \same, { p.cutoff = 600 });
+		twice.("pad.set(\\cutoff, 610)", \same, { p.set(\cutoff, 610) });
+		twice.("a cutoff step on pad", \same, { p.trigger(\cutoff, (val: 620)) });
+		twice.("pad.amp = 0.4", \same, { p.amp = 0.4 });
+		twice.("voice(1).cutoff = 900", \same, { v1.cutoff = 900 });
+		twice.("voice(1).cutoff = nil", \none, { v1.cutoff = nil });
+		twice.("voice(1).amp = 0.2", \same, { v1.amp = 0.2 });
+		twice.("voice(1).amp = nil", \none, { v1.amp = nil });
+		twice.("voice(2).octave = 3", \none, { v2.octave = 3 });
+		twice.("voice(2).octave = nil", \none, { v2.octave = nil });
+		twice.("voice(1).key = 'E'", \none, { v1.key = 'E' });
+		twice.("voice(1).scale = minor", \none, { v1.scale = \minor });
+		twice.("voice(1).key = nil", \none, { v1.key = nil });
+		twice.("voice(2).mode = mono", \none, { v2.mode = \mono });
+		twice.("voice(2).mode = nil", \none, { v2.mode = nil });
+	}
+
+	// LOW from the C1 review: the voice's fx / fx_ take (pattern, test) like Sequenceable:fx and pass test on
+	test_c2_voiceFxKeepsTestArgument {
+		[\fx, \fx_].do {|sel|
+			var seqArgs = Sequenceable.findMethod(sel).argNames, voiceArgs = I8TSynthVoice.findMethod(sel).argNames;
+			this.assertEquals(voiceArgs.size, seqArgs.size, "I8TSynthVoice:% takes % like Sequenceable (%)".format(sel, seqArgs, voiceArgs));
+			this.assertEquals(voiceArgs.last, \test, "and its last argument is test");
+		};
 	}
 }

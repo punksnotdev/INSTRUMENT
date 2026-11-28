@@ -183,6 +183,16 @@ I8TSynthPlayer : I8TSynthInstrument
 		if( main.isKindOf(I8TMain), { main.prWarn(message) }, { message.warn });
 	}
 
+	// the synth parameters a note is made with. A voice (I8TSynthVoice) returns the
+	// parent's, with its own overrides on top
+	effectiveSynthParameters { ^synth_parameters }
+
+	// a live change of a shared parameter also reaches the last synth of every voice
+	// that has not overridden it (as it reaches this instrument's last synth)
+	prShareLive {|parameter, value|
+		voiceList.do({|v| if( v !== this ) { v.prFollowShared(parameter, value) } });
+	}
+
 	createSynth {|parameters|
 			
 		if( synthdef.notNil, {
@@ -345,6 +355,7 @@ I8TSynthPlayer : I8TSynthInstrument
 	getPolyGateBeats {|event|
 		var gateDuration;
 		var legato;
+		var params = this.effectiveSynthParameters;
 
 		if(event.isKindOf(Event), {
 			gateDuration = event[\gateDuration];
@@ -358,8 +369,8 @@ I8TSynthPlayer : I8TSynthInstrument
 			gateDuration = 0.25;
 		};
 
-		if(legato.isNil && synth_parameters.notNil) {
-			legato = synth_parameters[\legato];
+		if(legato.isNil && params.notNil) {
+			legato = params[\legato];
 		};
 		if(legato.isNil) {
 			legato = 0.98;
@@ -410,6 +421,7 @@ I8TSynthPlayer : I8TSynthInstrument
 		var amp = event.amplitude;
 		var rel = event.rel;
 		var use_synth_parameters;
+		var params = this.effectiveSynthParameters;
 
 		if( (note >= 0) && (note < 128) ) {
 
@@ -417,20 +429,20 @@ I8TSynthPlayer : I8TSynthInstrument
 				amp = 0.5;
 			};
 
-			use_synth_parameters = synth_parameters;
+			use_synth_parameters = params;
 
-			if( ((synth_parameters.notNil) && (synth_parameters[\amp].notNil)), {
+			if( ((params.notNil) && (params[\amp].notNil)), {
 				var computed_params;
-				if( synth_parameters[\amp].isKindOf(Number) ) { amp = amp * synth_parameters[\amp] };
+				if( params[\amp].isKindOf(Number) ) { amp = amp * params[\amp] };
 
-				computed_params = synth_parameters.copy;
+				computed_params = params.copy;
 				computed_params.removeAt(\amp);
 				use_synth_parameters = computed_params;
 			});
 
 			if( amp.asFloat > 0, {
 
-					switch(mode,
+					switch(this.mode,
 
 						\poly, {
 							var createdSynth;
@@ -518,7 +530,7 @@ I8TSynthPlayer : I8TSynthInstrument
 			}, { // note off
 
 
-				switch( mode,
+				switch( this.mode,
 
 					\mono, {
 
@@ -648,20 +660,21 @@ I8TSynthPlayer : I8TSynthInstrument
 
 						var amp = floatValue;
 						var use_synth_parameters;
-						use_synth_parameters = synth_parameters;
+						var params = this.effectiveSynthParameters;
+						use_synth_parameters = params;
 						// ["should create synth", floatValue.isKindOf(String),floatValue>0].postln;
 
 
-						if( ((synth_parameters.notNil) && (synth_parameters[\amp].notNil)), {
+						if( ((params.notNil) && (params[\amp].notNil)), {
 							var computed_params;
-							if( synth_parameters[\amp].isKindOf(Number) ) { amp = amp * synth_parameters[\amp] };
-							computed_params = synth_parameters.copy;
+							if( params[\amp].isKindOf(Number) ) { amp = amp * params[\amp] };
+							computed_params = params.copy;
 							computed_params.removeAt(\amp);
 							use_synth_parameters = computed_params;
 						});
 						this.createSynth([\t_trig,1,\amp,amp,\out,this.outbus]++this.createParametersArray(use_synth_parameters));
 						// as on the \note path: poly gated defs get a release, one-shots are left alone
-						if( mode == \poly ) {
+						if( this.mode == \poly ) {
 							this.schedulePolyGateRelease(synth, value);
 						};
 					}
@@ -684,7 +697,8 @@ I8TSynthPlayer : I8TSynthInstrument
 
 						if( synth.isKindOf(Synth) && synth.isPlaying ) {
 							synth.set(parameter.asSymbol,v);
-						}
+						};
+						this.prShareLive(parameter.asSymbol, v);
 
 					});
 				},
@@ -719,7 +733,8 @@ I8TSynthPlayer : I8TSynthInstrument
 				if( synth.isPlaying ) {
 					synth.set( parameter, value );
 				}
-			}
+			};
+			if( parameter != \note ) { this.prShareLive(parameter, value) };
 
 		}
 	}
@@ -749,6 +764,7 @@ I8TSynthPlayer : I8TSynthInstrument
 			if( synth.isPlaying ) {
 				synth.set( \amp, value );
 			};
+			this.prShareLive(\amp, value);
 		}
 	}
 
@@ -761,12 +777,13 @@ I8TSynthPlayer : I8TSynthInstrument
 			if( synth.isPlaying ) {
 				synth.set( \amp, value );
 			};
+			this.prShareLive(\amp, value);
 		};
 		^amp;
 	}
 
 	stop {
-		if( mode == \mono, {
+		if( this.mode == \mono, {
 			synth.release;
 		});
 		super.stop();
