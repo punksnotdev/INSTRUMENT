@@ -469,12 +469,31 @@ TestI8TVoices : UnitTest {
 		twice.("voice(2).mode = nil", \none, { v2.mode = nil });
 	}
 
-	// LOW from the C1 review: the voice's fx / fx_ take (pattern, test) like Sequenceable:fx and pass test on
+	// LOW from the C1 review (review LOW 5 on C3: behavioural): the voice's fx / fx_ take
+	// (pattern, test) like Sequenceable:fx and hand both to the parent. The parent's
+	// I8TSynthInstrument:fx {|fx|} takes one argument, so `test` changes nothing there (as on
+	// main): what is pinned is that voice(1).fx(def, test) stores and sends what the parent's
+	// own fx(def, test) does on a plain instrument q, for test = nil and \test.
 	test_c2_voiceFxKeepsTestArgument {
+		var def = SynthDef(\i8tTestRoomFx, {|inBus = 0, outBus = 0, room = 0.5|
+			ReplaceOut.ar(outBus, In.ar(inBus, 2) * room)
+		}).add;
+		var effect = {|target, owner, sel, test|
+			var cmds;
+			I8TTestTrapAddr.resetLog;
+			target.perform(sel, def, test);
+			cmds = I8TTestTrapAddr.messages.collect {|e| e[2][0].asString };
+			[owner.channel.fxChain.values.collect {|x| x.tryPerform(\synthdef) !? {|d| d.name } ? x.class.name }, cmds]
+		};
 		[\fx, \fx_].do {|sel|
-			var seqArgs = Sequenceable.findMethod(sel).argNames, voiceArgs = I8TSynthVoice.findMethod(sel).argNames;
-			this.assertEquals(voiceArgs.size, seqArgs.size, "I8TSynthVoice:% takes % like Sequenceable (%)".format(sel, seqArgs, voiceArgs));
-			this.assertEquals(voiceArgs.last, \test, "and its last argument is test");
+			[nil, \test].do {|test|
+				var p = this.newPlayer(TestI8TSynthPlayerFixes.gated), q = this.newPlayer(TestI8TSynthPlayerFixes.gated), got, want;
+				p.voices = 2;
+				got = effect.(p.voice(1), p, sel, test);
+				want = effect.(q, q, sel, test);
+				this.assert(want[0].size >= 1, "q.%(def, %) sets an FX chain (%)".format(sel, test.cs, want[0]));
+				this.assertEquals(got, want, "voice(1).%(def, %) on pad = q.%(def, %): FX chain and OSC".format(sel, test.cs, sel, test.cs));
+			};
 		};
 	}
 

@@ -12,7 +12,10 @@ Implemented **[m]** (`git log`, 2026-11-27):
     and `octave = nil` still resets to 4.
   - A voice's `fx`/`fx_` take `(pattern, test)` like `Sequenceable:fx` and pass `test` on. The parent's
     `I8TSynthInstrument:fx {|fx|}` takes one argument on main, so the parent still ignores `test`;
-    making a synth instrument sequence `fx` patterns is outside the voices items.
+    making a synth instrument sequence `fx` patterns is outside the voices items. So no test can tell a dropped
+    `test` apart from a passed one; `test_c2_voiceFxKeepsTestArgument` pins that `voice(1).fx(def, test)` /
+    `fx_` store and send what `q.fx(def, test)` does on a plain instrument, for `test` = nil and `\test`
+    (red when the voice does not forward; green when it drops `test`, as expected) **[m]**.
   - Pinned by `TestI8TVoices:test_c2_untouchedPlayerSendsWhatMainSends`: an instrument without voices
     (or with voices that never play) sends exactly the OSC main `578158c` sends for a fixed script.
 - **C3** on `i8t/w3-voices-c2`: `play`/`stop`/`pause`/`go`/`clock_`/`setClock` on the instrument also reach
@@ -37,6 +40,11 @@ Implemented **[m]** (`git log`, 2026-11-27):
     voice 2). Within `i.play` after Cmd-., a voice stopped by hand while panicked is played again if its
     parent is played: I8TMain's hand-stopped set is cleared by `resume` before its node loop, and C3 does not
     touch I8TMain (handoff open question 22 is unruled).
+    So a voice stopped by hand after Cmd-. comes back on the fall-through `i.play` (e.g. `i.stop` first, or a
+    panic that held nothing: the node loop plays its parent, which forwards to it) but stays stopped on the
+    resume path (`S; Cmd-.; i.play` with something held: `I8TMain:play` returns after `resume`, before the
+    node loop, and resume skips tracks stopped by hand while panicked). Pending Q22 **[i]** (read from
+    `I8TMain.sc` `play`, the panicked branch, and `I8TSequencer:stopInstrument` / `resume`; not run).
   - A shrink touches a removed voice's key only if `main.nodes['pad.k']` is that voice or empty and the track
     `'pad.k'` is the voice's or absent: then it stops the voice, removes the node and unregisters the track.
     A node that took the key over (C4 will refuse such keys) keeps its node and its track, and keeps playing;
