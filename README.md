@@ -827,6 +827,10 @@ i.tempo=400;
 
 ```
 
+`i.tempo` is in quarter-note BPM: one clock beat is one quarter note, and a step of duration 1 is one beat. A fresh session starts at 120 BPM (`i.clock.tempo` is 2 beats per second).
+
+**Migrating (tempo):** earlier versions counted `i.tempo` in half notes (`clock.tempo = bpm / 120`), so a set written before this change plays twice as fast at the same number. Halve its tempo values to keep its sound (`i.tempo = 140` becomes `i.tempo = 70`); everything counted in beats (bars, patterns, `go`, `every`) is unchanged.
+
 ## Add silences using spaces
 
 ```SuperCollider
@@ -1895,7 +1899,8 @@ i.drums.snare.seq(" 1").speed(1/2);
 
 ~z.play;
 
-~z = { Decay2.kr(Impulse.kr( ~tempo.kr * 4 )) * Mix.new(RLPF.ar(WhiteNoise.ar,SinOsc.kr(~tempo.kr*8,0,1000,4000),0.1)) / 2}
+// ~tempo is the clock's beats (quarter notes) per second: ~tempo.kr * 2 pulses on eighth notes
+~z = { Decay2.kr(Impulse.kr( ~tempo.kr * 2 )) * Mix.new(RLPF.ar(WhiteNoise.ar,SinOsc.kr(~tempo.kr*4,0,1000,4000),0.1)) / 2}
 
 ```
 

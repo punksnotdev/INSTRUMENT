@@ -29,6 +29,16 @@ seconds, not a clock beat, so the grep does not list it. A second pass looked fo
 throttles (`I8TMain.sc:1188`, `I8TInstrumentGroup.sc:444`, `I8TParser.sc:42/57/74`). Those keep
 seconds for "warn at most every n s" and no musical time.
 
+Seq-core T1 (R41 quarter-note tempo, L12 queue size; measured: same grep on i8t/seq-core over
+df76ec9, 2026-11-28 ~12:20 CST): still 17 lines, none moved. T1 adds and changes no beat read. It
+changes what a beat is worth in seconds: `i.tempo = bpm` sets `clock.tempo = bpm / 60` (was
+`/ 120`), and the main's clock is built as `TempoClock.new(120 / 60, queueSize: 2048)` instead of
+from `TempoClock.default.tempo`. Every read below keeps beats, so none changes meaning. Reads that
+turn beats into seconds divide by a clock's tempo: the Looper's :124/:166 divide by
+`TempoClock.default.tempo`, which T1 does not touch (still not `main.clock`, M2). Outside this
+census, `I8TMIDIManager.sc:211` reads `TempoClock.default.tempo*120` as the MIDI-clock BPM: it
+ignores the main's clock and still uses the old `* 120` factor (not changed here; Controllers lane).
+
 ## Reads that feed stored state (11 lines, 12 reads)
 
 | Site | What it stores | Why it is safe |
