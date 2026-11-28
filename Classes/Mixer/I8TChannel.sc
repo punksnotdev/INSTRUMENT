@@ -172,11 +172,15 @@ I8TChannel : Sequenceable
 
 
 	setInput {|input_|
-
+		var old = input;
 		super.setInput(input_);
+		// L13(d): a Proxy that was this channel's input sends its monitor back where it was
+		if( (old !== input) and: { old.respondsTo(\prChannelGone) } ) { old.prChannelGone(this) };
 		input.group=channelGroup;
 		input.outbus=inbus;
 		input.synth.set(\out,inbus);
+		// a Proxy has no synth: its monitor plays into inbus instead
+		if( input.respondsTo(\prRouteTo) ) { input.prRouteTo(this) };
 
 	}
 
@@ -399,7 +403,9 @@ I8TChannel : Sequenceable
 		^fxChain;
 	}
 
-	parseFxString {|fxString|
+	parseFxString {|fxString| ^this.class.parseFxString(fxString) }
+
+	*parseFxString {|fxString|
 		var str = fxString.asString;
 		var openParen = str.find("(");
 		var closeParen = str.findBackwards(")");
@@ -423,10 +429,13 @@ I8TChannel : Sequenceable
 		^this.parseFxString(fxString).fxName;
 	}
 
-	validateFxName {|fx_|
+	validateFxName {|fx_| ^this.class.validFx(main, fx_) }
+
+	// what validateFxName accepts, without a channel (I8TProxy asks before it makes one)
+	*validFx {|main, fx_|
 		// Only parse strings/symbols; other types (SynthDef, etc.) use direct validation
 		if(fx_.isKindOf(String) || fx_.isKindOf(Symbol)) {
-			var fxName = this.fxNameFromString(fx_);
+			var fxName = this.parseFxString(fx_).fxName;
 			^(
 				main.validateFolderName(fxName)
 				||
@@ -1065,6 +1074,8 @@ I8TChannel : Sequenceable
 			channelGroup = nil;
 		};
 		this.forgetAsSource;
+		// L13(d): a Proxy input stops playing into the inbus freed below
+		if( input.respondsTo(\prChannelGone) ) { input.prChannelGone(this) };
 
 		// any live channel still writing into a bus freed below would write into
 		// whichever channel the allocator hands it to next: send it to bus 0 first
