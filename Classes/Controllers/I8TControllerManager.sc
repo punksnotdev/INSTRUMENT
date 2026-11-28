@@ -34,6 +34,25 @@ ControllerManager {
 	}
 
 
+	// the I8TMain this manager belongs to (nil in standalone tests)
+	owner { ^instrument }
+
+	// L13(c) hotplug (ASSUMED API: i.controllerManager.midiRescan / .midiWatch).
+	// nil while MIDI was never started (i.midi = true / i.startMidi).
+	midiRescan { ^midi !? { midi.rescan } }
+
+	midiWatch { ^midi.notNil and: { midi.watching } }
+
+	// off by default; interval in seconds (ASSUMED default 2), polled on AppClock
+	midiWatch_ {|on = false, interval|
+		if( midi.notNil ) {
+			if( interval.notNil ) { midi.watchInterval = interval };
+			midi.watch = on;
+		};
+	}
+
+	free { midi !? { midi.free } }
+
 	set {|source, param1, param2 |
 
 		var min, max;
@@ -247,6 +266,9 @@ ControllerManager {
 		if( on, {
 
 			var srcNames = List.new;
+
+			// L13(c): a replaced manager's watcher (if any) must not keep polling
+			midi !? { midi.free };
 
 			midi = MIDIManager(this);
 

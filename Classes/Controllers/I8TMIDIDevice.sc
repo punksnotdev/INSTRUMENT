@@ -13,6 +13,9 @@ MIDIDevice {
     var >midi;
     var <protocol;
     var <spec;
+    // L13(c): the source's device name and port at bind time (rescan matches on these)
+    var <deviceName;
+    var <portName;
 
     *new {|midiManager,device, spec|
         ^super.new.init(midiManager,device, spec);
@@ -30,6 +33,8 @@ MIDIDevice {
 
         id = device.uid;
 
+        deviceName = device.device;
+        portName = device.name;
 
         slug = name.replace(" ","_").toLower.asSymbol;
 
@@ -107,6 +112,25 @@ MIDIDevice {
 
     }
 
+
+    // L13(c): bind every existing responder to `endpoint` (same device / port,
+    // possibly a new uid). Controllers keep their names, so mappings still apply.
+    rebind {|endpoint|
+        device = endpoint;
+        id = endpoint.uid;
+        [controllers, controllerTargets].do({|dict|
+            dict.do({|item|
+                if( item.isKindOf(MIDIController), {
+                    item.rebind(id);
+                }, {
+                    if( item.isKindOf(Dictionary) ) {
+                        item.do({|c| if( c.isKindOf(MIDIController) ) { c.rebind(id) } });
+                    };
+                });
+            });
+        });
+        this.setupMIDIOut();
+    }
 
     setupControllers {
 
