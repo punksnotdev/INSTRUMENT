@@ -214,6 +214,17 @@ MIDIManager {
     }
 
 
+    // R41/T1: the BPM a MIDI clock out runs at is the owning main's tempo
+    // (quarter-note BPM from its own clock: clock.tempo * 60). A manager with no
+    // main falls back to the default clock, in the same unit.
+    bpm {
+        var main = controllerManager !? { controllerManager.owner };
+        if( main.respondsTo(\tempo) ) { ^main.tempo };
+        ^TempoClock.default.tempo * 60
+    }
+
+    // MIDI clock out. Inert: nothing sets mainMIDIOutput, and the Tdef sends no
+    // MIDI yet (it only waits).
     setupMIDIOut {
 
         "MM setupMIDIOut".warn;
@@ -221,7 +232,7 @@ MIDIManager {
         if( mainMIDIOutput.notNil, {
 
 
-            Tdef(\MidiClock).set(\bpm, TempoClock.default.tempo*120);
+            Tdef(\MidiClock).set(\bpm, this.bpm);
 
             Tdef(\MidiClock, {
             	var period, tick;
@@ -229,7 +240,7 @@ MIDIManager {
 
             	inf.do{
 
-                    period = 1/2;//(60/(TempoClock.default.tempo*120));
+                    period = 1/2;//(60/bpm);
                     tick = period/24;
 
             		tick.wait;
