@@ -387,6 +387,8 @@ I8TMain : Event
 	free {|node|
 		if( node.isNil, {
 			mixer.free;
+			// its MIDIdefs are permanent (Cmd-. keeps them): they go here, not on a later Cmd-.
+			controllerManager !? { controllerManager.free };
 			nodes.do({|n| n.free; });
 			nodes.clear;
 		}, {
@@ -1476,6 +1478,9 @@ I8TMain : Event
 		// the mixer's ServerTree / ServerBoot hooks go now (I8TMixer:free only removes hooks, so
 		// a later I8TMain:free calling it again is harmless)
 		mixer !? { mixer.free };
+		// the controllers' MIDIdefs are permanent: free them now, not on the next Cmd-. /
+		// watcher poll (ControllerManager:free is idempotent, so kill twice == once)
+		controllerManager !? { controllerManager.free };
 		if( instance.notNil ) {
 			this.stop();
 			// a non-singleton main (I8TMain(server, true)) must not drop the singleton
