@@ -7,11 +7,17 @@ Proxy : I8TInstrument
 	var fx;
 	var fxSlotCount;
 	var fxHandles;
+	var routing; // true while this Proxy itself (re)plays the monitor (see update)
+	var monGroup; // the monitor group this Proxy last placed in its channel (see update)
 
 	*new{|proxy_|
+		// the only real error: Proxy(x) with x not a NodeProxy (reported once, here)
+		if( proxy_.isKindOf(NodeProxy).not ) { "Proxy: input not a nodeproxy (got %)".format(proxy_).warn };
 		^super.new.init(this.graph,proxy_);
 	}
 
+	// super.new (I8TInstrument, I8TNode) calls init twice with no proxy before
+	// *new's own call: those are not errors, so a non-NodeProxy is ignored silently
 	init{|main_,proxy_|
 		if( proxy_.isKindOf(NodeProxy), {
 			proxy = proxy_;
@@ -21,8 +27,6 @@ Proxy : I8TInstrument
 			sequencer = main_.sequencer;
 			// this.createSynth();
 			super.init(main_,proxy_.key,);
-		},{
-			"input not a nodeproxy".postln;
 		});
 
 	}
@@ -354,9 +358,22 @@ Proxy : I8TInstrument
 		if( fx_.isNil || (fx_===false), {
 			this.clearFxSlots;
 			this.clearFxHandles;
+			// clears the channel's fx if there is a channel; makes none
+			this.channelIfAny !? {|ch| ch.setFxChain(nil) };
 			fx = nil;
 			^nil;
 		});
+
+		// L13(d): a mixer fx (not a proxy preset) is a channel trigger
+		if( this.prIsChannelFx(fx_) ) {
+			var ch = this.channel;
+			if( ch.isNil ) { "Proxy.fx: no mixer channel for %".format(fx_).warn; ^nil };
+			this.clearFxSlots;
+			this.clearFxHandles;
+			ch.setFxChain(fx_);
+			fx = fx_;
+			^fx
+		};
 
 		if( fx_.isKindOf(Collection) && (fx_.isKindOf(String) == false), {
 			fxEntries = List.new;
@@ -377,6 +394,8 @@ Proxy : I8TInstrument
 
 			this.clearFxSlots;
 			this.clearFxHandles;
+			// a preset replaces a channel fx set before (ASSUMED: fx = x replaces, as on a channel)
+			this.channelIfAny !? {|ch| ch.setFxChain(nil) };
 			fxEntries.do({|chainEntry, i|
 				proxy[i + 1] = chainEntry[\spec];
 				this.registerFxHandle(chainEntry);
@@ -390,6 +409,7 @@ Proxy : I8TInstrument
 		if(fxEntry.notNil) {
 			this.clearFxSlots;
 			this.clearFxHandles;
+			this.channelIfAny !? {|ch| ch.setFxChain(nil) };
 			proxy[1] = fxEntry[\spec];
 			fxSlotCount = 1;
 			this.registerFxHandle(fxEntry);
@@ -566,6 +586,144 @@ Proxy : I8TInstrument
 			proxy.set( \amp, value );
 		};
 		^amp;
+	}
+
+
+
+	// ------------------------------------------------------------ mixer channel (L13(d), LAZY)
+	// SYSTEM (quoted): "a channel is created only on the first send/connect/non-preset
+	// fx/i.x.channel; INSTRUMENT internal reads must not trigger it." INSTRUMENT reads
+	// channelIfAny (I8TMain:prChannelOf); the four triggers go through channel.
+
+	// the live channel this proxy plays through, or nil. Never makes one.
+	channelIfAny {
+		^if( channel.isKindOf(I8TChannel) and: { channel.getchannelGroup.notNil } ) { channel }
+	}
+
+	// i.x.channel: the proxy's channel, made on first use (twice = once)
+	channel {
+		^this.channelIfAny ?? { this.prEnsureChannel }
+	}
+
+	// R15: I8TMain hands a Proxy the old instrument's channel; it becomes the channel's input
+	channel_ {|channel_|
+		if( channel_.isKindOf(I8TChannel) and: { channel_.getchannelGroup.notNil } and: { channel_.input !== this } ) {
+			channel_.setInput(this); // calls prRouteTo
+		} {
+			channel = channel_;
+		};
+	}
+
+	prEnsureChannel {
+		var m = main ? nodeGraph, ch;
+		if( m.isNil or: { m.mixer.isNil } ) { ^nil };
+		ch = m.mixer.addChannel(this); // setInput -> prRouteTo
+		// as I8TMain:setupNode does for a synth named kick... (ASSUMED: same channel as a synth's)
+		if( ch.notNil and: { name.asString.find("kick").notNil } ) { ch.free(\locut) };
+		^this.channelIfAny
+	}
+
+	isMonitoring { ^proxy.notNil and: { proxy.monitor.notNil } and: { proxy.monitor.isPlaying } }
+
+	// I8TChannel:setInput: from now on the monitor plays into ch's inbus, at the head of its group
+	prRouteTo {|ch|
+		channel = ch;
+		if( proxy.isNil ) { ^this };
+		proxy.addDependant(this); // a later proxy.play goes into the channel too (update)
+		if( this.isMonitoring, {
+			this.prMoveInto(ch, nil);
+		}, {
+			// not started (ASSUMED): only its next play's default out changes
+			proxy.initMonitor.out_(ch.inbus.index);
+		});
+	}
+
+	// ch is killed, or another instrument took it over: the monitor goes back to bus 0
+	prChannelGone {|ch|
+		if( ch !== channel ) { ^this };
+		channel = nil;
+		monGroup = nil;
+		if( proxy.isNil ) { ^this };
+		proxy.removeDependant(this);
+		if( this.isMonitoring.not ) { ^proxy.monitor !? {|mon| mon.out_(0) } };
+		if( ch.getchannelGroup.isNil, {
+			// killed: the monitor's group died with the channel's group, so a new one is due
+			routing = true;
+			proxy.play(0);
+			routing = false;
+		}, {
+			// taken over: the same group goes where a bare play puts it (tail of the default group)
+			this.prMoveMonitor(proxy.homeServer.defaultGroup, \addToTail, 0, nil);
+		});
+	}
+
+	// MED-1: JITLib's Monitor makes a new group on every group change and only releases the
+	// old one's synths (InBus.sc playNToBundle), so re-playing into the channel leaked an empty
+	// group per play. The monitor's group is moved instead (no /g_new, no new link synths), and
+	// `stale` (the group a bare play left behind) is freed once its synths have faded.
+	prMoveInto {|ch, stale|
+		var g = ch.getchannelGroup;
+		if( g.isNil or: { ch.inbus.isNil } ) { ^this };
+		this.prMoveMonitor(g, \addToHead, ch.inbus.index, stale);
+		monGroup = proxy.monitor.group;
+	}
+
+	// one bundle, on the clock and quant a bare play's bundle goes on (BusPlug:play), so the
+	// move never reaches the server before the group it moves
+	prMoveMonitor {|target, addAction, out, stale|
+		var mon = proxy.monitor, grp = mon.group, server = grp.server, b = MixedBundle.new;
+		var fade = mon.fadeTimes.asArray.maxItem ? 0.02;
+		if( grp.group !== target ) {
+			b.add(if( addAction == \addToHead ) { target.moveNodeToHeadMsg(grp) } { target.moveNodeToTailMsg(grp) });
+		};
+		// read when sent: an earlier move still waiting for its quant may change it first
+		b.onSend({ if( mon.out != out ) { mon.out_(out) } });
+		if( stale.notNil and: { stale !== grp } and: { stale.isPlaying } ) {
+			b.sched(fade, { server.sendBundle(server.latency, stale.freeMsg) });
+		};
+		b.schedSend(server, proxy.clock ? TempoClock.default, proxy.quant);
+	}
+
+	// NodeProxy:play has no target of ours (it takes the default group): re-route into the channel
+	update {|obj, what|
+		if( obj !== proxy ) { ^this };
+		// Monitor:stop frees its group itself
+		if( what == \stop ) { monGroup = nil; ^this };
+		if( (what == \play) and: { routing != true } and: { this.isMonitoring } ) {
+			this.channelIfAny !? {|ch| this.prMoveInto(ch, monGroup) };
+		};
+	}
+
+	send {|targetChannel, connect=true|
+		if( targetChannel.isKindOf(I8TChannel).not ) { "Not a valid Channel".warn; ^nil };
+		// un-sending needs no channel (ASSUMED: makes none)
+		if( connect == false ) { ^this.channelIfAny !? {|ch| ch.send(targetChannel, false) } };
+		^this.channel !? {|ch| ch.send(targetChannel, true) }
+	}
+
+	connect {|targetChannel|
+		if( targetChannel.isKindOf(I8TChannel).not ) { "Not a valid Channel".warn; ^nil };
+		^this.channel !? {|ch| ch.connect(targetChannel) }
+	}
+
+	disconnect {|targetChannel|
+		^this.channelIfAny !? {|ch| ch.disconnect(targetChannel) }
+	}
+
+	// a mixer fx (what I8TChannel:setFxChain takes) that is no proxy preset; a list only
+	// when every item is one (ASSUMED: a list mixing presets and mixer fx is no trigger)
+	prIsChannelFx {|v|
+		var one = {|x|
+			(x.isKindOf(Symbol) or: { x.isKindOf(String) } or: { x.isKindOf(SynthDef) }
+				or: { x.isKindOf(SynthDefVariant) } or: { x.isKindOf(I8TFolder) })
+			and: { this.resolveFxEntry(x).isNil }
+			and: { (main ? nodeGraph).notNil }
+			and: { I8TChannel.validFx(main ? nodeGraph, x) == true }
+		};
+		if( v.isKindOf(String).not and: { v.isKindOf(Collection) } ) {
+			^v.notEmpty and: { v.every(one) }
+		};
+		^one.value(v)
 	}
 
 

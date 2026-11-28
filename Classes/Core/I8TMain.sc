@@ -284,7 +284,8 @@ I8TMain : Event
 					node.channel = mixer.addChannel( node );
 				};
 	
-				if( node.name.asString.find("kick").notNil ) {
+				// L13(d): a Proxy has no channel until it needs one (it frees its own locut then)
+				if( node.isKindOf(Proxy).not and: { node.name.asString.find("kick").notNil } ) {
 					node.channel.free(\locut);
 				};
 			}, {
@@ -318,11 +319,10 @@ I8TMain : Event
 	// Proxy). The old one is stopped and unregistered from the nodes; the new
 	// one takes the same name and the same sequencer track, so the patterns
 	// carry over, and plays if the old one was playing. The new one keeps the
-	// name's channel (ruling 4b); the mixer has no Proxy input, so a Proxy's
-	// audio does not go through it (known gap, mixer lane).
+	// name's channel (ruling 4b); a Proxy plays through it (L13(d)).
 	prReplaceNodeType {|old, node, key|
 		var wasPlaying = old.playing == true, item;
-		var oldChannel = if( old.respondsTo(\channel), { old.channel });
+		var oldChannel = this.prChannelOf(old);
 		old.stop;
 		nodes.removeAt(key);
 		item = this.addNode(node, key);
@@ -330,15 +330,23 @@ I8TMain : Event
 			// the name's channel, if still live: the same one the old synth had
 			node.channel = mixer.addChannel( node );
 		};
-		// ruling 4b (ASSUMED): a Proxy keeps the old instrument's channel ("same channel"), so it
-		// is neither leaked nor replaced and comes back with the next synth under this name. The
-		// proxy's audio is NOT routed through it (the mixer has no Proxy input: mixer lane).
+		// ruling 4b / R15: a Proxy keeps the old instrument's channel ("same channel"), so it
+		// is neither leaked nor replaced and comes back with the next synth under this name.
+		// L13(d): Proxy:channel_ makes it the channel's input, so the proxy plays through it.
 		if( node.isKindOf(Proxy) and: { oldChannel.isKindOf(I8TChannel) } and: { oldChannel.getchannelGroup.notNil } ) {
 			node.channel = oldChannel;
 		};
 		if( wasPlaying or: { playing == true } ) { item.play };
 		this.prWarn("INSTRUMENT: i.% is now a % (was a %); patterns carried over".format(key, node.class.name, old.class.name));
 		^item
+	}
+
+	// a node's mixer channel for INSTRUMENT's own reads: a Proxy's channel is lazy (L13(d)),
+	// and reading Proxy:channel would make one, so ask it for the one it has, if any
+	prChannelOf {|node|
+		if( node.respondsTo(\channelIfAny) ) { ^node.channelIfAny };
+		if( node.respondsTo(\channel) ) { ^node.channel };
+		^nil
 	}
 
 	addNode {|node,key|
@@ -379,6 +387,8 @@ I8TMain : Event
 	free {|node|
 		if( node.isNil, {
 			mixer.free;
+			// its MIDIdefs are permanent (Cmd-. keeps them): they go here, not on a later Cmd-.
+			controllerManager !? { controllerManager.free };
 			nodes.do({|n| n.free; });
 			nodes.clear;
 		}, {
@@ -1127,7 +1137,7 @@ I8TMain : Event
 				if( m.isKindOf(Sequenceable) and: { nodes[m.name] === m } ) {
 					m.stop;
 					// ruling 4a (ASSUMED): free the member's mixer channel, as R32 does for an instrument
-					if( m.respondsTo(\channel) and: { m.channel.isKindOf(I8TChannel) } ) { m.channel.kill };
+					this.prChannelOf(m) !? {|ch| if( ch.isKindOf(I8TChannel) ) { ch.kill } };
 					sequencer.unregisterInstrument(m);
 					nodes.removeAt(m.name);
 				};
@@ -1137,9 +1147,7 @@ I8TMain : Event
 			old.stop;
 			// R32: free its mixer channel (a killed channel counts as absent,
 			// so a later instrument under this name gets a new one)
-			if( old.respondsTo(\channel) and: { old.channel.isKindOf(I8TChannel) } ) {
-				old.channel.kill;
-			};
+			this.prChannelOf(old) !? {|ch| if( ch.isKindOf(I8TChannel) ) { ch.kill } };
 			nodes.removeAt(key);
 		});
 		sequencer.unregisterInstrument(item);
@@ -1470,6 +1478,9 @@ I8TMain : Event
 		// the mixer's ServerTree / ServerBoot hooks go now (I8TMixer:free only removes hooks, so
 		// a later I8TMain:free calling it again is harmless)
 		mixer !? { mixer.free };
+		// the controllers' MIDIdefs are permanent: free them now, not on the next Cmd-. /
+		// watcher poll (ControllerManager:free is idempotent, so kill twice == once)
+		controllerManager !? { controllerManager.free };
 		if( instance.notNil ) {
 			this.stop();
 			// a non-singleton main (I8TMain(server, true)) must not drop the singleton
