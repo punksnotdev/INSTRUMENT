@@ -15,6 +15,26 @@ Implemented **[m]** (`git log`, 2026-11-27):
     making a synth instrument sequence `fx` patterns is outside the voices items.
   - Pinned by `TestI8TVoices:test_c2_untouchedPlayerSendsWhatMainSends`: an instrument without voices
     (or with voices that never play) sends exactly the OSC main `578158c` sends for a fixed script.
+- **C3** on `i8t/w3-voices-c2`: `play`/`stop`/`pause`/`go`/`clock_`/`setClock` on the instrument also reach
+  its voices. `voices = n` below the count removes the top voices (stop, `removeNode`, unregister the track,
+  one notice naming them); a later grow makes fresh voices without the old patterns.
+  The sequenced case is in `TestI8TVoices` (`test_c3_*`), not in an `S22` case file. Choices (**ASSUMED**):
+  - `i.play`/`i.stop` call every node, voices included, and the parent forwards to them as well. So a voice
+    skips a second `play` (or `stop`) at the same logical time with no position and nothing triggered in
+    between. Without that, `i.play` would restart a running voice track on the next bar, and `i.stop` would
+    release a mono voice twice. A voice with no sequencer yet (init's `play`, before `addNode`) marks nothing,
+    so `voices_`'s `play` of a voice made while the session plays still runs (`test_c3_voiceMadeWhilePlayingPlays`).
+  - Pinned by `TestI8TVoices:test_c3_untouchedTransportAsMain`: on an instrument without voices, `note`,
+    `clock_`, `setClock`, `go`, `pause`, `play`, `stop`, `i.play`/`i.stop` and a mono `stop` leave the track
+    state and the OSC count main `f1b482f` gives (golden captured on a `git archive f1b482f` tree, 2026-11-28) **[m]**.
+  - `pad.play` reaches every voice, even one stopped by hand before (`pad.voice(2).stop; pad.play` plays
+    voice 2). Within `i.play` after Cmd-., a voice stopped by hand while panicked is played again if its
+    parent is played: I8TMain's hand-stopped set is cleared by `resume` before its node loop, and C3 does not
+    touch I8TMain (handoff open question 22 is unruled).
+  - A shrink unregisters a removed voice's track only if `main.nodes['pad.k']` is that voice or empty: a node
+    that took the key over (C4 will refuse such keys) keeps its node and its track.
+  - A removed voice's controller registration (`controllerManager.addInstrument`) is not removed.
+    `I8TControllerManager:removeInstrument` compares the Symbol key with `-1`. That class is not a voices file.
 
 Provenance tags, used on every claim:
 - **[m]** measured: I read the code or ran the command.

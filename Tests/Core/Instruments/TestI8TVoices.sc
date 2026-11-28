@@ -477,4 +477,214 @@ TestI8TVoices : UnitTest {
 			this.assertEquals(voiceArgs.last, \test, "and its last argument is test");
 		};
 	}
+
+	// ---------------------------------------------------------------- C3
+	voiceTrack {|p, k| ^main.sequencer.sequencerTracks[(p.name.asString ++ "." ++ k).asSymbol] }
+	// wait until `bars` bar lines have passed (no sub-bar timing is pinned: H1/M4/M5 will change it)
+	waitBars {|bars = 1|
+		var bar = main.sequencer.timeSignature.beats;
+		(((bar - (main.clock.beats % bar)) + (bar * (bars - 1)) + 0.5) / main.clock.tempo + 0.05).wait;
+	}
+	gateNews { ^I8TTestTrapAddr.sNews.select {|e| e[2][1].asSymbol == \i8tTestGate } }
+
+	// C3 (review LOW 4 on C1: 4 notes played after pad.stop): the parent's stop stops every voice
+	test_c3_parentStopStopsVoices {
+		var p = this.newPlayer(TestI8TSynthPlayerFixes.gated), before, after;
+		p.voices = 3;
+		p.voice(1).note("0 2 4 5");
+		p.voice(2).note("7 5");
+		main.play;
+		this.waitBars(1);
+		before = this.gateNews.size;
+		this.assert(before >= 1, "the voices played before the stop (% notes)".format(before));
+		p.stop;
+		this.assert([1, 2].every {|k| this.voiceTrack(p, k).parameterTracks[\note].playing != true }, "pad.stop stops voice 1 and 2's note tracks");
+		this.assert([1, 2].every {|k| p.voice(k).playing != true }, "and the voices are not playing");
+		I8TTestTrapAddr.resetLog;
+		this.waitBars(2);
+		after = this.gateNews.size;
+		this.assertEquals(after, 0, "no /s_new from any voice after pad.stop");
+		p.play;
+		this.assert([1, 2].every {|k| this.voiceTrack(p, k).parameterTracks[\note].playing == true }, "pad.play plays them again");
+		I8TTestTrapAddr.resetLog;
+		this.waitBars(1);
+		this.assert(this.gateNews.size >= 1, "and they sound again (% notes)".format(this.gateNews.size));
+		p.voice(2).stop;
+		this.assert(this.voiceTrack(p, 2).parameterTracks[\note].playing != true and: {
+			this.voiceTrack(p, 1).parameterTracks[\note].playing == true }, "voice(2).stop stops voice 2 only");
+		main.stop;
+	}
+
+	// C3: pause, go, clock_ and setClock on the parent reach the voices
+	test_c3_transportReachesVoices {
+		var p = this.newPlayer(TestI8TSynthPlayerFixes.gated), tracks;
+		p.voices = 3;
+		[1, 2].do {|k| p.voice(k).note("0 2") };
+		tracks = { [1, 2].collect {|k| this.voiceTrack(p, k) } };
+		p.clock = 2;
+		this.assertEquals(tracks.value.collect(_.speed), [2, 2], "pad.clock = 2 reaches the voices' tracks");
+		p.setClock(0.5);
+		this.assertEquals(tracks.value.collect(_.speed), [1, 1], "pad.setClock(0.5) too (0.5 x base 2)");
+		p.clock = 1;
+		p.clock = -3;
+		this.assertEquals(tracks.value.collect(_.speed), [1, 1], "a bad clock changes no voice");
+		main.play;
+		this.waitBars(1);
+		p.go(1, true);
+		this.assertEquals(tracks.value.collect {|t| t.parameterTracks[\note].beats }, [1, 1], "pad.go(1, now: true) reaches the voices");
+		p.pause;
+		this.assert(tracks.value.every {|t| t.parameterTracks[\note].playing != true }, "pad.pause pauses the voices");
+		this.assert([1, 2].every {|k| p.voice(k).playing == false }, "voices not playing after pause");
+		main.stop;
+	}
+
+	// C3: i.play / i.stop reach each voice once (directly and through its parent): a running
+	// voice track is not restarted, a mono voice is released once
+	test_c3_mainTransportReachesEachVoiceOnce {
+		var p = this.newPlayer(TestI8TSynthPlayerFixes.gated), v1, offs;
+		p.voices = 2;
+		v1 = p.voice(1);
+		v1.note("0 2 4 5");   // a seq starts the stopped track itself (I8TSequencerTrack:addPattern)
+		main.play;
+		this.waitBars(1);
+		main.stop;
+		// from stopped tracks: a play makes a fresh routine; a second play would mark it for restart
+		this.waitBars(1);
+		main.play;
+		this.assertEquals(this.voiceTrack(p, 1).parameterTracks[\note].pendingRestart == true, false, "i.play after i.stop plays voice 1 once (no pending restart)");
+		this.assertEquals(this.voiceTrack(p, 1).parameterTracks[\note].playing, true, "and it plays");
+		this.waitBars(1);
+		main.stop;
+		v1.mode = \mono;
+		v1.trigger(\note, this.noteEvent(0)); this.goLast;
+		I8TTestTrapAddr.resetLog;
+		main.stop;
+		offs = I8TTestTrapAddr.gateOffs.select {|e| e[2][1] == v1.synth.nodeID };
+		this.assertEquals(offs.size, 1, "i.stop releases mono voice 1 once (%)".format(I8TTestTrapAddr.gateOffs));
+	}
+
+	// C3's same-time play skip must not swallow voices_'s play of a new voice (init's play
+	// runs before addNode, at the same logical time): as on C2, a voice made while i.play'ing plays
+	test_c3_voiceMadeWhilePlayingPlays {
+		var p = this.newPlayer(TestI8TSynthPlayerFixes.gated);
+		main.play;
+		p.voices = 2;
+		this.assertEquals(this.voiceTrack(p, 1).playing, true, "voice 1's track plays");
+		this.assertEquals(p.voice(1).playing, true, "and voice 1 is playing");
+		main.stop;
+	}
+
+	// C3: voices = n below the count removes the top voices: node, track and patterns
+	test_c3_shrinkRemovesVoices {
+		var p = this.newPlayer(TestI8TSynthPlayerFixes.gated), v1, v2, k1, k2, news;
+		k1 = (p.name.asString ++ ".1").asSymbol; k2 = (p.name.asString ++ ".2").asSymbol;
+		p.voices = 3;
+		v1 = p.voice(1); v2 = p.voice(2);
+		v1.note("0 2 4 5"); v2.note("7 5 7 5");
+		main.play;
+		this.waitBars(1);
+		p.voices = 2;
+		this.assertEquals(p.voices, 2, "3 -> 2: two voices");
+		this.assertEquals(this.voiceKeys(p), [k1], "only % left in nodes".format(k1));
+		this.assertEquals(this.trackKeys(p), [p.name, k1].sort, "and in the sequencer");
+		this.assert(p.voice(1) === v1, "voice(1) kept");
+		this.assert(main.lastWarning.asString.contains(k2.asString), "a notice names the removed voice: %".format(main.lastWarning));
+		this.assert(v2.playing != true, "the removed voice is stopped");
+		p.voices = 1;
+		this.assertEquals(p.voices, 1, "2 -> 1");
+		this.assertEquals(this.voiceKeys(p), [], "no voice node left");
+		this.assertEquals(this.trackKeys(p), [p.name], "no voice track left");
+		this.assertEquals(p.voice(1).class.name, \I8TMissing, "voice(1) is a stand-in now");
+		I8TTestTrapAddr.resetLog;
+		this.waitBars(2);
+		news = this.gateNews;
+		this.assertEquals(news.size, 0, "no /s_new from the removed voices");
+		// growing again makes fresh voices, without the old patterns
+		p.voices = 3;
+		this.assertEquals(this.voiceKeys(p), [k1, k2], "3 again");
+		this.assert(p.voice(1) !== v1, "a new voice(1)");
+		this.assert(main.sequencer.sequencerTracks[k1].parameterTracks[\note].isNil, "with no patterns");
+		// 3 -> 1 in one step
+		p.voices = 1;
+		this.assertEquals([p.voices, this.voiceKeys(p), this.trackKeys(p)], [1, [], [p.name]], "3 -> 1 in one step");
+		main.stop;
+	}
+
+	// C3 "feature untouched == main" pin: the transport C3 overrides, on an instrument that
+	// never has voices, leaves the track state and sends the OSC that main (f1b482f) does.
+	// No waits: each state is read right after the call (no timing pinned).
+	untouchedTransport {|p|
+		var t, log = List.new, mark;
+		t = { main.sequencer.sequencerTracks[p.name] };
+		mark = {|label| log.add([label, p.playing, t.value.speed, t.value.playing,
+			t.value.parameterTracks[\note] !? {|n| [n.playing, n.beats, n.pendingRestart == true] },
+			I8TTestTrapAddr.messages.size]) };
+		I8TTestTrapAddr.resetLog;
+		p.note("0 2 4 5"); mark.(\seq);
+		p.clock = 2; mark.(\clock);
+		p.setClock(0.5); mark.(\setClock);
+		p.clock = -3; mark.(\badClock);
+		p.go(1, true); mark.(\go);
+		p.pause; mark.(\pause);
+		p.play; mark.(\play);
+		p.stop; mark.(\stop);
+		main.play; mark.(\mainPlay);
+		main.stop; mark.(\mainStop);
+		p.mode = \mono;
+		p.trigger(\note, this.noteEvent(0)); this.goLast; mark.(\mono);
+		p.stop; mark.(\monoStop);
+		p.mode = \poly;
+		^log
+	}
+	*untouchedTransportGolden {
+		// captured 2026-11-28 by running untouchedTransport on main f1b482f's Classes (git archive
+		// into a scratch tree, headless sclang). [label, p.playing, track speed, track playing,
+		// [note playing, beats, pendingRestart], OSC messages so far]
+		^[
+			[ 'seq', true, 1, true, [ true, 0, false ], 0 ],
+			[ 'clock', true, 2, true, [ true, 0, true ], 0 ],
+			[ 'setClock', true, 1.0, true, [ true, 0, true ], 0 ],
+			[ 'badClock', true, 1.0, true, [ true, 0, true ], 0 ],
+			[ 'go', true, 1.0, true, [ true, 1, false ], 0 ],
+			[ 'pause', false, 1.0, false, [ false, 1, false ], 0 ],
+			[ 'play', true, 1.0, true, [ true, 1, false ], 0 ],
+			[ 'stop', false, 1.0, false, [ false, 1, false ], 0 ],
+			[ 'mainPlay', true, 1.0, true, [ true, 1, false ], 0 ],
+			[ 'mainStop', false, 1.0, false, [ false, 0, false ], 0 ],
+			[ 'mono', false, 1.0, false, [ false, 0, false ], 1 ],
+			[ 'monoStop', false, 1.0, false, [ false, 0, false ], 2 ]
+		]
+	}
+	test_c3_untouchedTransportAsMain {
+		var p = this.newPlayer(TestI8TSynthPlayerFixes.gated), got;
+		got = this.untouchedTransport(p).asArray;
+		this.assertEquals(got, this.class.untouchedTransportGolden, "a player without voices: transport as on main");
+	}
+
+	// C3: every setter C3 changes, set twice = set once
+	test_c3_settersTwiceEqualOnce {
+		var p = this.newPlayer(TestI8TSynthPlayerFixes.gated), state, twice;
+		p.voices = 3;
+		[1, 2].do {|k| p.voice(k).note("0 2") };
+		state = { [
+			p.voices, this.voiceKeys(p), this.trackKeys(p),
+			this.trackKeys(p).collect {|k| main.sequencer.sequencerTracks[k] !? {|t| [t.speed, t.playing,
+				t.parameterTracks[\note] !? {|n| [n.playing, n.beats, n.pendingRestart] }] } }
+		] };
+		twice = {|label, f|
+			var once, m1, m2;
+			I8TTestTrapAddr.resetLog; f.value; once = state.value; m1 = I8TTestTrapAddr.messages.size;
+			f.value; m2 = I8TTestTrapAddr.messages.size - m1;
+			this.assertEquals(state.value, once, "% twice = once".format(label));
+			this.assert(m2 <= m1, "% again sends no more than once (% vs %)".format(label, m2, m1));
+		};
+		twice.("pad.clock = 2", { p.clock = 2 });
+		twice.("pad.setClock(0.5)", { p.setClock(0.5) });
+		twice.("pad.stop", { p.stop });
+		twice.("pad.pause", { p.pause });
+		twice.("pad.go(1, now)", { p.go(1, true) });
+		twice.("pad.voices = 2 (shrink)", { p.voices = 2 });
+		twice.("pad.voices = 1 (shrink)", { p.voices = 1 });
+		main.stop;
+	}
 }

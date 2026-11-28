@@ -149,11 +149,7 @@ I8TSynthPlayer : I8TSynthInstrument
 		};
 		// re-evaluating the same line changes nothing
 		if( n == count ) { ^this };
-		if( n < count ) {
-			// removing voices is not built yet
-			this.prVoiceWarn("%.voices = %: can't remove voices yet, % still has %".format(name, n, name, count));
-			^this
-		};
+		if( n < count ) { ^this.prRemoveVoices(n) };
 		// n > count here. Never (count..(n - 1)): an SC range counts DOWN when the bounds cross
 		count.for(n - 1, {|k|
 			var v = I8TSynthVoice(this, k, main);
@@ -168,6 +164,56 @@ I8TSynthPlayer : I8TSynthInstrument
 			// as setupNode does for a new instrument
 			if( (main.playing == true) or: { v.playing == true } ) { v.play };
 		});
+	}
+
+	// voices = n with n < voices: the voices n..(count - 1) stop and leave the session (node,
+	// sequencer track and patterns), highest first. n >= 1 and n < count here; the loop
+	// counts j up from 0 (an SC range would count DOWN if its bounds crossed).
+	prRemoveVoices {|n|
+		var count = voiceList.size, removed = List.new;
+		(count - n).do({|j|
+			var k = count - 1 - j, v = voiceList[k], key = v.name;
+			v.stop;
+			// a key another node took over (C4 refuses 'pad.1' keys) keeps that node and its track
+			if( main.nodes[key].isNil or: { main.nodes[key] === v } ) {
+				if( main.nodes[key].notNil ) { main.removeNode(key) };
+				main.sequencer.unregisterInstrument(v);
+			};
+			voiceList.removeAt(k);
+			removed.addFirst(key);
+		});
+		if( voiceList.size <= 1 ) { voiceList = nil };
+		this.prVoiceWarn("%.voices = %: removed % (their patterns are dropped)".format(name, n,
+			removed.collect(_.asString).join(", ")));
+	}
+
+	// transport on the instrument reaches its voices
+	prVoicesDo {|f| voiceList.copy.do({|v| if( v !== this ) { f.value(v) } }) }
+
+	play {|position|
+		var r = super.play(position);
+		this.prVoicesDo({|v| v.play(position) });
+		^r
+	}
+	pause {|position|
+		var r = super.pause(position);
+		this.prVoicesDo({|v| v.pause(position) });
+		^r
+	}
+	go {|time, now = false|
+		var r = super.go(time, now);
+		this.prVoicesDo({|v| v.go(time, now) });
+		^r
+	}
+	clock_ {|speed_|
+		var r = super.clock_(speed_);
+		this.prVoicesDo({|v| v.clock_(speed_) });
+		^r
+	}
+	setClock {|speed_|
+		var r = super.setClock(speed_);
+		this.prVoicesDo({|v| v.setClock(speed_) });
+		^r
 	}
 
 	// voice 0 is this; out of range: a do-nothing stand-in after one warning (R7)
@@ -782,11 +828,14 @@ I8TSynthPlayer : I8TSynthInstrument
 		^amp;
 	}
 
-	stop {
+	stop {|position|
+		var r;
 		if( this.mode == \mono, {
 			synth.release;
 		});
-		super.stop();
+		r = super.stop(position);
+		this.prVoicesDo({|v| v.stop(position) });
+		^r
 	}
 
 

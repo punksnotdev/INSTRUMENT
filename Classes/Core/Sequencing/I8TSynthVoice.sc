@@ -11,6 +11,7 @@ I8TSynthVoice : I8TSynthPlayer {
 
 	var <parent;
 	var <index;
+	var lastTransport; // [selector, logical time] of the last play / stop
 
 	// main_: the parent's session. Pass it in: on a synth player the `main` getter
 	// (I8TInstrument's) is nil, since I8TSynthPlayer keeps its own `main` var.
@@ -102,6 +103,29 @@ I8TSynthVoice : I8TSynthPlayer {
 		^I8TScale.pitchesFor(val, kind, parent.scale.applySpec(scaleOverride).live_(false));
 	}
 
+	// ------------------------------------------------------------ transport
+	// i.play / i.stop call play / stop on every node, and the parent's play / stop
+	// also reaches its voices: a second play (or stop) of a voice at the same logical
+	// time, with no position and nothing played on the voice in between, is the same
+	// call and is skipped. Otherwise a running track would be restarted on the next
+	// bar, and a mono voice released twice. trigger clears the mark. Before addNode
+	// (init's play, sequencer nil) nothing is marked: voices_'s play after addNode must run.
+	prSameTransport {|selector, position|
+		var now = [selector, thisThread.seconds];
+		if( this.sequencer.isNil ) { ^false };
+		if( position.isNil and: { lastTransport == now } ) { ^true };
+		lastTransport = now;
+		^false
+	}
+	play {|position|
+		if( this.prSameTransport(\play, position) ) { ^this };
+		^super.play(position)
+	}
+	stop {|position|
+		if( this.prSameTransport(\stop, position) ) { ^this };
+		^super.stop(position)
+	}
+
 	group { ^parent.group }
 	group_ {|group_| }
 	outbus { ^parent.outbus }
@@ -154,6 +178,7 @@ I8TSynthVoice : I8TSynthPlayer {
 		^super.set(parameter, value)
 	}
 	trigger {|parameter, value_|
+		lastTransport = nil;
 		// a sequenced fxSet on a voice sets the shared chain
 		if( parameter == \fxSet ) { ^parent.trigger(parameter, value_) };
 		^super.trigger(parameter, value_)
