@@ -8,6 +8,7 @@ Proxy : I8TInstrument
 	var fxSlotCount;
 	var fxHandles;
 	var routing; // true while this Proxy itself (re)plays the monitor (see update)
+	var monGroup; // the monitor group this Proxy last placed in its channel (see update)
 
 	*new{|proxy_|
 		^super.new.init(this.graph,proxy_);
@@ -628,7 +629,7 @@ Proxy : I8TInstrument
 		if( proxy.isNil ) { ^this };
 		proxy.addDependant(this); // a later proxy.play goes into the channel too (update)
 		if( this.isMonitoring, {
-			this.prPlayInto(ch);
+			this.prMoveInto(ch, nil);
 		}, {
 			// not started (ASSUMED): only its next play's default out changes
 			proxy.initMonitor.out_(ch.inbus.index);
@@ -639,29 +640,55 @@ Proxy : I8TInstrument
 	prChannelGone {|ch|
 		if( ch !== channel ) { ^this };
 		channel = nil;
+		monGroup = nil;
 		if( proxy.isNil ) { ^this };
 		proxy.removeDependant(this);
-		if( this.isMonitoring, {
+		if( this.isMonitoring.not ) { ^proxy.monitor !? {|mon| mon.out_(0) } };
+		if( ch.getchannelGroup.isNil, {
+			// killed: the monitor's group died with the channel's group, so a new one is due
 			routing = true;
 			proxy.play(0);
 			routing = false;
 		}, {
-			proxy.monitor !? {|mon| mon.out_(0) };
+			// taken over: the same group goes where a bare play puts it (tail of the default group)
+			this.prMoveMonitor(proxy.homeServer.defaultGroup, \addToTail, 0, nil);
 		});
 	}
 
-	prPlayInto {|ch|
+	// MED-1: JITLib's Monitor makes a new group on every group change and only releases the
+	// old one's synths (InBus.sc playNToBundle), so re-playing into the channel leaked an empty
+	// group per play. The monitor's group is moved instead (no /g_new, no new link synths), and
+	// `stale` (the group a bare play left behind) is freed once its synths have faded.
+	prMoveInto {|ch, stale|
 		var g = ch.getchannelGroup;
 		if( g.isNil or: { ch.inbus.isNil } ) { ^this };
-		routing = true;
-		proxy.play(ch.inbus.index, nil, g, addAction: \addToHead);
-		routing = false;
+		this.prMoveMonitor(g, \addToHead, ch.inbus.index, stale);
+		monGroup = proxy.monitor.group;
+	}
+
+	// one bundle, on the clock and quant a bare play's bundle goes on (BusPlug:play), so the
+	// move never reaches the server before the group it moves
+	prMoveMonitor {|target, addAction, out, stale|
+		var mon = proxy.monitor, grp = mon.group, server = grp.server, b = MixedBundle.new;
+		var fade = mon.fadeTimes.asArray.maxItem ? 0.02;
+		if( grp.group !== target ) {
+			b.add(if( addAction == \addToHead ) { target.moveNodeToHeadMsg(grp) } { target.moveNodeToTailMsg(grp) });
+		};
+		// read when sent: an earlier move still waiting for its quant may change it first
+		b.onSend({ if( mon.out != out ) { mon.out_(out) } });
+		if( stale.notNil and: { stale !== grp } and: { stale.isPlaying } ) {
+			b.sched(fade, { server.sendBundle(server.latency, stale.freeMsg) });
+		};
+		b.schedSend(server, proxy.clock ? TempoClock.default, proxy.quant);
 	}
 
 	// NodeProxy:play has no target of ours (it takes the default group): re-route into the channel
 	update {|obj, what|
-		if( (obj === proxy) and: { what == \play } and: { routing != true } ) {
-			this.channelIfAny !? {|ch| this.prPlayInto(ch) };
+		if( obj !== proxy ) { ^this };
+		// Monitor:stop frees its group itself
+		if( what == \stop ) { monGroup = nil; ^this };
+		if( (what == \play) and: { routing != true } and: { this.isMonitoring } ) {
+			this.channelIfAny !? {|ch| this.prMoveInto(ch, monGroup) };
 		};
 	}
 
