@@ -11,9 +11,13 @@ Proxy : I8TInstrument
 	var monGroup; // the monitor group this Proxy last placed in its channel (see update)
 
 	*new{|proxy_|
+		// the only real error: Proxy(x) with x not a NodeProxy (reported once, here)
+		if( proxy_.isKindOf(NodeProxy).not ) { "Proxy: input not a nodeproxy (got %)".format(proxy_).warn };
 		^super.new.init(this.graph,proxy_);
 	}
 
+	// super.new (I8TInstrument, I8TNode) calls init twice with no proxy before
+	// *new's own call: those are not errors, so a non-NodeProxy is ignored silently
 	init{|main_,proxy_|
 		if( proxy_.isKindOf(NodeProxy), {
 			proxy = proxy_;
@@ -23,8 +27,6 @@ Proxy : I8TInstrument
 			sequencer = main_.sequencer;
 			// this.createSynth();
 			super.init(main_,proxy_.key,);
-		},{
-			"input not a nodeproxy".postln;
 		});
 
 	}
