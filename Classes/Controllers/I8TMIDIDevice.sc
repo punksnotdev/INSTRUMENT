@@ -113,22 +113,35 @@ MIDIDevice {
     }
 
 
+    // every MIDIController this device owns (controllers and controllerTargets,
+    // one level of groups deep, as setupControllers builds them)
+    prMIDIControllers {
+        var list = List.new;
+        [controllers, controllerTargets].do({|dict|
+            dict.do({|item|
+                if( item.isKindOf(MIDIController), {
+                    list.add(item);
+                }, {
+                    if( item.isKindOf(Dictionary) ) {
+                        item.do({|c| if( c.isKindOf(MIDIController) ) { list.add(c) } });
+                    };
+                });
+            });
+        });
+        ^list
+    }
+
+    // R10: the responders are permanent, so they go only here
+    free {
+        this.prMIDIControllers.do(_.free);
+    }
+
     // L13(c): bind every existing responder to `endpoint` (same device / port,
     // possibly a new uid). Controllers keep their names, so mappings still apply.
     rebind {|endpoint|
         device = endpoint;
         id = endpoint.uid;
-        [controllers, controllerTargets].do({|dict|
-            dict.do({|item|
-                if( item.isKindOf(MIDIController), {
-                    item.rebind(id);
-                }, {
-                    if( item.isKindOf(Dictionary) ) {
-                        item.do({|c| if( c.isKindOf(MIDIController) ) { c.rebind(id) } });
-                    };
-                });
-            });
-        });
+        this.prMIDIControllers.do(_.rebind(id));
         this.setupMIDIOut();
     }
 
