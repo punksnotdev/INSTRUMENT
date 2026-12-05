@@ -827,6 +827,10 @@ i.tempo=400;
 
 ```
 
+`i.tempo` is in quarter-note BPM: one clock beat is one quarter note, and a step of duration 1 is one beat. A fresh session starts at 120 BPM (`i.clock.tempo` is 2 beats per second).
+
+**Migrating (tempo):** earlier versions counted `i.tempo` in half notes (`clock.tempo = bpm / 120`), so a set written before this change plays twice as fast at the same number. Halve its tempo values to keep its sound (`i.tempo = 140` becomes `i.tempo = 70`); everything counted in beats (bars, patterns, `go`, `every`) is unchanged.
+
 ## Add silences using spaces
 
 ```SuperCollider
@@ -1895,7 +1899,8 @@ i.drums.snare.seq(" 1").speed(1/2);
 
 ~z.play;
 
-~z = { Decay2.kr(Impulse.kr( ~tempo.kr * 4 )) * Mix.new(RLPF.ar(WhiteNoise.ar,SinOsc.kr(~tempo.kr*8,0,1000,4000),0.1)) / 2}
+// ~tempo is the clock's beats (quarter notes) per second: ~tempo.kr * 2 pulses on eighth notes
+~z = { Decay2.kr(Impulse.kr( ~tempo.kr * 2 )) * Mix.new(RLPF.ar(WhiteNoise.ar,SinOsc.kr(~tempo.kr*4,0,1000,4000),0.1)) / 2}
 
 ```
 
@@ -2927,6 +2932,64 @@ i.volume = 1;
 
 ```
 
+### Master Limiter
+
+A safety clipper sits at the very end of the master path (after the master FX and the master
+channels' eq, compressor and low cut), just before the hardware outputs. It is **on by default**.
+It has no look-ahead and adds no delay (`latency` is 0), so live instruments and MIDI input are
+never delayed: each output sample depends only on the same input sample.
+
+Below the knee (2 dB under the ceiling: -3 dBFS by default) the signal passes bit for bit
+unchanged. Between the knee and the ceiling (-1 dBFS) a tanh curve bends it smoothly toward
+the ceiling, which the output never exceeds. Loud material is distorted rather than turned down:
+it is a safety net, not a mastering limiter.
+
+```SuperCollider
+
+i = INSTRUMENT();
+
+i.mixer.limiter.level = -3;      // ceiling in dBFS, from -24 to 0 (default -1); knee 2 dB under it
+i.mixer.limiter.bypass = true;   // off (with one main: the output is then exactly what it was without it)
+i.mixer.limiter.bypass = false;  // on again
+i.mixer.limiter.latency;         // 0
+
+// start new sessions with the limiter bypassed:
+I8TMixer.limiterDefault = false; // before INSTRUMENT()
+
+```
+
+The level and bypass survive Cmd-. (the mixer rebuilds and the limiter comes back as it was).
+Setting them right after `INSTRUMENT()`, before the server has the limiter, is fine: the limiter
+starts with them.
+
+With two mains (`INSTRUMENT(s, true)`, `createNew`) each main has its own limiter on the same
+hardware outputs, and the older main's runs last, on the sum of both. Bypassing the newer one
+does not unlimit anything (the older one still limits the sum), and bypassing only the older one
+lets the newer main's limited signal plus the older main's raw signal through. To hear the mix
+unlimited while both mains run, bypass both. Killing a main (`i.kill`) takes its limiter off the
+server, so after `i.kill; i = INSTRUMENT()` only the new main's limiter is left, and its bypass
+alone decides.
+
+After the server quits, crashes or reboots, the limiter goes with it. After `s.quit` (with
+notify on or off) or a crash with notify on, it is quiet from then on: a setter only stores the
+value, and `i.kill` sends nothing. INSTRUMENT does not warn at the quit; when the server boots
+again, the main made before is stale and INSTRUMENT warns then (`i.kill; i = INSTRUMENT()` gets
+a working one). One gap: after `s.notify = false`, a crash (no `s.quit`) is not noticed, so until
+the same server object boots again the limiter still sends its setters and `i.kill` to its old
+node number; if a different server object boots on that port in between, they can reach an
+unrelated synth there. Run `i.kill` before booting it, or boot with the same server object. The stale main's limiter sends the new server nothing: `level` and `bypass` on the stale main only store the value, and `i.kill`
+frees nothing there (the new server may have given the old limiter's node number to another
+synth). Known issue, not fixed here: the stale main's other mixer channels still send their
+settings to their old node numbers, so a setter on a stale main can change an unrelated synth on
+the new server. Run `i.kill; i = INSTRUMENT()` before touching it.
+
+Not limited: only sound that goes through INSTRUMENT's master to `mixer.outbus` is. SynthDefs
+that write `Out.ar(0, ...)` straight to the hardware outputs, raw `{ }.play`, NodeProxy monitors
+that skip the mixer, a master channel moved to another output (`i.mixer.master[1].setOutbus(2)`:
+the limiter works on the 2 channels of `mixer.outbus` only), and anything outside INSTRUMENT are
+not covered. The limiter assumes scsynth (on supernova the master's ParGroup does not fix the
+order of its nodes). NaN samples pass through unchanged.
+
 ### BPM Alias
 
 `bpm` and `bpm_` are aliases for `tempo`:
@@ -3060,3 +3123,7 @@ i.pause;
 i.play;
 
 ```
+
+## License
+
+INSTRUMENT is free software, licensed under the GNU Affero General Public License, version 3 or (at your option) any later version (AGPL-3.0-or-later). See [LICENSE](LICENSE) for the full text.

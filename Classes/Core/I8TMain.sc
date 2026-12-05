@@ -136,8 +136,10 @@ I8TMain : Event
 			parGroup.register;
 		});
 
-		// clock = TempoClock.default;
-		clock = TempoClock.new( TempoClock.default.tempo );
+		// R41/R55: one clock beat is one quarter note; a fresh session is 120 BPM (clock.tempo 2).
+		// L12: the default queue (256 slots) holds 85 items, the 86th sched fails "scheduler queue is full"
+		// (measured, L12 lane run B1, 11-28); 2048 slots hold 682 [inferred: 3 slots per item].
+		clock = TempoClock.new( 120 / 60, queueSize: 2048 );
 		// R10: Cmd-. must not stop the clock (the session survives, i.play resumes)
 		clock.permanent = true;
 
@@ -870,8 +872,9 @@ I8TMain : Event
 	}
 
 
+	// R41/R48: quarter-note BPM (clock.tempo is beats per second)
 	tempo {
-		^clock.tempo*120;
+		^clock.tempo*60;
 	}
 	bpm {
 		^this.tempo();
@@ -885,7 +888,7 @@ I8TMain : Event
 			("tempo: expected a number > 0, got " ++ bpm.cs ++ " (tempo stays " ++ this.tempo ++ ")").warn;
 			^this
 		};
-		clock.tempo = value/120;
+		clock.tempo = value/60;
 
 		if( proxyspace.isKindOf(ProxySpace)) {
 			proxyspace.makeTempoClock(clock.tempo,'instrument',clock);

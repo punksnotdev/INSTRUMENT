@@ -355,7 +355,7 @@ Everything is headless on a fake server. Nothing touches localhost:57110.
   addition: log `event[\lane]`. Cases are found by glob (`runSequencerTests.scd:60`) **[m]**.
 - New unit classes go into `Tests/runAllHeadless.scd`'s list. Its "unlisted" check fails on a forgotten one (`:71-73`) **[m]**.
 - Run as `flock /home/furenku/orca/workspaces/INSTRUMENT/.sclang.lock env QT_QPA_PLATFORM=offscreen timeout 900 sclang -l <conf> Tests/runAllHeadless.scd`.
-  Also run the crash harness (`Tests/Integration/runCrashHarness.sh`) and `TestI8TTryInvariant` (no new `try`; catch through `I8TGuard`).
+  Also run the crash harness (`Tests/Integration/runCrashHarness.sh <conf> <out.tsv>`; it takes the same lock itself, so it needs no `flock` wrapper) and `TestI8TTryInvariant` (no new `try`; catch through `I8TGuard`).
 - Most checks call `trigger(\note, (val: "0", duration: 1, amplitude: 0.5))` directly, so the OSC is deterministic.
   One sequenced case per feature checks timing.
 
