@@ -37,7 +37,7 @@ ParameterTrack
 	var <cycle;         // cycle length in pattern beats, snapped (see *snapCycle)
 	var cursorC = 0, cursorJ = 0;   // the next event to fire: cycle, index
 	var routineStarted = false;     // the play routine has located its cursor (it may have fired events)
-	var resumeFloor;    // the time of the first event not yet fired when the play routine was last stopped
+	var resumeFloor;    // the time of the first event not yet fired when a play routine last ended (prEndRoutine)
 
 	var <>shuffle;
 	var <>shuffleGrid;
@@ -86,8 +86,8 @@ ParameterTrack
 		playing = true;
 		quantize = quantize ? main.sequencer.timeSignature.beats;
 
-		// Stop existing routine if any
-		if(routine.notNil) { routine.stop; routine = nil };
+		// Stop existing routine if any (recording what it fired: E1 review LOW1, 12-05)
+		this.prEndRoutine;
 
 		// Don't start if no sequence data
 		if(this.adoptSequenceInfo.not) { ^playing };
@@ -109,12 +109,17 @@ ParameterTrack
 				// E1 review BLOCKER (resume only): the anchor may carry its caller's drift (a go(t)
 				// from a user Routine with relative waits: -1.16e-6 after 5000 x 0.1.wait at 1e6),
 				// so the step meant for this bar can lie a hair before it. An event up to
-				// *resumeLateWindow before the bar is due and plays on the bar, but never one that
-				// already played before the stop (resumeFloor): the track has been silent since,
-				// so this cannot double a step.
+				// *resumeLateWindow before the bar is due and plays on the bar, but never one before
+				// resumeFloor: every path that ends a play routine that fired events
+				// (stop, a play that replaces it, and the routine ending itself) records there the
+				// time of its first unfired event (prEndRoutine), and a routine that never started
+				// fired nothing. So the window only reaches events no routine has played: it cannot
+				// double a step. The floor also bounds locate's own 1e-6 tolerance (a step 5e-7
+				// before the bar that played before the stop is not played again), and a floor
+				// past the bar starts the cursor at the floor's event.
 				lo = start - this.class.resumeLateWindow;
 				if(resumeFloor.notNil) { lo = max(lo, resumeFloor - 1e-9) };
-				this.locate(start, max(1e-6, start - lo));
+				if(lo > start) { this.locate(lo, 0) } { this.locate(start, start - lo) };
 			} {
 				this.locate(start);
 			};
@@ -123,7 +128,7 @@ ParameterTrack
 				// the track speed may have changed since the cycle was adopted
 				if(this.isPlayableCycle(cycle).not) {
 					this.warnUnplayableCycle(cycle);
-					routine = nil;
+					this.prEndRoutine(false);
 					nil.alwaysYield;
 				};
 				next = this.timeOf(cursorC, cursorJ);
@@ -132,6 +137,10 @@ ParameterTrack
 					// starts there from step 0. The bar is the grid value, not the float read.
 					bar = this.gridBeat(thisThread.beats, main.sequencer.timeSignature.beats);
 					if(this.adoptSequenceInfo.not) {
+						// nothing at or after the bar fired (adopt may have changed the speed,
+						// so the cursor's time no longer means what it did)
+						resumeFloor = bar;
+						routineStarted = false;
 						routine = nil;
 						nil.alwaysYield;
 					};
@@ -191,7 +200,7 @@ ParameterTrack
 	timeOf {|c, j| ^anchor + (((c * cycle) + this.applyShuffle(pos[j])) / speed) }
 
 	// point the cursor at the first event whose time is at or after b - tolerance beats (default
-	// 1e-6, plan §2.2; a resume passes its late window); answers [c, j]
+	// 1e-6, plan §2.2; a resume passes its late window, bounded by resumeFloor); answers [c, j]
 	locate {|b, tolerance = 1e-6|
 		var x, tol = tolerance * speed, c, r, j;
 		if(pos.isNil or: { pos.size == 0 } or: { anchor.isNil }) { ^[cursorC, cursorJ] };
@@ -367,15 +376,26 @@ ParameterTrack
 
 	stop {|position|
 		playing = false;
-		if(routine.notNil) {
-			// resume's lower bound: every event fired so far is before the cursor's event (a routine
-			// that never started fired nothing, and an earlier floor still holds)
-			if(routineStarted and: { anchor.notNil } and: { pos.notNil } and: { pos.size > 0 }) {
-				resumeFloor = this.timeOf(cursorC, cursorJ)
-			};
-			routine.stop; routine = nil
-		};
+		this.prEndRoutine;
 		^playing;
+	}
+
+	// End the play routine (stop it unless it is ending itself) and record resume's lower bound:
+	// every event it fired is before the cursor's event. A routine that never started fired
+	// nothing, and an earlier floor still holds. Every path that ends or replaces a play routine
+	// comes here (stop, go through stop, play, the routine's unplayable-cycle exit) or sets the
+	// floor itself (the routine's bar-line exit when adopting fails: re-seq to empty, clear).
+	prEndRoutine {|stopIt = true|
+		var t;
+		if(routine.isNil) { ^this };
+		if(routineStarted and: { anchor.notNil } and: { pos.notNil } and: { pos.size > 0 }) {
+			t = this.timeOf(cursorC, cursorJ);
+			// (an unplayable speed can make it inf or nan: then the earlier floor holds)
+			if(t.isNaN.not and: { t.abs != inf }) { resumeFloor = t };
+		};
+		routineStarted = false;
+		if(stopIt) { routine.stop };
+		routine = nil;
 	}
 
 	go {|time|

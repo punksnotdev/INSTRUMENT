@@ -55,17 +55,24 @@ E1 review fix (lane e1fix; measured: same grep on i8t/seq-core 52c520b + the fix
 still 14 lines (13 lines with 14 reads, 1 `nextTimeOnGrid`). The fix adds no beat read: resume's lower
 bound (`resumeFloor`, the time of the first event not yet fired when the play routine stopped) is
 `timeOf(cursor)`, computed from the anchor. Moved: `ParameterTrack:103 -> :106`, `:117 -> :133`,
-`:255 -> :278`, `:325 -> :348`. The table rows below are for 52c520b + the fix.
+`:255 -> :278`, `:325 -> :348`.
+
+E1 review LOW1 (lane e2 item A; measured: same grep on i8t/seq-core 9cbbcff + item A, 2026-12-05 ~05:00 CST):
+still 14 lines (13 lines with 14 reads, 1 `nextTimeOnGrid`). Item A adds no beat read: every path that
+ends a play routine records `resumeFloor` through `prEndRoutine` (`timeOf(cursor)`, from the anchor),
+and the routine's bar-line exit when it cannot adopt records the bar it already holds (the grid value
+from :138, no new read). Moved: `ParameterTrack:133 -> :138`, `:278 -> :287`, `:348 -> :357` (:106
+stays). The table rows below are for 9cbbcff + item A.
 
 ## Reads that feed stored state (10 lines after E1: 9 lines with 10 reads, 1 `nextTimeOnGrid`)
 
 | Site | What it stores | Why it is safe |
 |---|---|---|
 | `Classes/Core/Sequencing/I8TParameterTrack.sc:106` | `anchor`, the clock beat of step 0 of cycle 0 (`timeOf`, `locate`, resume) | `start` is `gridBeat(read, quantize)`: with quantize > 0 (play, resume, a go at a bar line) the read is replaced by whole bars x bar length when within 1e-6 of one. The anchor is `start - snapOffset(t)` (an offset a rounding error, 1e-9, from a step is that step's exact position, S24e). With quantize 0 (`go(t)` outside a bar lead) `gridBeat` returns the read unchanged: the anchor is the caller's logical beat minus `t`. A caller that is another track's trigger now has an exact event time (no drift since E1); an arbitrary user Routine's beat is taken as it is (its drift is why resume takes an event up to 1e-4 beats before the bar as due, `resumeLateWindow`, E1 review BLOCKER). Resume (`keepAnchor`) does not write the anchor at all. Pinned by S29b (mutant M6). |
-| `Classes/Core/Sequencing/I8TParameterTrack.sc:133` | `anchor` after a bar-line restart (re-seq, speed change) | `gridBeat(..., timeSignature.beats)`. `waitUntil` only returns true within 1e-6 of a bar line, so this is always that bar (S23; S29a pins the snap, mutant M6). |
-| `Classes/Core/Sequencing/I8TParameterTrack.sc:278` | `triggerErrorsFullBar`, the bar of the last "too many errors" warning | `.floor` of beat / bar, an integer. At worst one extra or one missing warning at a bar edge. |
+| `Classes/Core/Sequencing/I8TParameterTrack.sc:138` | `anchor` after a bar-line restart (re-seq, speed change) | `gridBeat(..., timeSignature.beats)`. `waitUntil` only returns true within 1e-6 of a bar line, so this is always that bar (S23; S29a pins the snap, mutant M6). |
+| `Classes/Core/Sequencing/I8TParameterTrack.sc:287` | `triggerErrorsFullBar`, the bar of the last "too many errors" warning | `.floor` of beat / bar, an integer. At worst one extra or one missing warning at a bar edge. |
 | `Classes/Core/Sequencing/I8TSequencer.sc:128` | `lastTick`, the beat of the beat routine's last tick | `.round`. The beat routine plays at quant 1 and waits `1`, so it always stands for a whole beat. |
-| `Classes/Core/Sequencing/I8TSequencer.sc:192` | `functionErrorsFullBar[function]`, as ParameterTrack:278 | Same as ParameterTrack:278. |
+| `Classes/Core/Sequencing/I8TSequencer.sc:192` | `functionErrorsFullBar[function]`, as ParameterTrack:287 | Same as ParameterTrack:287. |
 | `Classes/Core/Sequencing/I8TSequencer.sc:307` | the bar an `atNextBar` entry aims at (`entry[\bar]`, then `\due`) | `prBarAfter` (:329) returns whole bars x bar length (with the 1e-6 rule), so the stored value is on the grid. The read itself is not kept. |
 | `Classes/Core/Sequencing/I8TSequencer.sc:383` (2 reads) | `panicNextTick`, the tick the beat routine would have run next | `lastTick + 1` (an integer, see :128) or `clock.beats.ceil` (an integer). The raw read is only compared (`< 1`). |
 | `Classes/Core/Sequencing/I8TSequencer.sc:410` (`nextTimeOnGrid(1)`) | `beats`, the beat counter, plus the ticks missed while panicked | `nextTimeOnGrid` returns a whole beat. The difference is `.round.asInteger`. |
@@ -76,7 +83,7 @@ bound (`resumeFloor`, the time of the first event not yet fired when the play ro
 
 | Site | What it computes | Why it is safe |
 |---|---|---|
-| `Classes/Core/Sequencing/I8TParameterTrack.sc:348` | `now` inside the `waitUntil` loop: the bar-line test and the next wait to an absolute target (`timeOf`) | Compared with a 1e-6 tolerance. The wait is `min(target, nextBar) - now`, so the routine wakes at the target itself (`now + (target - now)` is exact for nearby doubles), and nothing carries to the next event. |
+| `Classes/Core/Sequencing/I8TParameterTrack.sc:357` | `now` inside the `waitUntil` loop: the bar-line test and the next wait to an absolute target (`timeOf`) | Compared with a 1e-6 tolerance. The wait is `min(target, nextBar) - now`, so the routine wakes at the target itself (`now + (target - now)` is exact for nearby doubles), and nothing carries to the next event. |
 | `Classes/Core/Sequencing/I8TSequencer.sc:143` | `waitToNextBar`: the bar routine's wait to the next bar line | `+ 1e-6` before `floor`, so a read a hair before a bar does not wait a whole bar. |
 | `Extensions/Looper/I8TLooper.sc:124` | `recDuration`, the recording length | See :160. |
 | `Extensions/Looper/I8TLooper.sc:166` | `durations[nextLayer]` when Cmd-. frees the rec synth (its `onFree`): the length recorded up to then | Same as :124: end minus the :160 start over tempo, a buffer length in seconds, where millisecond precision is enough. Also `TempoClock.default`, not `main.clock`. |
