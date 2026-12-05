@@ -2970,6 +2970,14 @@ unlimited while both mains run, bypass both. Killing a main (`i.kill`) takes its
 server, so after `i.kill; i = INSTRUMENT()` only the new main's limiter is left, and its bypass
 alone decides.
 
+After the server quits, crashes or reboots, a main made before is stale (INSTRUMENT warns, and
+`i.kill; i = INSTRUMENT()` gets a working one). Its limiter went with the old server, so it sends
+the new one nothing: `level` and `bypass` on the stale main only store the value, and `i.kill`
+frees nothing there (the new server may have given the old limiter's node number to another
+synth). Known issue, not fixed here: the stale main's other mixer channels still send their
+settings to their old node numbers, so a setter on a stale main can change an unrelated synth on
+the new server. Run `i.kill; i = INSTRUMENT()` before touching it.
+
 Not limited: only sound that goes through INSTRUMENT's master to `mixer.outbus` is. SynthDefs
 that write `Out.ar(0, ...)` straight to the hardware outputs, raw `{ }.play`, NodeProxy monitors
 that skip the mixer, a master channel moved to another output (`i.mixer.master[1].setOutbus(2)`:

@@ -31,7 +31,8 @@ I8TMasterLimiter {
 	// state until then, and send /n_set once the /s_new has gone (the server runs commands in
 	// order, so every /n_set reaches the node after its /s_new). So the node always gets the
 	// client's state, in any order of setters, Cmd-., double Cmd-. or createNew.
-	// defReady: the /synced came and the /s_new was sent (false again once free sent the /n_free).
+	// defReady: the /synced came and the /s_new was sent (false again once free sent the /n_free,
+	// or once the server quit or rebooted: serverReset).
 	// defSyncId / defFunc: the /sync waited for.
 	var <defReady = false, defSyncId, defFunc;
 	// a Cmd-. freed every node and the mixer's rebuild has not run yet: masterGroup is not on the
@@ -39,11 +40,12 @@ I8TMasterLimiter {
 	// rebuild carries the node instead (rebuildMsg). A mixer that never rebuilds (not main's)
 	// has no masterGroup after a Cmd-. either, so it stays set there.
 	var <rebuildPending = false;
+	// the server this limiter was made on (its quit hooks are registered there)
+	var server;
 
 	*new {|mixer, bypass = false| ^super.new.init(mixer, bypass) }
 
 	init {|mixer_, bypass_|
-		var server;
 		mixer = mixer_;
 		bypass = bypass_ == true;
 		server = mixer.masterGroup.server;
@@ -55,16 +57,39 @@ I8TMasterLimiter {
 		server.sendMsg("/d_recv", this.class.def.asBytes);
 		server.sendMsg("/sync", defSyncId);
 		CmdPeriod.add(this);
+		// review of b496c59 (MED-2): once the server quits or (re)boots, its node allocator starts
+		// over (Server:quit and Server:clientID_ call newAllocators), so this node ID is handed out
+		// again, maybe to another node. The limiter then forgets its node (serverReset). A boot
+		// also marks the mixer stale (I8TMixer:markStale, its own ServerBoot hook): nodeLive and
+		// defLoaded check that as well, so no command names the old ID whichever signal came
+		NotificationCenter.register(server, \newAllocators, this, { this.serverReset });
+		ServerQuit.add(this, server);
 	}
+
+	doOnServerQuit { this.serverReset }
+
+	// the server it was made on quit or rebooted: the node went with it. From now on no command
+	// names its ID: no /n_free (kill), no /n_set (the setters only store the state), no /s_new
+	// (a late /synced: the wait is dropped; a rebuild: rebuildMsg is nil). Nothing sets
+	// defReady again. Safe twice
+	serverReset {
+		this.stopWaiting;
+		defReady = false;
+	}
+
+	// the node exists on the server this limiter was made on, so a command may name it
+	nodeLive { ^defReady and: { mixer.isStale.not } }
 
 	// CmdPeriod: the server is about to free every node (Server:freeAll), and the mixer's rebuild
 	// comes later (ServerTree runs in a fork, after a /sync)
 	cmdPeriod { rebuildPending = true }
 
 	// the def is on the server: create the node, with the state as it is now (unless a Cmd-. took
-	// masterGroup: then the rebuild creates it, see rebuildPending)
+	// masterGroup: then the rebuild creates it, see rebuildPending; nor on a stale mixer: the
+	// server rebooted, and that ID may be another node's)
 	defLoaded {
 		this.stopWaiting;
+		if( mixer.isStale ) { ^this };
 		defReady = true;
 		if( rebuildPending.not ) { synth.server.sendMsg(*this.newMsg) };
 	}
@@ -83,11 +108,13 @@ I8TMasterLimiter {
 	free {
 		this.stopWaiting;
 		CmdPeriod.remove(this);
-		if( defReady ) {
-			defReady = false;
+		NotificationCenter.unregister(server, \newAllocators, this);
+		ServerQuit.remove(this, server);
+		if( this.nodeLive ) {
 			// errors off for this command: after a Cmd-. whose rebuild never came the node is gone
 			synth.server.sendBundle(nil, ["/error", -1], synth.freeMsg);
 		};
+		defReady = false;
 	}
 
 	*defName { ^\i8tMasterLimiter }
@@ -150,7 +177,7 @@ I8TMasterLimiter {
 	// before the node's /s_new has gone there is no node: the state is only stored, and that
 	// /s_new carries it. The set-twice guards above compare against this stored state, which is
 	// the node's state once it exists, so they never drop a value the server did not get.
-	sendSet {|... args| if( defReady ) { synth.set(*args) } }
+	sendSet {|... args| if( this.nodeLive ) { synth.set(*args) } }
 
 	// the node's /s_new, at the tail of masterGroup, with the current level and bypass
 	newMsg { ^synth.newMsg(mixer.masterGroup, this.args, \addToTail) }

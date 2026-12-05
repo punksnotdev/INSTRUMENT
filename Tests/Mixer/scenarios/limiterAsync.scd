@@ -9,7 +9,7 @@ SystemClock.sched(100, { "I8T-SCENARIO limiterAsync watchdog".postln; 2.exit });
 I8TMixerTestTrapAddr.ackSync = false;
 Routine({
 	var i = I8TMixerTestEnv.setup, fake = I8TMixerTestEnv.fake, acked = Set.new;
-	var fresh, judge, ack, panic, cmdPeriod;
+	var fresh, judge, ack, panic, cmdPeriod, oldID, says, afterReset;
 	0.3.wait;
 	// a new main (createNew) and a model for its limiter; the log starts with its creation
 	fresh = {
@@ -177,6 +177,88 @@ Routine({
 		lim.bypass_(true);
 		judge.("syncedInCmdPeriod", "after", m, model);
 		m.kill;
+	}.value;
+
+	// review of b496c59 (MED-2): after the server quit or rebooted, the allocator hands the
+	// limiter's node ID out again (Server:quit and Server:clientID_ call newAllocators), and a
+	// stale main's kill sent /n_free to it (freeing an unrelated node), its setters /n_set.
+	// After a quit or a (re)boot no command may name the old ID; the setters only store the state.
+	// oldID: the messages logged from index `from` on that name the node ID id
+	oldID = {|from, id|
+		var hits = List.new, log = I8TMixerTestTrapAddr.log ? [];
+		(log.size - from).max(0).do {|k|
+			log[from + k][2].do {|m|
+				if( m.isArray and: {
+					(I8TMixerTestTrapAddr.isCmd(m, 11, "/n_free") and: { m.drop(1).includes(id) })
+					or: { I8TMixerTestTrapAddr.isCmd(m, 15, "/n_set") and: { m[1] == id } }
+					or: { I8TMixerTestTrapAddr.isCmd(m, 9, "/s_new") and: { m[2] == id } }
+				} ) { hits.add(m[0].asString) };
+			};
+		};
+		hits
+	};
+	says = {|name, step, bad| "I8T-LA % % %".format(name, step, if( bad.isEmpty ) { "ok" } { "FAIL " ++ bad }).postln };
+	// a node made, then reset (what the server did), then setters and a kill
+	afterReset = {|name, reset|
+		var mm = fresh.value, m = mm[0], model = mm[1], lim = m.mixer.limiter, id = lim.synth.nodeID, mark, hits;
+		lim.level_(-6);
+		ack.value;
+		model.feed;
+		says.(name, "made", if( model.node.notNil ) { "" } { "no node before the reset" });
+		mark = I8TMixerTestTrapAddr.log.size;
+		reset.value;
+		lim.level_(-3); lim.bypass_(true);
+		hits = oldID.(mark, id);
+		says.(name, "setters", if( hits.isEmpty and: { lim.level == -3 and: { lim.bypass } } ) { "" } {
+			"% to the old ID %; level % bypass %".format(hits, id, lim.level, lim.bypass) });
+		mark = I8TMixerTestTrapAddr.log.size;
+		m.kill;
+		hits = oldID.(mark, id);
+		says.(name, "kill", if( hits.isEmpty ) { "" } { "% to the old ID %".format(hits, id) });
+	};
+	// 10. the allocator reset alone (Server:quit, and Server:clientID_ on every boot)
+	afterReset.("allocReset", { fake.newAllocators });
+	// 11. ServerQuit alone (the server process is gone: a quit or a crash)
+	afterReset.("serverQuit", { ServerQuit.run(fake) });
+	// 12. ServerBoot alone (a reboot: the mixer marks itself stale, which the limiter checks)
+	afterReset.("serverBoot", { ServerBoot.run(fake) });
+	// 13. a reset while the def is still pending: the old server's /synced (if one still came)
+	// makes no /s_new with the old ID; neither do a setter nor the kill
+	{
+		var mm = fresh.value, m = mm[0], lim = m.mixer.limiter, id = lim.synth.nodeID, mark, hits;
+		mark = I8TMixerTestTrapAddr.log.size;
+		fake.newAllocators;
+		ack.value;
+		lim.level_(-4);
+		m.kill;
+		hits = oldID.(mark, id);
+		says.("resetBeforeDef", "noOldID", if( hits.isEmpty ) { "" } { "% to the old ID %".format(hits, id) });
+	}.value;
+	// 13b. the same with a boot (the mixer stale) while the def is pending
+	{
+		var mm = fresh.value, m = mm[0], lim = m.mixer.limiter, id = lim.synth.nodeID, mark, hits;
+		mark = I8TMixerTestTrapAddr.log.size;
+		ServerBoot.run(fake);
+		ack.value;
+		lim.level_(-4);
+		m.kill;
+		hits = oldID.(mark, id);
+		says.("bootBeforeDef", "noOldID", if( hits.isEmpty ) { "" } { "% to the old ID %".format(hits, id) });
+	}.value;
+	// 14. kill takes every hook the limiter registered off (review of b496c59, LOW): CmdPeriod,
+	// ServerQuit, the newAllocators notification. A leaked hook keeps the killed limiter alive
+	// and running on every Cmd-. / quit / boot
+	{
+		var mm = fresh.value, m = mm[0], lim = m.mixer.limiter, hooks;
+		hooks = {[
+			["cmdPeriod", CmdPeriod.objects.includes(lim)],
+			["serverQuit", (ServerQuit.objects.at(fake) ? []).includes(lim)],
+			["newAllocators", NotificationCenter.registrationExists(fake, \newAllocators, lim)]
+		]};
+		ack.value;
+		hooks.value.do {|h| says.("hooks", h[0] ++ "Registered", if( h[1] ) { "" } { "not registered" }) };
+		m.kill;
+		hooks.value.do {|h| says.("hooks", h[0] ++ "Removed", if( h[1] ) { "still registered after kill" } { "" }) };
 	}.value;
 
 	"I8T-SCENARIO limiterAsync finished".postln;

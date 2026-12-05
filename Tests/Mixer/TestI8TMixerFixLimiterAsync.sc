@@ -48,4 +48,23 @@ TestI8TMixerFixLimiterAsync : I8TMixerTestCase {
 	// review of 4db9ca1 (LOW): a /synced between a Cmd-.'s /g_freeAll and the rebuild makes no
 	// /s_new into the freed group; the rebuild creates the node with the state
 	test_syncedBetweenCmdPeriodAndRebuild { ["rebuilt", "after"].do {|s| this.ok("syncedInCmdPeriod", s) } }
+
+	// review of b496c59 (MED-2): once the server quit or (re)booted, the limiter's node ID can
+	// belong to another node. No /n_free (kill), /n_set (setters, which only store the state) or
+	// /s_new names it any more, whichever of the three signals came: the allocator reset
+	// (Server:quit, Server:clientID_), ServerQuit, ServerBoot (the mixer stale)
+	test_allocatorResetForgetsTheNode { ["made", "setters", "kill"].do {|s| this.ok("allocReset", s) } }
+	test_serverQuitForgetsTheNode { ["made", "setters", "kill"].do {|s| this.ok("serverQuit", s) } }
+	test_serverBootForgetsTheNode { ["made", "setters", "kill"].do {|s| this.ok("serverBoot", s) } }
+	// a reset while the def is pending: no node later under the old ID
+	test_resetBeforeTheDef { this.ok("resetBeforeDef", "noOldID") }
+	test_bootBeforeTheDef { this.ok("bootBeforeDef", "noOldID") }
+
+	// review of b496c59 (LOW): kill takes off every hook the limiter registered
+	test_killRemovesTheHooks {
+		["cmdPeriod", "serverQuit", "newAllocators"].do {|h|
+			this.ok("hooks", h ++ "Registered");
+			this.ok("hooks", h ++ "Removed");
+		}
+	}
 }
