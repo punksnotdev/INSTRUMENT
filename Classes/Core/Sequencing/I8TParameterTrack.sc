@@ -36,6 +36,8 @@ ParameterTrack
 	var events;         // the events, in position order
 	var <cycle;         // cycle length in pattern beats, snapped (see *snapCycle)
 	var cursorC = 0, cursorJ = 0;   // the next event to fire: cycle, index
+	var routineStarted = false;     // the play routine has located its cursor (it may have fired events)
+	var resumeFloor;    // the time of the first event not yet fired when the play routine was last stopped
 
 	var <>shuffle;
 	var <>shuffleGrid;
@@ -94,15 +96,29 @@ ParameterTrack
 		// The routine is only a driver: it computes the next event's time from the anchor, waits
 		// the difference to now (stopping at bar lines for a pending restart), and fires. No wait
 		// is added to another, so there is no drift (F3 M3).
+		routineStarted = false;
 		routine = Routine({
-			var start, next, triggerError, bar;
+			var start, next, triggerError, bar, lo;
 
 			// B1: an anchor is the grid beat it stands for, never a float clock read. Started on
 			// the bar grid (quantize > 0: play, resume, go at a bar line) the start is that bar;
 			// go(t, now: true) (quantize 0) starts at the caller's logical beat. anchor = start - t.
 			start = this.gridBeat(thisThread.beats, quantize);
 			if(keepAnchor.not) { anchor = start - this.snapOffset(position ? 0) };
-			this.locate(start);
+			if(keepAnchor) {
+				// E1 review BLOCKER (resume only): the anchor may carry its caller's drift (a go(t)
+				// from a user Routine with relative waits: -1.16e-6 after 5000 x 0.1.wait at 1e6),
+				// so the step meant for this bar can lie a hair before it. An event up to
+				// *resumeLateWindow before the bar is due and plays on the bar, but never one that
+				// already played before the stop (resumeFloor): the track has been silent since,
+				// so this cannot double a step.
+				lo = start - this.class.resumeLateWindow;
+				if(resumeFloor.notNil) { lo = max(lo, resumeFloor - 1e-9) };
+				this.locate(start, max(1e-6, start - lo));
+			} {
+				this.locate(start);
+			};
+			routineStarted = true;
 			loop {
 				// the track speed may have changed since the cycle was adopted
 				if(this.isPlayableCycle(cycle).not) {
@@ -143,6 +159,11 @@ ParameterTrack
 	// starts from step 0)
 	resume { ^this.play(nil, nil, true) }
 
+	// on resume, an event this many beats before the resume bar line still plays (on the bar).
+	// Far above a drifted caller's error (about 1e-6 at beat 1e6), far below a step (1e-4 beats is
+	// 50 microseconds at 120 BPM)
+	*resumeLateWindow { ^1e-4 }
+
 	// ---- E1 arithmetic (no clock; FA-4 tests it alone)
 
 	// the cycle, snapped to the nearest fraction with a denominator up to 10,000 when within 1e-9
@@ -163,14 +184,16 @@ ParameterTrack
 		cursorC = 0; cursorJ = 0;
 	}
 
+	// PRIVATE, for tests only (I8TSeqTestBareTrack): set the anchor without playing
 	prSetAnchor {|beat| anchor = beat }
 
 	// the clock beat of event j in cycle c
 	timeOf {|c, j| ^anchor + (((c * cycle) + this.applyShuffle(pos[j])) / speed) }
 
-	// point the cursor at the first event whose time is at or after b - 1e-6 beats; answers [c, j]
-	locate {|b|
-		var x, tol = 1e-6 * speed, c, r, j;
+	// point the cursor at the first event whose time is at or after b - tolerance beats (default
+	// 1e-6, plan §2.2; a resume passes its late window); answers [c, j]
+	locate {|b, tolerance = 1e-6|
+		var x, tol = tolerance * speed, c, r, j;
 		if(pos.isNil or: { pos.size == 0 } or: { anchor.isNil }) { ^[cursorC, cursorJ] };
 		x = (b - anchor) * speed;
 		c = ((x + tol) / cycle).floor;
@@ -344,7 +367,14 @@ ParameterTrack
 
 	stop {|position|
 		playing = false;
-		if(routine.notNil) { routine.stop; routine = nil };
+		if(routine.notNil) {
+			// resume's lower bound: every event fired so far is before the cursor's event (a routine
+			// that never started fired nothing, and an earlier floor still holds)
+			if(routineStarted and: { anchor.notNil } and: { pos.notNil } and: { pos.size > 0 }) {
+				resumeFloor = this.timeOf(cursorC, cursorJ)
+			};
+			routine.stop; routine = nil
+		};
 		^playing;
 	}
 
@@ -646,8 +676,10 @@ ParameterTrack
 		// second half of each pair: piecewise warp, so the off-beat moves by
 		// shuffle * grid (as before) and the rest of the half is compressed to
 		// end on the next pair. (A plain shift carried events past the next one.)
+		// E1 review LOW1: never past the cycle end (7 steps of 0.25 with shuffle 0.8 put step 7 at
+		// 1.9 of a 1.75 cycle, after the next downbeat, which then came late with it)
 		if(posInPair >= (shuffleGrid - tolerance)) {
-			^(pairStart + (shuffleGrid * (1 + shuffle)) + ((posInPair - shuffleGrid) * (1 - shuffle)))
+			^min(pairStart + (shuffleGrid * (1 + shuffle)) + ((posInPair - shuffleGrid) * (1 - shuffle)), cycle ? inf)
 		};
 		^beatPosition
 	}
