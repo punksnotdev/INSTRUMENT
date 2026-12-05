@@ -576,4 +576,80 @@ TestI8TParser : UnitTest {
 		I8TParser.parse("1 2 a9r");
 		this.assertEquals(I8TParser.slashWarnCount, quiet, "a / read outside parse is not reported by the next parse");
 	}
+
+	// ------------------------------------------------------------ E0 (spec T4: no input throws)
+	// The 41st string that threw in the golden corpus @0f8ccb4 ('duration_' not understood): a
+	// Euclid on an empty group, "()%3/8ppp", took a hit's value from a group with no events (nil).
+	e0Golden { ^"f  pp2 ( hat ff2 0,4,7:0 bVII)%3/8pp ( 0 ii*0.9pp ()%3/8ppp   clap)|hat" }
+
+	// E0: a group Euclid gives its hits the group's values in turn; an empty group has none, so
+	// its hits are rests like the other slots: "()%3/8" gives the same 8 slots as "()%0/8" (the
+	// group lasts 0, so each slot lasts 0, as "(1:0)%3/8" on 0f8ccb4). In a step, after ")", and
+	// with the other group operators; also a group emptied by x0.
+	test_E0_emptyGroupEuclidDoesNotThrow {
+		var got = this.guardedCanon(this.e0Golden);
+		this.assert(got.beginsWith("ERROR").not, "the golden string parses without throwing (%)".format(got.keep(100)));
+		this.assertEquals(got, this.guardedCanon(this.e0Golden.replace("()%3/8ppp", "()%0/8ppp")),
+			"the golden string parses as with ()%0/8ppp");
+		[["()%3/8", "()%0/8"], ["()%9/8", "()%0/8"], ["()%8/8", "()%0/8"], ["()%3/8+2", "()%0/8"], ["()%5/4", "()%0/4"],
+			["()%3/8ppp", "()%0/8ppp"], ["()%3/8x2", "()%0/8x2"], ["()%3/8:2", "()%0/8:2"], ["()%3/8?", "()%0/8?"],
+			["1 ()%3/8 2", "1 ()%0/8 2"], ["(1 ()%3/8) 2", "(1 ()%0/8) 2"], ["(1x0)%3/8", "(1x0)%0/8"],
+			["(()x0)%3/8", "(()x0)%0/8"], ["(1 2)x0 ()%1/2", "(1 2)x0 ()%0/2"]].do {|pair|
+			var a = this.guardedCanon(pair[0]);
+			this.assert(a.beginsWith("ERROR").not, "% parses without throwing (%)".format(pair[0].quote, a.keep(100)));
+			this.assertEquals(a, this.guardedCanon(pair[1]), "% parses as % (no value for a hit: a rest)".format(pair[0].quote, pair[1].quote));
+		};
+		this.assertEquals(this.vals("()%3/8").asArray, Array.fill(8, "r"), "()%3/8: 8 rests");
+		this.assertEquals(I8TParser.parse("()%3/8")[0].collect(_.duration).asArray, Array.fill(8, 0.0), "()%3/8: each slot lasts 0");
+		this.assertEquals(I8TParser.parse("()%3/8")[0].count {|e| e[\amplitude].notNil }, 0, "()%3/8: Euclid rest slots (no amplitude)");
+	}
+
+	// E0, untouched: a group with events, and an empty group without hits, give what they gave on
+	// f7fa033 (measured 12-05 by lane parse2, probe-base; the parser there = 0f8ccb4 + A9).
+	test_E0_untouchedEuclidAsBefore {
+		this.assertEquals(this.vals("(1 2)%3/8").asArray, ["1", "r", "r", "2", "r", "r", "1", "r"], "(1 2)%3/8 as before");
+		this.assertEquals(I8TParser.parse("(1 2)%3/8")[0].collect(_.duration).asArray, Array.fill(8, 0.25), "(1 2)%3/8 slots as before");
+		this.assertEquals(I8TParser.parse("( )%3/8")[0].collect {|e| [e.val, e[\amplitude], e.duration] }.asArray,
+			[[\r, 0.5, 0.25], [\r, nil, 0.25], [\r, nil, 0.25], [\r, 0.5, 0.25], [\r, nil, 0.25], [\r, nil, 0.25], [\r, 0.5, 0.25], [\r, nil, 0.25]],
+			"( )%3/8 (a group of rests) as before");
+		this.assertEquals(I8TParser.parse("(1:0)%3/8")[0].collect {|e| [e.val, e.duration] }.asArray,
+			[["1", 0.0], [\r, 0.0], [\r, 0.0], ["1", 0.0], [\r, 0.0], [\r, 0.0], ["1", 0.0], [\r, 0.0]], "(1:0)%3/8 as before");
+		this.assertEquals(I8TParser.parse("()%0/8")[0].collect {|e| [e.val, e.duration] }.asArray, Array.fill(8, { [\r, 0.0] }), "()%0/8 as before");
+		this.assertEquals(I8TParser.parse("()%-1/8")[0].collect {|e| [e.val, e.duration] }.asArray, Array.fill(8, { [\r, 0.0] }), "()%-1/8 as before");
+		this.assertEquals(I8TParser.parse("()%3/0")[0].asArray, [], "()%3/0 as before: nothing");
+		this.assertEquals(I8TParser.parse("()%3")[0].asArray, [], "()%3 (no /) as before: nothing");
+		this.assertEquals(this.vals("()%f38E* f").asArray, ["f"], "()%f38E* f as on 0f8ccb4");
+	}
+
+	// E0, R7 (warn, never throw): one warning per pattern string and logical time names every
+	// Euclid that met an empty group. Nothing is posted where nothing threw. The strings are unique
+	// to this test (e0 suffix), as in the A9 warn test.
+	test_E0_emptyGroupEuclidWarnsOnce {
+		var n0 = I8TParser.emptyEuclidWarnCount, quiet;
+		I8TParser.parse("()%3/8 e0");
+		this.assertEquals(I8TParser.emptyEuclidWarnCount, n0 + 1, "one warning for the pattern");
+		this.assertEquals(I8TParser.lastEmptyEuclidWarning,
+			"INSTRUMENT: '%3/8' in \"()%3/8 e0\": a Euclid on an empty group has nothing to place, so its hits are rests",
+			"the warning names the Euclid");
+		I8TParser.parse("()%3/8 e0");
+		this.assertEquals(I8TParser.emptyEuclidWarnCount, n0 + 1, "not repeated for the same string at the same logical time");
+		I8TParser.parse("()%3/8 (1x0)%5/8+1 (2 ()%3/8) e0b");
+		this.assertEquals(I8TParser.emptyEuclidWarnCount, n0 + 2, "one warning per pattern");
+		this.assertEquals(I8TParser.lastEmptyEuclidWarning,
+			"INSTRUMENT: '%3/8', '%5/8+1' in \"()%3/8 (1x0)%5/8+1 (2 ()%3/8) e0b\": a Euclid on an empty group has nothing to place, so its hits are rests",
+			"every Euclid named once, in order, nested ones too");
+		I8TGuard.run({ I8TParser.parse(this.e0Golden ++ " e0g") });
+		this.assertEquals(I8TParser.emptyEuclidWarnCount, n0 + 3, "the golden string warns once");
+		quiet = I8TParser.emptyEuclidWarnCount;
+		["()%0/8 e0q", "()%-1/8 e0q", "()%3/0 e0q", "()%3 e0q", "(1 2)%3/8 e0q", "( )%3/8 e0q", "(1:0)%3/8 e0q", "1%3/8 e0q",
+			"1x0%3/8 e0q", "()ppp e0q", "() e0q"].do {|str|
+			I8TGuard.run({ I8TParser.parse(str) });
+		};
+		this.assertEquals(I8TParser.emptyEuclidWarnCount, quiet, "no warning without a hit on an empty group");
+		// each parse starts clean: a Euclid applied outside parse (I8THlTokenizer calls applyOperators
+		// directly) is not reported by the next parse
+		I8TParser.applyOperators(List.new, I8TParser.extractParameters("%3/8", true));
+		I8TParser.parse("1 2 e0r");
+		this.assertEquals(I8TParser.emptyEuclidWarnCount, quiet, "a Euclid applied outside parse is not reported by the next parse");
+	}
 }

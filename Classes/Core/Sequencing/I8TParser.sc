@@ -8,6 +8,8 @@ I8TParser {
 	classvar wordDynamics, <lastWordDynamicWarning, <wordDynamicWarnCount = 0;
 	// A9: operators whose operand was a lone "/" in the current parse ("1:/"), and the warning posted
 	classvar slashOps, <lastSlashWarning, <slashWarnCount = 0;
+	// Euclid specs met on an empty group in the current parse ("()%3/8"), and the warning posted
+	classvar emptyEuclids, <lastEmptyEuclidWarning, <emptyEuclidWarnCount = 0;
 	// tests only: true = the 605d930 step rule (no R13 masking), the oracle for the musical-value
 	// cells of the step matrix (TestI8TParser:test_W10_stepMatrixMusicalValuesAsBase)
 	classvar <>baseStepRule = false;
@@ -32,13 +34,30 @@ I8TParser {
 	// for bare operator steps ("x2" in "0 2 x2 4"), which are ignored as on 605d930.
 	*parse {|input, initialDuration|
 		var res;
-		bareOps = nil; wordRepeats = nil; wordDynamics = nil; slashOps = nil;
+		bareOps = nil; wordRepeats = nil; wordDynamics = nil; slashOps = nil; emptyEuclids = nil;
 		res = this.prParse(input, initialDuration);
 		if( bareOps.notNil ) { this.prWarnBare(input, bareOps); bareOps = nil };
 		if( wordRepeats.notNil ) { this.prWarnWordRepeat(input, wordRepeats); wordRepeats = nil };
 		if( wordDynamics.notNil ) { this.prWarnWordDynamic(input, wordDynamics); wordDynamics = nil };
 		if( slashOps.notNil ) { this.prWarnSlash(input, slashOps); slashOps = nil };
+		if( emptyEuclids.notNil ) { this.prWarnEmptyEuclid(input, emptyEuclids); emptyEuclids = nil };
 		^res
+	}
+
+	// Golden corpus @0f8ccb4 (1 string threw 'duration_' not understood): a Euclid on an empty
+	// group ("()%3/8", "(1x0)%3/8") has no value for its hits, so they are rests, the same slots
+	// as "()%0/8". R7: warn (never throw), once per pattern string and logical time (shares the
+	// bare-step clock).
+	*prWarnEmptyEuclid {|input, specs|
+		var key = "E0 " ++ input.asString, now = thisThread.seconds;
+		if( now != bareWarnTime ) { bareWarnTime = now; bareWarned = Set.new };
+		if( bareWarned.includes(key).not ) {
+			bareWarned.add(key);
+			lastEmptyEuclidWarning = "INSTRUMENT: % in %: a Euclid on an empty group has nothing to place, so its hits are rests".format(
+				specs.asArray.collect {|s| "'%" ++ s ++ "'" }.join(", "), input.asString.asCompileString);
+			emptyEuclidWarnCount = emptyEuclidWarnCount + 1;
+			lastEmptyEuclidWarning.warn;
+		};
 	}
 
 	// A9 (golden corpus @0f8ccb4: 40 strings threw 'split' not understood): an operator whose
@@ -1126,8 +1145,16 @@ I8TParser {
 					var slotDuration = totalDuration / steps;
 					var newEvents = List.new;
 					var valueIndex = 0;
+					// an empty group ("()%3/8") has no value for a hit (it threw 'duration_' on nil):
+					// its hits are rests like the other slots, and parse warns (prWarnEmptyEuclid)
+					var noValues = events.size == 0;
+					if( noValues and: { pattern.includes(1) } ) {
+						var spec = operators[$%].asString;
+						emptyEuclids = emptyEuclids ?? { List.new };
+						if( emptyEuclids.includesEqual(spec).not ) { emptyEuclids.add(spec) };
+					};
 					pattern.do({|hit|
-						if(hit == 1) {
+						if( (hit == 1) and: { noValues.not } ) {
 							var sourceEvent = events[valueIndex % events.size].copy;
 							sourceEvent.duration = slotDuration;
 							newEvents.add(sourceEvent);
