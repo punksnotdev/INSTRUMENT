@@ -115,7 +115,7 @@ Sequencer : I8TNode
 				this.queueDo(\play);
 				this.processLoopers;
 				// wait to the next multiple of the bar length from beat 0 (the rule
-				// ParameterTrack:waitOrRestart uses), not N beats from the last bar,
+				// ParameterTrack:waitUntil uses), not N beats from the last bar,
 				// so both agree after a time-signature change
 				this.waitToNextBar;
 			};

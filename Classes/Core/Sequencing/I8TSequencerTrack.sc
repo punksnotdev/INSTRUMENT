@@ -161,11 +161,12 @@ SequencerTrack
 	}
 
 	// Sequencer:resume -- play the parameter tracks in `held` (an IdentitySet) on the next bar line,
-	// at the position each would be at had it kept playing (R31b; a track that never played: step 0)
+	// at the position each would be at had it kept playing (R31b; a track that never played: step 0).
+	// seq-core E1: each track keeps its anchor, so no position is computed here (ParameterTrack:resume)
 	resumeParameterTracks {|held|
-		var any = false, at = main.clock.nextTimeOnGrid(main.sequencer.timeSignature.beats);
+		var any = false;
 		// R31d: a track already playing again (seq'd while panicked) is left as it is
-		parameterTracks.do({|p| if( held.includes(p) and: { p.playing != true } ) { p.play(p.positionAt(at)); any = true } });
+		parameterTracks.do({|p| if( held.includes(p) and: { p.playing != true } ) { p.resume; any = true } });
 		if( any ) { playing = true };
 	}
 
