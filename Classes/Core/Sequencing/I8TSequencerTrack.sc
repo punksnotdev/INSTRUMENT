@@ -160,6 +160,12 @@ SequencerTrack
 		});
 	}
 
+	// Sequencer:panic (R10): hold every parameter track (anchors and pending changes kept for resume)
+	hold {
+		parameterTracks.do({|p| p.hold });
+		^playing = false;
+	}
+
 	// Sequencer:resume -- play the parameter tracks in `held` (an IdentitySet) on the next bar line,
 	// at the position each would be at had it kept playing (R31b; a track that never played: step 0).
 	// seq-core E1: each track keeps its anchor, so no position is computed here (ParameterTrack:resume)

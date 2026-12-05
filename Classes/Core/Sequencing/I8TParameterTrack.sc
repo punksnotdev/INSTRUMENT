@@ -1,5 +1,6 @@
 ParameterTrack
 {
+	classvar serials = 0;
 
 	var track;
 	var <>name;
@@ -8,10 +9,20 @@ ParameterTrack
 	var <sequence;
 	var <patternEvents;
 
-	var <playing;
+	// seq-core E2: a request (play, stop, go, speed, a re-seq) only changes this state; the
+	// sequencer's I8TTimeline (I8TTimeline.sc) fires the events at their times
+	var <state = \stopped;   // \stopped, \playing or \held (by a panic, Sequencer:panic)
+	var <serial;             // creation order: the order of tracks within one instant (D8)
+	var silent = true;       // playing, but nothing to play (no data, or a cycle that cannot play)
+	var located = false;     // the cursor points into the adopted layout (events from it may have fired)
+	var pendingAt;           // the beat a pending change is aimed at (stamped when asked, I8), or nil
+	var pendingMode;         // \start (anchor = at - offset), \resume (anchor kept), \restart (adopt, anchor = at)
+	var pendingOffset;       // \start: the go offset
+	var startedAt;           // the beat of the last start applied, until the track fires an event
+	var soundingName, sounding;   // isSounding, cached for `name`
 
 	var <>repeats;
-	var speed;          // the speed the play routine runs at
+	var speed;          // the speed in force since the anchor
 	var pendingSpeed;   // R16: a speed set while playing, adopted on the next bar line
 	var currentSpeed;
 	var <>beats;
@@ -24,9 +35,11 @@ ParameterTrack
 
 	var currentPlayingKey;
 
-	var routine;
-
-	var <>pendingRestart;
+	// Compatibility: TestI8TApiFixes:32 and crashHarness.scd:84/347 read slotAt(\routine) and call a
+	// track alive when it is not nil and its state is not 6. Since E2 a track has no routine: the slot
+	// holds a Routine that is never played (standIn) while the track plays and has something to
+	// play, nil otherwise.
+	var routine, standIn;
 
 	// seq-core E1 (plan PLAN-i8t-sequencer-core-2026-11-21 §2.2): the adopted sequence as arrays, the
 	// anchor and a cursor. Position is a function of the clock beat b, nothing accumulates:
@@ -36,13 +49,12 @@ ParameterTrack
 	var events;         // the events, in position order
 	var <cycle;         // cycle length in pattern beats, snapped (see *snapCycle)
 	var cursorC = 0, cursorJ = 0;   // the next event to fire: cycle, index
-	var routineStarted = false;     // the play routine has located its cursor (it may have fired events)
-	var resumeFloor;    // the time of the first event not yet fired when a play routine last ended (prEndRoutine)
+	var resumeFloor;    // resume's lower bound: just after the last event the track fired (prFireNext)
 
 	var <>shuffle;
 	var <>shuffleGrid;
 
-	// distinct error messages already warned about by the play routine
+	// distinct error messages already warned about by the track
 	var <triggerErrors;
 	var triggerErrorsFullBar;   // bar of the last "too many distinct errors" warning
 
@@ -54,6 +66,7 @@ ParameterTrack
 		track = track_;
 		name = name_;
 		main = main_;
+		serials = serials + 1; serial = serials;
 
 		repeats = track.repeats;
 		speed = track.speed;
@@ -70,97 +83,73 @@ ParameterTrack
 
 	}
 
+	// \trigger, \note, \degree, \chord, with or without @n: the notes of an instant (phase 4); any other
+	// parameter is a parameter step (phase 3), heard by the notes of its beat (R42)
+	*isSoundingName {|n|
+		^#[\trigger, \note, \degree, \chord].includes(n.asString.split($@).first.asSymbol)
+	}
+	isSounding {
+		if(soundingName !== name) { soundingName = name; sounding = this.class.isSoundingName(name) };
+		^sounding
+	}
+
+	playing { ^state == \playing }
+	// R16: a re-seq or speed change waiting for its bar line
+	pendingRestart { ^pendingMode == \restart }
+
+	timeline { ^main.sequencer.timeline }
+
 	// position: start at this pattern time (go). keepAnchor: resume (R31b) with the stored anchor,
 	// as if the track had kept playing. Otherwise the start (the bar line, or now) is step 0.
+	// quantize: 0 = start now, else on the first multiple of it at or after now (default: the bar).
+	// A start on a later beat is a pending change aimed at that beat (I8).
 	play {|position, quantize, keepAnchor = false|
+		var now, start, mode, landAt, landMode, landOffset;
 
-		// already running and no position asked for: keep it sounding and restart
-		// it from step 0 exactly on the next bar line (no gap until the bar, and a
-		// track that was off the bar grid, e.g. after a mid-bar go, is back on it)
-		if(position.isNil and: { routine.notNil } and: { routine.state != 6 }) {
-			playing = true;
-			pendingRestart = true;
-			^playing
+		// already playing and no position asked for: keep it sounding and restart it from step 0
+		// on the next bar line (no gap until the bar, and a track that was off the bar grid, e.g.
+		// after a mid-bar go, is back on it)
+		if(position.isNil and: { state == \playing } and: { silent.not }) {
+			this.prRequestRestart;
+			^true
 		};
 
-		playing = true;
+		// D3 (plan §8, R56; E1 review MED1): a change that was pending at the panic lands, on
+		// resume, as if it had: on the bar it was aimed at
+		if(keepAnchor and: { pendingAt.notNil } and: { pendingMode != \resume }) {
+			landAt = pendingAt; landMode = pendingMode; landOffset = pendingOffset;
+		};
+
+		located = false;
+		this.prClearPending;
+		state = \playing;
 		quantize = quantize ? main.sequencer.timeSignature.beats;
 
-		// Stop existing routine if any (recording what it fired: E1 review LOW1, 12-05)
-		this.prEndRoutine;
-
 		// Don't start if no sequence data
-		if(this.adoptSequenceInfo.not) { ^playing };
+		if(this.adoptSequenceInfo.not) { this.prSetSilent(true); ^true };
+		if(landAt.notNil) {
+			// (resumeFloor needs no change: every event fired was fired before the panic, before landAt)
+			anchor = if(landMode == \start, { landAt - this.snapOffset(landOffset ? 0) }, { landAt });
+		};
 		if(keepAnchor and: { anchor.isNil }) { keepAnchor = false };
+		mode = if(keepAnchor, \resume, \start);
 
-		// The routine is only a driver: it computes the next event's time from the anchor, waits
-		// the difference to now (stopping at bar lines for a pending restart), and fires. No wait
-		// is added to another, so there is no drift (F3 M3).
-		routineStarted = false;
-		routine = Routine({
-			var start, next, triggerError, bar, lo;
-
-			// B1: an anchor is the grid beat it stands for, never a float clock read. Started on
-			// the bar grid (quantize > 0: play, resume, go at a bar line) the start is that bar;
-			// go(t, now: true) (quantize 0) starts at the caller's logical beat. anchor = start - t.
-			start = this.gridBeat(thisThread.beats, quantize);
-			if(keepAnchor.not) { anchor = start - this.snapOffset(position ? 0) };
-			if(keepAnchor) {
-				// E1 review BLOCKER (resume only): the anchor may carry its caller's drift (a go(t)
-				// from a user Routine with relative waits: -1.16e-6 after 5000 x 0.1.wait at 1e6),
-				// so the step meant for this bar can lie a hair before it. An event up to
-				// *resumeLateWindow before the bar is due and plays on the bar, but never one before
-				// resumeFloor: every path that ends a play routine that fired events
-				// (stop, a play that replaces it, and the routine ending itself) records there the
-				// time of its first unfired event (prEndRoutine), and a routine that never started
-				// fired nothing. So the window only reaches events no routine has played: it cannot
-				// double a step. The floor also bounds locate's own 1e-6 tolerance (a step 5e-7
-				// before the bar that played before the stop is not played again), and a floor
-				// past the bar starts the cursor at the floor's event.
-				lo = start - this.class.resumeLateWindow;
-				if(resumeFloor.notNil) { lo = max(lo, resumeFloor - 1e-9) };
-				if(lo > start) { this.locate(lo, 0) } { this.locate(start, start - lo) };
-			} {
-				this.locate(start);
-			};
-			routineStarted = true;
-			loop {
-				// the track speed may have changed since the cycle was adopted
-				if(this.isPlayableCycle(cycle).not) {
-					this.warnUnplayableCycle(cycle);
-					this.prEndRoutine(false);
-					nil.alwaysYield;
-				};
-				next = this.timeOf(cursorC, cursorJ);
-				if(this.waitUntil(next)) {
-					// a pending restart (re-seq, speed change) on a bar line: the new sequence
-					// starts there from step 0. The bar is the grid value, not the float read.
-					bar = this.gridBeat(thisThread.beats, main.sequencer.timeSignature.beats);
-					if(this.adoptSequenceInfo.not) {
-						// nothing at or after the bar fired (adopt may have changed the speed,
-						// so the cursor's time no longer means what it did)
-						resumeFloor = bar;
-						routineStarted = false;
-						routine = nil;
-						nil.alwaysYield;
-					};
-					anchor = bar;
-					this.locate(bar);
-				} {
-					next = events[cursorJ];
-					cursorJ = cursorJ + 1;
-					if(cursorJ >= pos.size) { cursorJ = 0; cursorC = cursorC + 1 };
-					triggerError = this.triggerBundled(next);
-					if(triggerError.notNil) { this.reportTriggerError(triggerError) };
-					// the trigger ran on the guard's routine: if it replaced (go, play)
-					// or stopped this track's routine, this one is no longer the
-					// track's play routine and ends here
-					if(routine !== thisThread) { nil.alwaysYield };
-				};
-			};
-		}).play(main.clock, quant: quantize);
-
-		^playing;
+		// B1: an anchor is the grid beat it stands for, never a float clock read. On the bar grid
+		// (quantize > 0: play, resume, go at a bar line) the start is that grid beat; go(t, now: true)
+		// (quantize 0) starts at the caller's logical beat. anchor = start - t.
+		now = this.timeline.now;
+		start = case
+			{ quantize <= 0 } { now }
+			{ quantize == main.sequencer.timeSignature.beats } { this.timeline.meter.barAtOrAfter(now) }
+			{ true } { (now / quantize).ceil * quantize };
+		this.prSetSilent(false);
+		if(start <= now, {
+			this.prApplyStart(start, mode, position);
+		}, {
+			pendingAt = start; pendingMode = mode; pendingOffset = position;
+		});
+		if(silent.not) { this.timeline.add(this) };
+		^true
 	}
 
 	// R31b (SequencerTrack:resumeParameterTracks): restart on the next bar line at the position
@@ -172,6 +161,136 @@ ParameterTrack
 	// Far above a drifted caller's error (about 1e-6 at beat 1e6), far below a step (1e-4 beats is
 	// 50 microseconds at 120 BPM)
 	*resumeLateWindow { ^1e-4 }
+
+	// a re-seq or speed change while playing: adopt it on the target bar, from step 0 (R16). A start
+	// still pending on its bar line becomes this restart (the restart adopts there and anchors there).
+	prRequestRestart {
+		var target = this.timeline.targetBar;
+		// asked at the very beat the track started, before it played anything there (seq then
+		// .speed(6) in one go): the change applies to that start, as a routine waiting for the bar did
+		if(located and: { startedAt.notNil } and: { (startedAt - this.timeline.now).abs < I8TTimeline.eps }) { target = startedAt };
+		pendingAt = if(pendingAt.isNil, { target }, { min(pendingAt, target) });
+		pendingMode = \restart; pendingOffset = nil;
+		this.timeline.changed(this);
+	}
+
+	// setTimeSignature (I8TTimeline:reaim): a pending restart moves to the new target bar
+	prReaim {|target| if(pendingMode == \restart) { pendingAt = target } }
+
+	prClearPending { pendingAt = nil; pendingMode = nil; pendingOffset = nil }
+
+	prSetSilent {|bool|
+		silent = bool;
+		if(bool) { located = false; if(main.notNil) { this.timeline.remove(this) } };
+		this.prUpdateStandIn;
+	}
+
+	prUpdateStandIn {
+		routine = if((state == \playing) and: { silent.not }, {
+			if(standIn.isNil or: { standIn.state == 6 }) { standIn = Routine({}) };
+			standIn
+		}, { nil });
+	}
+
+	// the clock beat of the next thing this track does (a pending change or its next event), or nil
+	nextTime {
+		var n;
+		if(state != \playing) { ^nil };
+		if(pendingAt.notNil and: { pendingMode != \restart }) { ^pendingAt };
+		if(silent.not and: { located }) { n = this.timeOf(cursorC, cursorJ) };
+		if(pendingAt.notNil and: { n.isNil or: { pendingAt < n } }) { ^pendingAt };
+		^n
+	}
+
+	// phase 3 (I8TTimeline): adopt the pending change if it is aimed at t. Answers whether it did.
+	prAdoptDue {|t|
+		if((state != \playing) or: { pendingAt.isNil } or: { pendingAt > (t + I8TTimeline.eps) }) { ^false };
+		this.prApplyPending;
+		^true
+	}
+
+	prApplyPending {
+		var at = pendingAt, mode = pendingMode, offset = pendingOffset;
+		this.prClearPending;
+		// a re-seq or speed change lands: the new sequence starts here from step 0 (R16)
+		if((mode == \restart) and: { this.adoptSequenceInfo.not }) {
+			// (resumeFloor stays just after the last event fired, before the bar: S30c)
+			this.prSetSilent(true);
+			^this
+		};
+		this.prApplyStart(at, mode, offset);
+	}
+
+	// the track starts at beat `at`: set the anchor by mode, then point the cursor there
+	prApplyStart {|at, mode, offset|
+		var lo;
+		switch(mode,
+			\start, { anchor = at - this.snapOffset(offset ? 0) },
+			\restart, { anchor = at },
+			\resume, { if(anchor.isNil) { anchor = at } }
+		);
+		// the track speed may have changed since the cycle was adopted
+		if(this.isPlayableCycle(cycle).not) {
+			this.warnUnplayableCycle(cycle);
+			this.prSetSilent(true);
+			^this
+		};
+		if(mode == \resume, {
+			// E1 review BLOCKER (resume only, R60): the anchor may carry its caller's drift (a go(t)
+			// from a user Routine with relative waits: -1.16e-6 after 5000 x 0.1.wait at 1e6), so the
+			// step meant for this bar can lie a hair before it. An event up to *resumeLateWindow
+			// before the bar is due and plays on the bar, but never one at or before the last event
+			// the track fired (resumeFloor is just after it, prFireNext), so the window only reaches
+			// events that never played: it cannot double a step (E1 review LOW1). The floor also
+			// bounds locate's own 1e-6 tolerance. It is a time, not a cursor: every event at or after
+			// the resume bar comes after the stop and cannot have fired, whatever changed during the
+			// panic (speed, clock, group speed, shuffle, a re-seq: item A review MED, P9 K). A floor
+			// past the bar (an event fired a hair after it) starts the cursor after that event.
+			lo = at - this.class.resumeLateWindow;
+			if(resumeFloor.notNil) { lo = max(lo, resumeFloor) };
+			if(lo > at) { this.locate(lo, 0) } { this.locate(at, at - lo) };
+		}, {
+			this.locate(at);
+		});
+		located = true;
+		startedAt = at;
+		this.prSetSilent(false);
+	}
+
+	// phases 3 and 4 (I8TTimeline): fire every event due at t (within eps, or earlier), in order. A
+	// trigger may stop, move or restart this track: each step re-reads the state. (A pending change
+	// within eps of an instant was already adopted in phase 3, prAdoptDue: on its bar line the new
+	// sequence plays, not the old one's step a hair before it, S29a.) Answers whether it did anything.
+	prFireDue {|t|
+		var n, did = false;
+		while { (n = this.nextTime).notNil and: { n <= (t + I8TTimeline.eps) } } {
+			did = true;
+			if(pendingAt.notNil and: { pendingAt <= n }, { this.prApplyPending }, { this.prFireNext });
+		};
+		^did
+	}
+
+	// fire the cursor's event and move the cursor on. (E7, the playhead hook, goes here: the cycle
+	// and slot are cursorC/cursorJ before the move, the bundle time tag is the instant's T + latency.)
+	prFireNext {
+		var event = events[cursorJ], triggerError, t = this.timeOf(cursorC, cursorJ);
+		// resume's lower bound: this event has played
+		if(t.isNaN.not and: { t.abs != inf }) { resumeFloor = t + 1e-9 };
+		startedAt = nil;
+		cursorJ = cursorJ + 1;
+		if(cursorJ >= pos.size) { cursorJ = 0; cursorC = cursorC + 1 };
+		triggerError = this.triggerBundled(event);
+		if(triggerError.notNil) { this.reportTriggerError(triggerError) };
+	}
+
+	// Cmd-. (Sequencer:panic): a playing track is held. The anchor is kept (R31b resume), and so is a
+	// pending change (D3: resume lands it on the bar it was aimed at).
+	hold {
+		located = false;
+		if(state == \playing) { state = \held };
+		this.prUpdateStandIn;
+		if(main.notNil) { this.timeline.remove(this) };
+	}
 
 	// ---- E1 arithmetic (no clock; FA-4 tests it alone)
 
@@ -227,10 +346,9 @@ ParameterTrack
 		^t
 	}
 
-	// Warn once per distinct error message (the routine would otherwise warn on every event).
 	// Run the instrument's trigger for one event and send what it sent as one bundle at
 	// server.latency: what server.makeBundle(latency, { trigger }) sends, made safe for the
-	// play routine. Returns the error, or nil.
+	// timeline's callback. Returns the error, or nil.
 	// - The trigger runs under I8TGuard, not try: sclang 3.13's try leaks stack slots for
 	//   errors thrown with operands pending and crashes sclang after ~100 of them
 	//   (upstream #232). A trigger that throws sends nothing for that event (as
@@ -240,7 +358,7 @@ ParameterTrack
 	// - server.addr is always restored afterwards, so a trigger stopped inside its own
 	//   server.bind cannot leave the server bundling and swallow every later send.
 	// - A server.sync inside the trigger would make closing the bundle wait for /synced in
-	//   the play routine (and leave server.addr bundling while it waits): the bundle's
+	//   the timeline's callback (and leave server.addr bundling while it waits): the bundle's
 	//   messages are sent without the sync instead, and it is reported.
 	triggerBundled {|event|
 		var server = main.server, realAddr, bundleAddr, bundle, error, synced;
@@ -272,6 +390,7 @@ ParameterTrack
 		^error
 	}
 
+	// Warn once per distinct error message (the track would otherwise warn on every event).
 	// At most 16 distinct messages are stored (bounded over a long set); once full,
 	// new messages are not stored and are warned at most once per bar.
 	reportTriggerError {|error|
@@ -284,7 +403,7 @@ ParameterTrack
 			("ParameterTrack %.%: trigger failed, event skipped (further identical errors are not reported): %"
 				.format(track.name, name, message)).warn;
 		} {
-			bar = (thisThread.beats / main.sequencer.timeSignature.beats).floor;
+			bar = (this.timeline.now / main.sequencer.timeSignature.beats).floor;
 			if(triggerErrorsFullBar != bar) {
 				triggerErrorsFullBar = bar;
 				("ParameterTrack %.%: trigger failed, event skipped (too many distinct errors, reporting at most once per bar): %"
@@ -293,17 +412,17 @@ ParameterTrack
 		};
 	}
 
-	// R16: a speed change while the play routine runs applies on the next bar line, from step 0
-	// (through pendingRestart, like a pattern change); otherwise at once.
+	// R16: a speed change while the track plays applies on the next bar line, from step 0
+	// (a pending restart, like a pattern change); otherwise at once.
 	// R31c: speed returns the speed playing now; pendingSpeed returns the latest speed asked for
 	// (the pending one until the bar line, else the current one), so relative changes
 	// (group speed: pendingSpeed * ratio) compose within a bar.
 	speed { ^speed }
 	pendingSpeed { ^pendingSpeed ? speed }
 	speed_ {|newSpeed|
-		if( routine.notNil and: { routine.state != 6 }, {
+		if( (state == \playing) and: { silent.not }, {
 			pendingSpeed = newSpeed;
-			pendingRestart = true;
+			this.prRequestRestart;
 		}, {
 			speed = newSpeed;
 			pendingSpeed = nil;
@@ -313,7 +432,6 @@ ParameterTrack
 	// Take over the latest sequence data (and a pending speed) for playback.
 	// Returns false when there is nothing playable.
 	adoptSequenceInfo {
-		pendingRestart = false;
 		if(pendingSpeed.notNil) { speed = pendingSpeed; pendingSpeed = nil };
 		if(newSequenceInfo.isNil) { ^false };
 		if(newSequenceInfo.size == 0) { ^false };
@@ -327,7 +445,7 @@ ParameterTrack
 	}
 
 	// A cycle shorter than 1e-3 beats (after speed) or not finite would make the
-	// play routine spin forever without letting the clock advance.
+	// timeline spin forever without letting the clock advance.
 	isPlayableCycle {|duration|
 		var beats;
 		if(duration.isNumber.not or: { speed.isNumber.not }) { ^false };
@@ -345,67 +463,22 @@ ParameterTrack
 		^(duration.isNumber and: { duration.isNaN.not } and: { duration != inf } and: { duration >= 0 })
 	}
 
-	// Wait until clock beat `target` (must be called from the play routine), stepping through
-	// bar lines. Returns true as soon as a bar line is reached with a pending restart, so the new
-	// sequence starts exactly on the bar; false at the target (or at once if it is past).
-	waitUntil {|target|
-		var barLength = main.sequencer.timeSignature.beats;
-		var tolerance = 1e-6;
-		var now, nextBar;
-
-		loop {
-			now = thisThread.beats;
-			if((pendingRestart == true) && (((now / barLength).round * barLength - now).abs < tolerance)) {
-				^true
-			};
-			if(now >= (target - tolerance)) { ^false };
-			nextBar = (((now + tolerance) / barLength).floor + 1) * barLength;
-			(min(target, nextBar) - now).wait;
-		};
-	}
-
-	// B1: the grid beat `beats` stands for: the nearest multiple of `grid` (whole grid steps x grid)
-	// when within 1e-6 of it (the bar-line tolerance of waitUntil), else `beats` unchanged
-	// (grid 0 = no grid: go(t, now: true) from an arbitrary function)
-	gridBeat {|beats, grid|
-		var n;
-		if(grid.isNil or: { grid <= 0 }) { ^beats };
-		n = (beats / grid).round;
-		^if((n * grid - beats).abs < 1e-6, { n * grid }, { beats })
-	}
-
 	stop {|position|
-		playing = false;
-		this.prEndRoutine;
-		^playing;
-	}
-
-	// End the play routine (stop it unless it is ending itself) and record resume's lower bound:
-	// every event it fired is before the cursor's event. A routine that never started fired
-	// nothing, and an earlier floor still holds. Every path that ends or replaces a play routine
-	// comes here (stop, go through stop, play, the routine's unplayable-cycle exit) or sets the
-	// floor itself (the routine's bar-line exit when adopting fails: re-seq to empty, clear).
-	prEndRoutine {|stopIt = true|
-		var t;
-		if(routine.isNil) { ^this };
-		if(routineStarted and: { anchor.notNil } and: { pos.notNil } and: { pos.size > 0 }) {
-			t = this.timeOf(cursorC, cursorJ);
-			// (an unplayable speed can make it inf or nan: then the earlier floor holds)
-			if(t.isNaN.not and: { t.abs != inf }) { resumeFloor = t };
-		};
-		routineStarted = false;
-		if(stopIt) { routine.stop };
-		routine = nil;
+		located = false;
+		state = \stopped;
+		this.prClearPending;
+		this.prUpdateStandIn;
+		if(main.notNil) { this.timeline.remove(this) };
+		^false;
 	}
 
 	go {|time|
 		if(time.isNil) { time = 0 };
 		beats = time;
-		if(playing == true) {
-			// Restart routine at new position: now, or on the coming bar line when called
-			// from a Sequencer:atNextBar function (which runs just before the bar, R9)
-			this.stop;
-			playing = true;
+		if(state == \playing) {
+			// restart at the new position (play records what the track fired): now, or on the
+			// coming bar line when called from a Sequencer:atNextBar function (which runs just
+			// before the bar, R9)
 			this.play(time, if( main.sequencer.inBarLead == true, { main.sequencer.timeSignature.beats }, { 0 }));
 		};
 	}
@@ -798,12 +871,11 @@ ParameterTrack
 				.format(track.name, name, skippedEvents)).warn;
 		};
 
-		// If currently playing, the routine swaps to the new data on the
-		// next bar line (see waitUntil). If playing but idle (no data
-		// before) or its routine died, start it now, quantized to the bar.
-		// (state 6 = done; a routine still waiting for its first bar is state 0)
-		if(playing == true) {
-			if(routine.isNil or: { routine.state == 6 }, { this.play }, { pendingRestart = true });
+		// If currently playing, the track swaps to the new data on the next bar line (a pending
+		// restart). If playing but silent (no data before, or a cycle that could not play), start it
+		// now, quantized to the bar.
+		if(state == \playing) {
+			if(silent, { this.play }, { this.prRequestRestart });
 		};
 
 	}

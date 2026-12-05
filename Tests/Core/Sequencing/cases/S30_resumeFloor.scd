@@ -32,9 +32,10 @@ var l = List.new;
 [0, 1000000].do {|base|
 	// S30a (review probe P8 B): '4' plays at 12 - 5e-5; the instrument's play(2) at 12 - 4e-5 replaces
 	// the routine (the new one waits for bar 12); panic 12 - 3e-5; resume 12 - 2e-5 -> bar 12.
-	// 9cbbcff: 11.99995:4 12:4. (Which steps follow the '4' is D3's business, E2: not pinned here.)
+	// 9cbbcff: 11.99995:4 12:4. Since E2 (D3) the play(2) pending at the panic lands on 12, at
+	// position 2: '3' on 12, '4' on 13 (as without the panic); before E2 '1' followed at 13 - d.
 	[5e-5, 5e-7].do {|d|
-		l.add((name: "S30a base % '4' at 12 - %, a.play(2) replaces the routine, panic, resume on 12: '4' not played again".format(base, d),
+		l.add((name: "S30a base % '4' at 12 - %, a.play(2) replaces the routine, panic, resume on 12: '4' not played again, '3' on 12 (D3)".format(base, d),
 			beats: 20, setup: {|m|
 				newClock.(m, base); m.a = h.inst(m, \a); drifted.(m, base, d);
 				chain.(m, base, [[12 - (0.8 * d), { m.sequencer.sequencerTracks[\a].play(2) }],
@@ -42,7 +43,7 @@ var l = List.new;
 			},
 			check: {|m|
 				var f = List.new, got = rel.(m, base, 11.5, 13.5);
-				h.expect(f, playedOnce.(got, d), "events 11.5..13.5 = " ++ fmt.(got));
+				h.expect(f, same.(got, [[12 - d, 4], [12, 3], [13, 4]]), "events 11.5..13.5 = " ++ fmt.(got));
 				f }));
 	};
 	// S30b (locate's 1e-6 tolerance): '4' plays at 12 - 5e-7, panic 12 - 3e-7, resume 12 - 2e-7: the floor

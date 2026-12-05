@@ -64,27 +64,41 @@ and the routine's bar-line exit when it cannot adopt records the bar it already 
 from :138, no new read). Moved: `ParameterTrack:133 -> :138`, `:278 -> :287`, `:348 -> :357` (:106
 stays). The table rows below are for 9cbbcff + item A.
 
-## Reads that feed stored state (10 lines after E1: 9 lines with 10 reads, 1 `nextTimeOnGrid`)
+Seq-core E2 (one timeline, plan §5.2 E2 with the L12 §7.1 constraints; measured: same grep on
+i8t/seq-core 0d8e5d3 + E2, 2026-12-05 ~06:30 CST): **10 lines**: 9 lines read the beat (10 reads:
+`Sequencer:379` has two) and 1 line calls `nextTimeOnGrid`. The tracks have no routine any more: the
+sequencer's `I8TTimeline` (new file `I8TTimeline.sc`) holds one callback, armed with `schedAbs` to a
+stamped beat, and **every beat the tracks and the timeline use comes from one method,
+`I8TTimeline:now`** (`:72`): inside an instant its T (the beat the callback was armed for, a stored
+grid value), else `main.clock.beats` (the caller's logical beat when the caller runs on `main.clock`).
+`I8TTimeline:76` (`prInInstant`) compares `thisThread.beats` with T to tell "inside the running
+instant" (also under a guard routine, which carries the same logical beat) from a later caller; it
+stores nothing.
+Removed: `ParameterTrack:106` (the start read; a start is now `meter.barAtOrAfter(now)` on the bar
+grid, or `now` for `go(t, now: true)`), `:138` (the bar-line restart read; a pending change carries its
+target bar, stamped when asked), `:357` (`waitUntil`, gone with the routine). Replaced by `now`:
+`ParameterTrack:287` and `Sequencer:192` (the bar of a "too many errors" warning) and `Sequencer:307`
+(`atNextBar`'s target: `I8TTimeline:targetBar`, the meter's `barAfter(now)`, the same B1 rule as a
+track's pending change). Moved: `Sequencer:128 -> :132`, `:143 -> :147`, `:383 -> :379`, `:410 -> :408`
+(those belong to the bar and beat routines, which E3/E4 replace). The table rows below are for
+0d8e5d3 + E2.
+
+## Reads that feed stored state (6 lines after E2: 5 lines with 6 reads, 1 `nextTimeOnGrid`; plus the compare-only `I8TTimeline:76`)
 
 | Site | What it stores | Why it is safe |
 |---|---|---|
-| `Classes/Core/Sequencing/I8TParameterTrack.sc:106` | `anchor`, the clock beat of step 0 of cycle 0 (`timeOf`, `locate`, resume) | `start` is `gridBeat(read, quantize)`: with quantize > 0 (play, resume, a go at a bar line) the read is replaced by whole bars x bar length when within 1e-6 of one. The anchor is `start - snapOffset(t)` (an offset a rounding error, 1e-9, from a step is that step's exact position, S24e). With quantize 0 (`go(t)` outside a bar lead) `gridBeat` returns the read unchanged: the anchor is the caller's logical beat minus `t`. A caller that is another track's trigger now has an exact event time (no drift since E1); an arbitrary user Routine's beat is taken as it is (its drift is why resume takes an event up to 1e-4 beats before the bar as due, `resumeLateWindow`, E1 review BLOCKER). Resume (`keepAnchor`) does not write the anchor at all. Pinned by S29b (mutant M6). |
-| `Classes/Core/Sequencing/I8TParameterTrack.sc:138` | `anchor` after a bar-line restart (re-seq, speed change) | `gridBeat(..., timeSignature.beats)`. `waitUntil` only returns true within 1e-6 of a bar line, so this is always that bar (S23; S29a pins the snap, mutant M6). |
-| `Classes/Core/Sequencing/I8TParameterTrack.sc:287` | `triggerErrorsFullBar`, the bar of the last "too many errors" warning | `.floor` of beat / bar, an integer. At worst one extra or one missing warning at a bar edge. |
-| `Classes/Core/Sequencing/I8TSequencer.sc:128` | `lastTick`, the beat of the beat routine's last tick | `.round`. The beat routine plays at quant 1 and waits `1`, so it always stands for a whole beat. |
-| `Classes/Core/Sequencing/I8TSequencer.sc:192` | `functionErrorsFullBar[function]`, as ParameterTrack:287 | Same as ParameterTrack:287. |
-| `Classes/Core/Sequencing/I8TSequencer.sc:307` | the bar an `atNextBar` entry aims at (`entry[\bar]`, then `\due`) | `prBarAfter` (:329) returns whole bars x bar length (with the 1e-6 rule), so the stored value is on the grid. The read itself is not kept. |
-| `Classes/Core/Sequencing/I8TSequencer.sc:383` (2 reads) | `panicNextTick`, the tick the beat routine would have run next | `lastTick + 1` (an integer, see :128) or `clock.beats.ceil` (an integer). The raw read is only compared (`< 1`). |
-| `Classes/Core/Sequencing/I8TSequencer.sc:410` (`nextTimeOnGrid(1)`) | `beats`, the beat counter, plus the ticks missed while panicked | `nextTimeOnGrid` returns a whole beat. The difference is `.round.asInteger`. |
+| `Classes/Core/Sequencing/I8TTimeline.sc:72` (`now`) | Through its callers: a track's `anchor` (`ParameterTrack:play` for `go(t, now: true)`, quantize 0: `anchor = now - t`), a pending change's target bar (`meter.barAfter(now)`, `meter.barAtOrAfter(now)`), the bar of a warning, and the beat the timeline arms for (`armFor`, never before now) | Inside an instant it returns T, a stamped beat (an event time computed from the anchor, or a bar from the meter), never a clock read. Outside one, a bar target goes through the meter (whole bars x bar length: on the grid whatever the read was). Only the quantize-0 anchor keeps the read as it is: the caller's logical beat (exact when the caller is another track's trigger, since E1; a user Routine's drift is why resume takes an event up to 1e-4 beats before the bar as due, `resumeLateWindow`, R60). |
+| `Classes/Core/Sequencing/I8TSequencer.sc:132` | `lastTick`, the beat of the beat routine's last tick | `.round`. The beat routine plays at quant 1 and waits `1`, so it always stands for a whole beat. |
+| `Classes/Core/Sequencing/I8TSequencer.sc:379` (2 reads) | `panicNextTick`, the tick the beat routine would have run next | `lastTick + 1` (an integer, see :132) or `clock.beats.ceil` (an integer). The raw read is only compared (`< 1`). |
+| `Classes/Core/Sequencing/I8TSequencer.sc:408` (`nextTimeOnGrid(1)`) | `beats`, the beat counter, plus the ticks missed while panicked | `nextTimeOnGrid` returns a whole beat. The difference is `.round.asInteger`. |
 | `Classes/Harmony/I8THarmonyLive.sc:89` | `curBeats`, the beat of the last vertical chosen | Raw float, but only compared with a 0.001-beat tolerance ("has the logical time moved on"). No position is derived from it. |
 | `Extensions/Looper/I8TLooper.sc:160` | `lastDuration`, the beat a recording started | Raw `TempoClock.default` beat. It is used at :124 (stopRecording) and :166 (Cmd-. frees the rec synth), each time as end minus start over tempo: a buffer length in seconds, where millisecond precision is enough. It reads `TempoClock.default`, not `main.clock` (Looper tempo-follow is open, audit Q6). |
 
-## Local reads (4 lines after E1)
+## Local reads (3 lines after E2)
 
 | Site | What it computes | Why it is safe |
 |---|---|---|
-| `Classes/Core/Sequencing/I8TParameterTrack.sc:357` | `now` inside the `waitUntil` loop: the bar-line test and the next wait to an absolute target (`timeOf`) | Compared with a 1e-6 tolerance. The wait is `min(target, nextBar) - now`, so the routine wakes at the target itself (`now + (target - now)` is exact for nearby doubles), and nothing carries to the next event. |
-| `Classes/Core/Sequencing/I8TSequencer.sc:143` | `waitToNextBar`: the bar routine's wait to the next bar line | `+ 1e-6` before `floor`, so a read a hair before a bar does not wait a whole bar. |
+| `Classes/Core/Sequencing/I8TSequencer.sc:147` | `waitToNextBar`: the bar routine's wait to the next bar line | `+ 1e-6` before `floor`, so a read a hair before a bar does not wait a whole bar. |
 | `Extensions/Looper/I8TLooper.sc:124` | `recDuration`, the recording length | See :160. |
 | `Extensions/Looper/I8TLooper.sc:166` | `durations[nextLayer]` when Cmd-. frees the rec synth (its `onFree`): the length recorded up to then | Same as :124: end minus the :160 start over tempo, a buffer length in seconds, where millisecond precision is enough. Also `TempoClock.default`, not `main.clock`. |
 
@@ -92,7 +106,8 @@ stays). The table rows below are for 9cbbcff + item A.
 
 New code that keeps a beat for later (an origin, an anchor, a "started at") keeps the grid beat it
 stands for when it has one: snap it (`ParameterTrack:gridBeat`, `.round` for whole beats) or take
-it from the grid (`nextTimeOnGrid`, `prBarAfter`).
+it from the grid (`nextTimeOnGrid`, the meter's `barAfter`/`barAtOrAfter`). In the sequencer core,
+read the beat through `I8TTimeline:now` only (L12 §5.2 rule (a)).
 
 ## Known limit: stored-origin drift (before E1)
 
