@@ -421,6 +421,9 @@ I8TMain : Event
 			nodes.do({|n| n.free; });
 			nodes.clear;
 		}, {
+			// chores (d): its voices ('pad.1', ...) leave the session with it, as on a replace (C4):
+			// each stopped once, node and track gone (main kept them in nodes: i.play played them)
+			this.prDropVoicesOf(node);
 			if( node.isKindOf(Sequenceable), {
 				sequencer.unregisterInstrument(node);
 				node.free;
@@ -1198,8 +1201,10 @@ I8TMain : Event
 		if( playing == true ) { item.play };
 	}
 
-	// true when a group dropped this node when it was re-evaluated
+	// true when a group dropped this node when it was re-evaluated. chores (d): a voice is out
+	// while its parent is ('g_c.1' with g_c), so i.play / restore don't restart it on its own
 	prRemovedGroupMember {|node|
+		if( node.isKindOf(I8TSynthVoice) ) { node = node.parent };
 		^groups.notNil and: {
 			groups.values.any {|g|
 				g.isKindOf(InstrumentGroup) and: { g.removedKeys.notNil } and: {

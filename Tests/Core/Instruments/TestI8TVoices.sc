@@ -1143,6 +1143,166 @@ TestI8TVoices : UnitTest {
 		this.assertEquals(got, this.class.untouchedReplaceGolden, "replace without voices: as on main");
 	}
 
+	// ---------------------------------------------------------------- chores (d)
+	// chores (d): i.free(i.pad) drops pad's voices with it, as C4 does on a replace. On main
+	// (48a1efb) 'pad.1', 'pad.2' stayed in the nodes with their tracks, and i.play played them
+	// again (measured 12-05, fake server). Each voice is stopped once (a mono voice: one gate-0).
+	test_d_freeDropsVoices {
+		var p = this.newPlayer(TestI8TSynthPlayerFixes.gated), key = p.name, v1, v2, id, err;
+		p.voices = 3;
+		v1 = p.voice(1); v2 = p.voice(2);
+		v1.note("0 2 4 5");
+		main.play;
+		v2.mode = \mono;
+		v2.trigger(\note, this.noteEvent(7)); this.goLast;
+		id = v2.synth.nodeID;
+		this.waitBars(1);
+		this.assert(this.gateNews.size > 0, "(setup) the voices sound (% notes)".format(this.gateNews.size));
+		I8TTestTrapAddr.resetLog;
+		err = this.threw { main.free(p) };
+		this.assert(err.isNil, "i.free(i.pad) does not throw (%)".format(err.tryPerform(\errorString)));
+		this.assert(main.nodes[key].isNil and: { main.sequencer.sequencerTracks[key].isNil }, "pad's node and track are gone, as on main");
+		this.assertEquals(this.dotKeys(p), [[], []], "no 'pad.*' node or track left");
+		this.assert(main.nodes.values.includes(v1).not and: { main.nodes.values.includes(v2).not }, "i.play can't reach the voices");
+		this.assert(v1.playing != true and: { v2.playing != true }, "the voices are stopped");
+		this.assertEquals(I8TTestTrapAddr.gateOffs.count {|e| e[2][1] == id }, 1, "the mono voice's synth gets one gate-0");
+		this.assertEquals(p.voices, 1, "pad keeps no voice");
+		main.stop; I8TTestTrapAddr.resetLog; main.play;
+		this.waitBars(2);
+		this.assertEquals(this.gateNews.size, 0, "no /s_new from a voice after the free and i.play");
+		main.stop;
+	}
+
+	// a group under a fresh key with 3 members; member 2 gets voices = 2 and voice 1 a pattern.
+	// Returns [key, group, member 2, its voice 1]
+	dGroupWithVoices {
+		var key, g, m, v;
+		keyCount = keyCount + 1; key = ("v" ++ keyCount).asSymbol; created = created.add(key);
+		main.put(key, [TestI8TSynthPlayerFixes.gated, TestI8TSynthPlayerFixes.gated, TestI8TSynthPlayerFixes.gated]);
+		g = main.groups[key];
+		m = g.dictionary[2];
+		m.voices = 2;
+		v = m.voice(1);
+		v.note("0 2 4 5");
+		^[key, g, m, v]
+	}
+
+	// chores (d): a group update that leaves a member out keeps it in the nodes, stopped and
+	// marked removed, so it comes back with its patterns (main). Its voices follow it: they stay
+	// with it, stopped, i.play does not restart them while it is out, and they play again when it
+	// is put back. On main (48a1efb) i.play restarted 'g_2.1' while g_2 stayed stopped (measured).
+	test_d_groupUpdateLeftOutVoicesStayStopped {
+		var key, g, m, v, err, trackOf;
+		#key, g, m, v = this.dGroupWithVoices;
+		trackOf = {|n| main.sequencer.sequencerTracks[n.name] };
+		main.play;
+		this.waitBars(1);
+		this.assert(this.gateNews.size > 0, "(setup) the voice sounds (% notes)".format(this.gateNews.size));
+		err = this.threw { main.put(key, [TestI8TSynthPlayerFixes.gated, TestI8TSynthPlayerFixes.gated]) };
+		this.assert(err.isNil, "i.g = [a, b] does not throw (%)".format(err.tryPerform(\errorString)));
+		this.assert(g.removedKeys.includes(2) and: { main.nodes[m.name] === m }, "(as main) the member is marked removed and kept");
+		this.assert(main.nodes[v.name] === v and: { trackOf.(v).notNil } and: { trackOf.(v).parameterTracks[\note].notNil },
+			"its voice stays with it, with its track and pattern");
+		this.assert(trackOf.(v).playing != true, "and is stopped");
+		main.stop; I8TTestTrapAddr.resetLog; main.play;
+		this.waitBars(2);
+		this.assert(trackOf.(v).playing != true, "i.play does not restart the left-out member's voice");
+		this.assertEquals(this.gateNews.size, 0, "no /s_new from it after i.play");
+		this.assert(trackOf.(m).playing != true, "(as main) nor the member");
+		// put back: the member and its voice play again
+		main.put(key, [TestI8TSynthPlayerFixes.gated, TestI8TSynthPlayerFixes.gated, TestI8TSynthPlayerFixes.gated]);
+		this.assert(g.removedKeys.includes(2).not and: { m.voice(1) === v }, "member 2 is back, with its voice");
+		I8TTestTrapAddr.resetLog;
+		this.waitBars(2);
+		this.assert(trackOf.(v).playing == true, "the voice plays again");
+		this.assert(this.gateNews.size > 0, "and sounds (% notes)".format(this.gateNews.size));
+		main.stop;
+		// R11 back to an instrument: the members and their voices go (C4)
+		main.put(key, TestI8TSynthPlayerFixes.gated);
+		this.assert(main.nodes[v.name].isNil, "(cleanup) R11 dropped the voice");
+	}
+
+	// chores (d): i.restore after a clear taken while the voice played does not restart a voice
+	// whose member a group update left out meanwhile (named and unnamed snapshots)
+	test_d_restoreSkipsLeftOutMembersVoices {
+		var key, g, m, v, trackOf;
+		#key, g, m, v = this.dGroupWithVoices;
+		trackOf = {|n| main.sequencer.sequencerTracks[n.name] };
+		// unnamed first: a named snapshot holding the voice keeps it out of a later unnamed one
+		[nil, \dsnap].do {|name|
+			main.put(key, [TestI8TSynthPlayerFixes.gated, TestI8TSynthPlayerFixes.gated, TestI8TSynthPlayerFixes.gated]);
+			main.play;
+			this.waitBars(1);
+			this.assert(trackOf.(v).playing == true, "(setup %) the voice plays".format(name));
+			main.clear(name, true);
+			main.put(key, [TestI8TSynthPlayerFixes.gated, TestI8TSynthPlayerFixes.gated]);
+			main.restore(name, true);
+			this.assert(trackOf.(v).playing != true, "restore(%) does not restart the left-out member's voice".format(name.cs));
+			this.assert(trackOf.(m).playing != true, "(as main) nor the member (%)".format(name.cs));
+			main.stop;
+		};
+		main.data.storage !? {|st| st.removeAt(\dsnap) };
+		main.put(key, TestI8TSynthPlayerFixes.gated);
+	}
+
+	// chores (d): set twice == set once (free, the group update)
+	test_d_twiceEqualsOnce {
+		var p = this.newPlayer(TestI8TSynthPlayerFixes.gated), key, g, m, v, state, once;
+		p.voices = 3;
+		main.free(p);
+		once = [main.nodes.keys.asArray.sort, main.sequencer.sequencerTracks.keys.asArray.sort];
+		main.free(p);
+		this.assertEquals([main.nodes.keys.asArray.sort, main.sequencer.sequencerTracks.keys.asArray.sort], once, "free twice = once");
+		#key, g, m, v = this.dGroupWithVoices;
+		main.play;
+		state = { [main.nodes.keys.asArray.sort, main.sequencer.sequencerTracks.keys.asArray.sort, g.removedKeys.asArray,
+			[m, v].collect {|n| main.sequencer.sequencerTracks[n.name].playing == true }] };
+		main.put(key, [TestI8TSynthPlayerFixes.gated, TestI8TSynthPlayerFixes.gated]);
+		once = state.value;
+		main.put(key, [TestI8TSynthPlayerFixes.gated, TestI8TSynthPlayerFixes.gated]);
+		this.assertEquals(state.value, once, "the update twice = once");
+		main.stop;
+		main.put(key, TestI8TSynthPlayerFixes.gated);
+	}
+
+	// chores (d) "feature untouched == main" pin: without voices, free and a group update (with
+	// i.stop / i.play after it, and the member put back) give main's notices, state and OSC
+	// commands. Keys are normalized to K; ids are dropped (they differ by test order).
+	untouchedFreeUpdate {|key|
+		var log = List.new, mark, norm, under;
+		norm = {|x| x !? { x.asString.replace(key.asString, "K") } };
+		under = {|keys| keys.asArray.select {|k| k.asString.beginsWith(key.asString) }.collect(norm).sort };
+		mark = {|label|
+			log.add([label, norm.(main.lastWarning), under.(main.nodes.keys), under.(main.sequencer.sequencerTracks.keys),
+				under.(main.sequencer.sequencerTracks.keys.select {|k| main.sequencer.sequencerTracks[k].playing == true }),
+				main.groups[key] !? {|g| g.removedKeys.asArray.sort },
+				I8TTestTrapAddr.messages.collect {|e| e[2][0].asString }]);
+			I8TTestTrapAddr.resetLog; main.prWarn("(test mark)");
+		};
+		I8TTestTrapAddr.resetLog; main.prWarn("(test mark)");
+		main.put(key, TestI8TSynthPlayerFixes.gated); main.nodes[key].note("0 2"); mark.(\synth);
+		main.free(main.nodes[key]); mark.(\free);
+		main.put(key, [TestI8TSynthPlayerFixes.gated, TestI8TSynthPlayerFixes.gated, TestI8TSynthPlayerFixes.gated]); mark.(\group);
+		main.put(key, [TestI8TSynthPlayerFixes.gated, TestI8TSynthPlayerFixes.gated]); mark.(\update);
+		main.stop; main.play; mark.(\play);
+		main.put(key, [TestI8TSynthPlayerFixes.gated, TestI8TSynthPlayerFixes.gated, TestI8TSynthPlayerFixes.gated]); mark.(\readd);
+		main.stop;
+		main.put(key, TestI8TSynthPlayerFixes.gated);
+		^log
+	}
+	// captured 2026-12-05 by running untouchedFreeUpdate on 48a1efb Classes (the tree without the
+	// (d) fix, headless sclang, I8T_TEST=test_d_). [label, notice ("(test mark)": none), node keys,
+	// track keys, playing track keys, removed member keys, OSC command of each message].
+	*untouchedFreeUpdateGolden {
+		^[ [ 'synth', "(test mark)", [ "K" ], [ "K" ], [ "K" ], nil, [ "21", "21", "9", "9", "9", "9", "9", "9", "11" ] ], [ 'free', "(test mark)", [  ], [  ], [  ], nil, [  ] ], [ 'group', "(test mark)", [ "K_0", "K_1", "K_2" ], [ "K", "K_0", "K_1", "K_2" ], [ "K", "K_0", "K_1", "K_2" ], [  ], [ "21", "21", "9", "9", "9", "9", "9", "9", "11", "21", "21", "9", "9", "9", "9", "9", "9", "11", "21", "21", "9", "9", "9", "9", "9", "9", "11", "21", "9", "9", "9", "9", "9", "9", "15", "15", "15" ] ], [ 'update', "(test mark)", [ "K_0", "K_1", "K_2" ], [ "K", "K_0", "K_1", "K_2" ], [ "K", "K_0", "K_1" ], [ 2 ], [ "15", "15", "15" ] ], [ 'play', "(test mark)", [ "K_0", "K_1", "K_2" ], [ "K", "K_0", "K_1", "K_2" ], [ "K_0", "K_1" ], [ 2 ], [  ] ], [ 'readd', "(test mark)", [ "K_0", "K_1", "K_2" ], [ "K", "K_0", "K_1", "K_2" ], [ "K_0", "K_1", "K_2" ], [  ], [ "15", "15", "15" ] ] ]
+	}
+	test_d_untouchedFreeUpdateAsMain {
+		var key, got;
+		keyCount = keyCount + 1; key = ("v" ++ keyCount).asSymbol; created = created.add(key);
+		got = this.untouchedFreeUpdate(key).asArray;
+		this.assertEquals(got, this.class.untouchedFreeUpdateGolden, "free and group update without voices: as on main");
+	}
+
 	// ---------------------------------------------------------------- pre-existing bug 1
 	// getPolyGateBeats: `gateDuration.isNil || (gateDuration.asFloat <= 0)` evaluates both sides,
 	// so a note with no duration (nil.asFloat) threw before the 0.25 default was taken
