@@ -7,7 +7,8 @@
 // 3.8 standard deviations at p = 0.5, N = 4000.
 TestI8TMixerFixProxyResolver : I8TMixerTestCase {
 
-	step {|str| ^I8TParser.parse(str, 1)[0][0] }
+	// a pattern String's first step, or a hand-built step as it is
+	step {|str| ^if( str.isKindOf(String) ) { I8TParser.parse(str, 1)[0][0] } { str } }
 
 	// the set calls of n plays of one step: [calls per play (a List of arg arrays each)]
 	play {|parameter, str, n = 4000, seed = 2411|
@@ -73,5 +74,52 @@ TestI8TMixerFixProxyResolver : I8TMixerTestCase {
 		this.assertEquals(b, a, "plain steps draw no random number");
 		this.assertEquals(px.proxy.log.asArray, [[\t_trig, 1, \amp, 0.5], [\t_trig, 1, \amp, 1.0], [\cutoff, 300.0], [\cutoff, 400]],
 			"plain steps send what main sent");
+	}
+
+	// ---------------------------------------------------------------- R24 fix round (R66, 12-05)
+	// an empty alternative is a rest: "1||0.5" and "1|0.5|" hand the resolver an empty String,
+	// which a Proxy used to trigger with amp 0.0 (a third of the plays)
+	test_emptyAlternativeRests {
+		["1||0.5", "1|0.5|"].do {|s|
+			var plays = this.play(\trigger, s), amps = this.sent(plays, \amp);
+			this.assertEquals(amps.count(_ == 0.0), 0, "% never triggers amp 0.0 (% times)".format(s, amps.count(_ == 0.0)));
+			this.assertEquals(amps.as(Set), Set[1.0, 0.5], "% sends only its two amps (%)".format(s, amps.as(Set)));
+			this.assertFloatEquals(plays.count(_.notEmpty) / plays.size, 2/3, "% triggers two plays in three".format(s), 0.03);
+		};
+	}
+
+	// hand-built operations on a Proxy: a rest or their one alternative, never a throw
+	test_oddOperationsRestOrPlay {
+		[[(operation: \or), 0, "(operation: \\or)"], [(operation: \or, val: "0.5"), 400, "(operation: \\or, val: \"0.5\")"],
+			[(operation: \maybe, probability: 1), 0, "(operation: \\maybe, probability: 1)"]].do {|c|
+			var px = I8TTestProxySpy.spy, e = (val: c[0], duration: 1), errs = 0;
+			thisThread.randSeed = 2411;
+			400.do { if( I8TGuard.run({ px.trigger(\trigger, e) })[1].notNil ) { errs = errs + 1 } };
+			this.assertEquals(errs, 0, "% never throws (% errors in 400 plays)".format(c[2], errs));
+			this.assertEquals(px.proxy.log.size, c[1], "% triggers % times in 400 plays (%)".format(c[2], c[1], px.proxy.log.size));
+			this.assert(px.proxy.log.every {|a| a == [\t_trig, 1, \amp, 0.5] }, "% sends only amp 0.5".format(c[2]));
+		};
+	}
+
+	// the resolver on its own: an operation that resolves to nothing (nil, "") is a rest; a
+	// hand-built \or val that is no list is its one alternative. Only operations: a plain step
+	// whose val is nil or "" comes back as it is (untouched == main).
+	test_resolverRestsOnEmptyOperations {
+		var plainEmpty = (val: "", duration: 1), plainNil = (duration: 1);
+		thisThread.randSeed = 2411;
+		[[(operation: \or), \r], [(operation: \or, val: []), \r], [(operation: \or, val: [nil]), \r], [(operation: \or, val: [""]), \r],
+			[(operation: \or, val: ["", "|", nil]), \r], [(operation: \maybe, probability: 1), \r], [(operation: \maybe, probability: 1, val: ""), \r],
+			[(operation: \maybe, probability: 1, val: (operation: \or, val: [nil])), \r],
+			[(operation: \or, val: "1"), "1"], [(operation: \or, val: \x), \x], [(operation: \or, val: 3), 3],
+			[(operation: \or, val: (operation: \maybe, probability: 1, val: "2")), "2"]].do {|c|
+			var r = I8TGuard.run({ I8TStepResolver.resolve(c[0]) });
+			this.assert(r[1].isNil, "% does not throw (%)".format(c[0].cs, r[1] !? { r[1].errorString }));
+			this.assertEquals(r[0], c[1], "% resolves to %".format(c[0].cs, c[1].cs));
+		};
+		this.assertEquals(200.collect { I8TStepResolver.resolve((operation: \or, val: "1|2")) }.as(Set), Set["1", "2"],
+			"a hand-built String \\or val splits at |");
+		this.assert(I8TStepResolver.resolveEvent(plainEmpty) === plainEmpty, "a plain step with val \"\" comes back as the same event");
+		this.assertEquals(plainEmpty[\val], "", "and keeps its val");
+		this.assert(I8TStepResolver.resolveEvent(plainNil) === plainNil, "a plain step with no val comes back as the same event");
 	}
 }

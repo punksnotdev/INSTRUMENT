@@ -714,9 +714,11 @@ i.bass.note = "14 (18 20)?0.4 8";
 
 ```
 
+The probability is a number from 0 to 1 (`?1/4` works too). One that is not a number, like the typo `15?o.5`, posts a warning and plays half the time, like a bare `?`. One outside 0..1 posts a warning and is clamped: `15?2` always plays.
+
 #### Or
 
-You can have a value be chosen between two options with the '|' operator:
+You can have a value be chosen among two or more options with the '|' operator. Each option is equally likely, and each play chooses again:
 
 ```SuperCollider
 
@@ -724,7 +726,18 @@ You can have a value be chosen between two options with the '|' operator:
 
 i.bass.note = "C D|F";
 
+// a third of the time each: D, F or A
+i.bass.note = "C D|F|A";
+
+// an empty option is a rest: D, nothing or F, a third of the time each
+i.bass.note = "C D||F";
+
+// '?' and '|' combine: half the time nothing, else D or F
+i.bass.note = "C D|F?";
+
 ```
+
+`?` and `|` work the same on Proxy instruments (`i.z = Proxy(~z)`) as on synth instruments.
 
 #### Euclidean Rhythms
 

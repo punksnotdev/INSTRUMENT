@@ -339,7 +339,7 @@ defects from `prompts/open/AUDIT-i8t-scheduling-2026-11-21.md` **[quoted]**:
   Writing harmony output to voices or lanes is a later step.
 
 **Wave-2 code these items sit on.**
-- L4 adds the play-time `?`/`|` resolver to `I8TSynthPlayer.sc`, around `doOperation`/`doValue`/`trigger` (`:160-191`, `:493-514`) **[q]** (handoff §3 item 2).
+- The play-time `?`/`|` resolver is `I8TStepResolver` (R24, d45681e). `I8TSynthPlayer:trigger` and `Proxy:trigger` call `resolveEvent` once per play, and the old `doOperation`/`doValue` methods are gone **[m]** (grep).
 - The highlight hook and L5's dead code (`calculateSyncOffset`, `totalBeats`) are in `I8TParameterTrack.sc` **[m]** (grep).
 - So C1–C3 wait for L4, and A1 waits for L5 and the hook.
 
