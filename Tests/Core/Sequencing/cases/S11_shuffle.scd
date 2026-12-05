@@ -44,5 +44,24 @@
 				"events 4..7 = " ++ m.a.vals(4, 7).asCompileString);
 			f
 		}
+	),
+	(
+		// E1 review LOW1: step 7 (position 1.5) shuffles to 1.9, past the 1.75 cycle; clamped to the cycle
+		// end it plays with the next downbeat, which stays on time (unclamped, the downbeat came 0.15 late)
+		name: "S11 shuffle(0.8) on 7 steps of 0.25 (cycle 1.75): every downbeat on time, step 7 not after it",
+		beats: 20,
+		setup: {|m|
+			m.a = h.inst(m, \a);
+			m.clock.schedAbs(0.5, { m.a.seq(\trigger, "1:0.25 2:0.25 3:0.25 4:0.25 5:0.25 6:0.25 7:0.25"); m.sequencer.sequencerTracks[\a].shuffle(0.8); nil });
+		},
+		check: {|m|
+			var f = List.new, ones = m.a.vals(4, 18).select({|e| e[1] == "1" }).collect(_[0]);
+			var sevens = m.a.vals(4, 18).select({|e| e[1] == "7" }).collect(_[0]);
+			h.expect(f, ones.size == 8, "downbeats in 4..18 = " ++ ones.size);
+			h.expect(f, ones.every({|t, i| (t - (4 + (i * 1.75))).abs < 1e-6 }), "downbeats = " ++ ones.asCompileString);
+			h.expect(f, sevens.every({|t, i| (t - (4 + ((i + 1) * 1.75))).abs < 1e-6 }), "step 7 = " ++ sevens.asCompileString);
+			h.expect(f, h.sameEvents(m.a.vals(4, 5.7), [[4,1],[4.25,2],[4.9,3],[4.95,4],[5,5],[5.25,6]]), "first cycle = " ++ m.a.vals(4, 5.7).asCompileString);
+			f
+		}
 	)
 ] }

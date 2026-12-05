@@ -59,3 +59,17 @@ I8TSeqTestTrapAddr : NetAddr {
 	tryConnectTCP {}
 	isConnected { ^false }
 }
+
+// seq-core E1 (FA-4): a ParameterTrack with no instrument and no clock, laid out from a list of
+// durations through the same code path a sequence adoption uses, to test timeOf / locate alone.
+I8TSeqTestBareTrack : ParameterTrack {
+	*durs {|durs, speed_ = 1, anchor_ = 0|
+		^this.new((repeats: 1, speed: speed_), \bare, nil).initBare(durs, anchor_)
+	}
+	initBare {|durs, anchor_|
+		var info = Order.new, acc = 0;
+		durs.do {|d, i| info[acc] = (val: i + 1, duration: d); acc = acc + d };
+		this.prLayout(info, acc);
+		this.prSetAnchor(anchor_);
+	}
+}

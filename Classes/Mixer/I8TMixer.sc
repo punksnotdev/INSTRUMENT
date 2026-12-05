@@ -1,5 +1,8 @@
 I8TMixer : Sequenceable
 {
+	// L13(a), R58: the master safety clipper (I8TMasterLimiter) is on in every new mixer.
+	// Set it to false before INSTRUMENT() to start with the stage bypassed.
+	classvar <>limiterDefault = true;
 
 	var channels;
 	var channelGroups;
@@ -21,6 +24,7 @@ I8TMixer : Sequenceable
 	var <fxNodeGroup;
 
 	var <masterGroup;
+	var <limiter; // I8TMasterLimiter: the last node of masterGroup
 
 	// this mixer's own ServerTree / ServerBoot functions. Each live main's mixer has its own
 	// (a createNew main no longer replaces the first one's); I8TMain:kill and free remove them.
@@ -76,6 +80,10 @@ I8TMixer : Sequenceable
 
 		this.registerTreeRebuild;
 
+		// after everything else, so the node IDs above stay the same (and after
+		// registerTreeRebuild, whose this.free would free the limiter's /synced responder)
+		limiter = I8TMasterLimiter(this, limiterDefault != true);
+
 	}
 
 	// R10: Cmd-. frees every node on the server; the server then runs ServerTree.
@@ -130,6 +138,9 @@ I8TMixer : Sequenceable
 		syncFunc !? { syncFunc.free };
 		syncFunc = nil;
 		syncId = nil;
+		// the limiter leaves the server too: its node is freed, or, still waiting for its def, it
+		// makes none (a killed main's limiter would otherwise run last, out of reach)
+		limiter !? { limiter.free };
 	}
 
 	// Re-creates, under their existing node IDs and in one bundle: main's parGroup,
@@ -163,6 +174,9 @@ I8TMixer : Sequenceable
 		chans.do {|ch| msgs.addAll( ch.rebuildMsgs ) };
 		// listeners sit after their source's outSynth: every channel must exist first
 		chans.do {|ch| msgs.addAll( ch.rebuildListenerMsgs ) };
+		// the limiter, at the tail of masterGroup, with its level and bypass as they were
+		// (none while its def is not on the server yet: the limiter creates the node when it lands)
+		limiter !? { limiter.rebuildMsg !? {|m| msgs.add(m) } };
 		treeEpoch = treeEpoch + 1;
 		syncId = UniqueID.next;
 		syncSince = Main.elapsedTime;

@@ -1,3 +1,5 @@
+// seq-core E1 (11-28): waitTolerance is gone (track times are computed from the anchor, no drift);
+// these cases pass unchanged and now pin the anchor model (locate: an event within 1e-6 beats is due).
 // S25 (review 11-21 of w1c, R9a/Q12): an unquantized go (go(t) with quantize 0) stores the caller's
 // raw beat minus t as the origin, with no grid snap. When the caller is another track's trigger, that
 // beat carries the other track's clock drift (-2.3e-7 after 1000 beats of '0..9'.speed(10) at beat
