@@ -283,7 +283,7 @@ I8TMain : Event
 				};
 
 				if( node.isKindOf(Proxy) == false ) {
-					node.channel = mixer.addChannel( node );
+					node.channel = this.prAddChannel( node );
 				};
 	
 				// L13(d): a Proxy has no channel until it needs one (it frees its own locut then)
@@ -333,7 +333,7 @@ I8TMain : Event
 		item = this.addNode(node, key);
 		if( node.isKindOf(Proxy).not and: { node.respondsTo(\channel_) } ) {
 			// the name's channel, if still live: the same one the old synth had
-			node.channel = mixer.addChannel( node );
+			node.channel = this.prAddChannel( node );
 		};
 		// ruling 4b / R15: a Proxy keeps the old instrument's channel ("same channel"), so it
 		// is neither leaked nor replaced and comes back with the next synth under this name.
@@ -345,6 +345,19 @@ I8TMain : Event
 		this.prWarn("INSTRUMENT: i.% is now a % (was a %); patterns carried over".format(key, node.class.name, old.class.name)
 			++ this.prDroppedVoicesNotice(dropped));
 		^item
+	}
+
+	// chores (e): I8TSynthInstrument:init gives a new synth / folder player a Group of its own,
+	// in parGroup. Its channel's setInput then moves it to the channel's group, and nothing kept
+	// the first one, so every new player left one empty group on the server (measured 12-05 on
+	// main 4404e1f, fake server: +1 per new instrument, +5 over 5 proxy -> synth -> proxy swaps,
+	// +10 over 5 instrument -> group -> instrument; synth -> synth keeps the player: 0).
+	// That group is freed once the channel has taken over. Only a group in parGroup is freed:
+	// a player that already had a channel (put under another key) keeps that channel's group.
+	prAddChannel {|node|
+		var own = node.tryPerform(\group), channel = mixer.addChannel(node);
+		if( node.tryPerform(\group) !== own and: { own.tryPerform(\group) === parGroup } ) { own.free };
+		^channel
 	}
 
 	// C4: the voices of an instrument that is replaced (R11 / R15) leave the session with it
@@ -1312,8 +1325,8 @@ I8TMain : Event
 	}
 
 	// i.x = <synthdef> on a key that already holds a SynthPlayer swaps its
-	// synthdef instead of building a new player (whose group setupNode would
-	// discard and leak)
+	// synthdef instead of building a new player (and a group of its own that
+	// prAddChannel would free again)
 	prSynthPlayerFor {|synthdef, key|
 		var item = nodes[key];
 		if( item.isKindOf(I8TSynthPlayer) ) {

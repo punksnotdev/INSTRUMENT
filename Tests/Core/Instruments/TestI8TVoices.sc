@@ -1122,14 +1122,16 @@ TestI8TVoices : UnitTest {
 	}
 	// captured 2026-11-28 by running untouchedReplace on 9efb787's Classes (git archive into a
 	// scratch tree, headless sclang, I8T_TEST=c4_). [label, the step's notice (key as K; "(test
-	// mark)": none), node or group class, track's pattern keys, OSC command of each message]
+	// mark)": none), node or group class, track's pattern keys, OSC command of each message].
+	// chores (e), 12-05: one more "11" after each new player's channel: the /n_free of the
+	// group of its own that the channel took over (I8TMain:prAddChannel), measured on that tree.
 	*untouchedReplaceGolden {
 		^[
-			[ 'synth', "(test mark)", 'I8TSynthPlayer', [ 'note' ], [ "21", "21", "9", "9", "9", "9", "9", "9" ] ],
-			[ 'r11ToGroup', "INSTRUMENT: i.K was an instrument and is replaced by a group; the old one is stopped and its patterns are not carried", 'InstrumentGroup', [  ], [ "21", "21", "9", "9", "9", "9", "9", "9", "21", "21", "9", "9", "9", "9", "9", "9", "21", "9", "9", "9", "9", "9", "9", "15", "15", "11", "11", "11", "11", "11", "11", "11" ] ],
-			[ 'r11ToSynth', "INSTRUMENT: i.K was a group and is replaced by an instrument; the old one is stopped and its patterns are not carried", 'I8TSynthPlayer', [ 'note' ], [ "21", "21", "9", "9", "9", "9", "9", "9", "11", "11", "11", "11", "11", "11", "11", "11", "11", "11", "11", "11", "11", "11" ] ],
+			[ 'synth', "(test mark)", 'I8TSynthPlayer', [ 'note' ], [ "21", "21", "9", "9", "9", "9", "9", "9", "11" ] ],
+			[ 'r11ToGroup', "INSTRUMENT: i.K was an instrument and is replaced by a group; the old one is stopped and its patterns are not carried", 'InstrumentGroup', [  ], [ "21", "21", "9", "9", "9", "9", "9", "9", "11", "21", "21", "9", "9", "9", "9", "9", "9", "11", "21", "9", "9", "9", "9", "9", "9", "15", "15", "11", "11", "11", "11", "11", "11", "11" ] ],
+			[ 'r11ToSynth', "INSTRUMENT: i.K was a group and is replaced by an instrument; the old one is stopped and its patterns are not carried", 'I8TSynthPlayer', [ 'note' ], [ "21", "21", "9", "9", "9", "9", "9", "9", "11", "11", "11", "11", "11", "11", "11", "11", "11", "11", "11", "11", "11", "11", "11" ] ],
 			[ 'r15ToProxy', "INSTRUMENT: i.K is now a Proxy (was a I8TSynthPlayer); patterns carried over", 'Proxy', [ 'note' ], [  ] ],
-			[ 'r15ToSynth', "INSTRUMENT: i.K is now a I8TSynthPlayer (was a Proxy); patterns carried over", 'I8TSynthPlayer', [ 'note' ], [ "21" ] ],
+			[ 'r15ToSynth', "INSTRUMENT: i.K is now a I8TSynthPlayer (was a Proxy); patterns carried over", 'I8TSynthPlayer', [ 'note' ], [ "21", "11" ] ],
 			[ 'r8', "INSTRUMENT: 'play' is reserved (i.play is an INSTRUMENT method). Choose another name for the instrument.", 'I8TSynthPlayer', [ 'note' ], [  ] ],
 			[ 'lookup', "(test mark)", 'I8TSynthPlayer', [ 'note' ], [  ] ]
 		]
