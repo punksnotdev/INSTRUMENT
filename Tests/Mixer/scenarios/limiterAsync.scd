@@ -180,9 +180,9 @@ Routine({
 	}.value;
 
 	// review of b496c59 (MED-2): after the server quit or rebooted, the allocator hands the
-	// limiter's node ID out again (Server:quit and Server:clientID_ call newAllocators), and a
-	// stale main's kill sent /n_free to it (freeing an unrelated node), its setters /n_set.
-	// After a quit or a (re)boot no command may name the old ID; the setters only store the state.
+	// limiter's node ID out again, and a stale main's kill sent /n_free to it (freeing an
+	// unrelated node), its setters /n_set. After a quit or a (re)boot (ServerQuit, or the mixer
+	// stale) no command may name the old ID; the setters only store the state.
 	// oldID: the messages logged from index `from` on that name the node ID id
 	oldID = {|from, id|
 		var hits = List.new, log = I8TMixerTestTrapAddr.log ? [];
@@ -216,23 +216,50 @@ Routine({
 		hits = oldID.(mark, id);
 		says.(name, "kill", if( hits.isEmpty ) { "" } { "% to the old ID %".format(hits, id) });
 	};
-	// 10. the allocator reset alone (Server:quit, and Server:clientID_ on every boot)
-	afterReset.("allocReset", { fake.newAllocators });
+	// review round 4 of 41bf977 (MED-1): newAllocators also comes from Server:clientID_ on a
+	// server that keeps running (s.notify_(false); s.notify_(true)). Its node is still there, so
+	// the limiter must not forget it: a setter after it reaches the node, and kill frees it.
+	// 10. the allocator reset on a running server, after the node exists
+	{
+		var mm = fresh.value, m = mm[0], model = mm[1], lim = m.mixer.limiter;
+		lim.level_(-6);
+		ack.value;
+		judge.("allocKeeps", "made", m, model);
+		fake.newAllocators;
+		lim.level_(-3); lim.bypass_(true);
+		judge.("allocKeeps", "setters", m, model);
+		m.kill;
+		model.feed;
+		says.("allocKeeps", "kill", if( model.node.isNil and: { model.failures.isEmpty } ) { "" } {
+			"node left % %".format(model.node.notNil, model.failures.join("; ")) });
+	}.value;
+	// 10b. the same while the def is pending: the node is made when the def lands, with the state
+	{
+		var mm = fresh.value, m = mm[0], model = mm[1], lim = m.mixer.limiter;
+		fake.newAllocators;
+		lim.level_(-5);
+		ack.value;
+		judge.("allocKeepsBeforeDef", "made", m, model);
+		m.kill;
+		model.feed;
+		says.("allocKeepsBeforeDef", "kill", if( model.node.isNil and: { model.failures.isEmpty } ) { "" } {
+			"node left % %".format(model.node.notNil, model.failures.join("; ")) });
+	}.value;
 	// 11. ServerQuit alone (the server process is gone: a quit or a crash)
 	afterReset.("serverQuit", { ServerQuit.run(fake) });
 	// 12. ServerBoot alone (a reboot: the mixer marks itself stale, which the limiter checks)
 	afterReset.("serverBoot", { ServerBoot.run(fake) });
-	// 13. a reset while the def is still pending: the old server's /synced (if one still came)
-	// makes no /s_new with the old ID; neither do a setter nor the kill
+	// 13. a quit (or crash) while the def is still pending: the old server's /synced (if one
+	// still came) makes no /s_new with the old ID; neither do a setter nor the kill
 	{
 		var mm = fresh.value, m = mm[0], lim = m.mixer.limiter, id = lim.synth.nodeID, mark, hits;
 		mark = I8TMixerTestTrapAddr.log.size;
-		fake.newAllocators;
+		ServerQuit.run(fake);
 		ack.value;
 		lim.level_(-4);
 		m.kill;
 		hits = oldID.(mark, id);
-		says.("resetBeforeDef", "noOldID", if( hits.isEmpty ) { "" } { "% to the old ID %".format(hits, id) });
+		says.("quitBeforeDef", "noOldID", if( hits.isEmpty ) { "" } { "% to the old ID %".format(hits, id) });
 	}.value;
 	// 13b. the same with a boot (the mixer stale) while the def is pending
 	{
@@ -246,14 +273,12 @@ Routine({
 		says.("bootBeforeDef", "noOldID", if( hits.isEmpty ) { "" } { "% to the old ID %".format(hits, id) });
 	}.value;
 	// 14. kill takes every hook the limiter registered off (review of b496c59, LOW): CmdPeriod,
-	// ServerQuit, the newAllocators notification. A leaked hook keeps the killed limiter alive
-	// and running on every Cmd-. / quit / boot
+	// ServerQuit. A leaked hook keeps the killed limiter alive and running on every Cmd-. / quit
 	{
 		var mm = fresh.value, m = mm[0], lim = m.mixer.limiter, hooks;
 		hooks = {[
 			["cmdPeriod", CmdPeriod.objects.includes(lim)],
-			["serverQuit", (ServerQuit.objects.at(fake) ? []).includes(lim)],
-			["newAllocators", NotificationCenter.registrationExists(fake, \newAllocators, lim)]
+			["serverQuit", (ServerQuit.objects.at(fake) ? []).includes(lim)]
 		]};
 		ack.value;
 		hooks.value.do {|h| says.("hooks", h[0] ++ "Registered", if( h[1] ) { "" } { "not registered" }) };

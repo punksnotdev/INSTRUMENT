@@ -51,18 +51,22 @@ TestI8TMixerFixLimiterAsync : I8TMixerTestCase {
 
 	// review of b496c59 (MED-2): once the server quit or (re)booted, the limiter's node ID can
 	// belong to another node. No /n_free (kill), /n_set (setters, which only store the state) or
-	// /s_new names it any more, whichever of the three signals came: the allocator reset
-	// (Server:quit, Server:clientID_), ServerQuit, ServerBoot (the mixer stale)
-	test_allocatorResetForgetsTheNode { ["made", "setters", "kill"].do {|s| this.ok("allocReset", s) } }
+	// /s_new names it any more, whichever signal came: ServerQuit, ServerBoot (the mixer stale)
 	test_serverQuitForgetsTheNode { ["made", "setters", "kill"].do {|s| this.ok("serverQuit", s) } }
 	test_serverBootForgetsTheNode { ["made", "setters", "kill"].do {|s| this.ok("serverBoot", s) } }
-	// a reset while the def is pending: no node later under the old ID
-	test_resetBeforeTheDef { this.ok("resetBeforeDef", "noOldID") }
+	// a quit or a boot while the def is pending: no node later under the old ID
+	test_quitBeforeTheDef { this.ok("quitBeforeDef", "noOldID") }
 	test_bootBeforeTheDef { this.ok("bootBeforeDef", "noOldID") }
+
+	// review round 4 of 41bf977 (MED-1): an allocator reset on a server that keeps running
+	// (Server:clientID_, e.g. s.notify_(false); s.notify_(true)) must not make the limiter forget
+	// its node: a setter after it reaches the node, and kill frees it
+	test_allocatorResetOnARunningServerKeepsTheNode { ["made", "setters", "kill"].do {|s| this.ok("allocKeeps", s) } }
+	test_allocatorResetBeforeTheDefKeepsTheNode { ["made", "kill"].do {|s| this.ok("allocKeepsBeforeDef", s) } }
 
 	// review of b496c59 (LOW): kill takes off every hook the limiter registered
 	test_killRemovesTheHooks {
-		["cmdPeriod", "serverQuit", "newAllocators"].do {|h|
+		["cmdPeriod", "serverQuit"].do {|h|
 			this.ok("hooks", h ++ "Registered");
 			this.ok("hooks", h ++ "Removed");
 		}

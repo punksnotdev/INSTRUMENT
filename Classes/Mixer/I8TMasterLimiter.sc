@@ -32,7 +32,7 @@ I8TMasterLimiter {
 	// order, so every /n_set reaches the node after its /s_new). So the node always gets the
 	// client's state, in any order of setters, Cmd-., double Cmd-. or createNew.
 	// defReady: the /synced came and the /s_new was sent (false again once free sent the /n_free,
-	// or once the server quit or rebooted: serverReset).
+	// or once the server quit: serverReset).
 	// defSyncId / defFunc: the /sync waited for.
 	var <defReady = false, defSyncId, defFunc;
 	// a Cmd-. freed every node and the mixer's rebuild has not run yet: masterGroup is not on the
@@ -57,18 +57,20 @@ I8TMasterLimiter {
 		server.sendMsg("/d_recv", this.class.def.asBytes);
 		server.sendMsg("/sync", defSyncId);
 		CmdPeriod.add(this);
-		// review of b496c59 (MED-2): once the server quits or (re)boots, its node allocator starts
-		// over (Server:quit and Server:clientID_ call newAllocators), so this node ID is handed out
-		// again, maybe to another node. The limiter then forgets its node (serverReset). A boot
-		// also marks the mixer stale (I8TMixer:markStale, its own ServerBoot hook): nodeLive and
-		// defLoaded check that as well, so no command names the old ID whichever signal came
-		NotificationCenter.register(server, \newAllocators, this, { this.serverReset });
+		// review of b496c59 (MED-2): once the server quits (or crashes) and boots again, its node
+		// allocator has started over, so this node ID is handed out again, maybe to another node.
+		// ServerQuit makes the limiter forget its node (serverReset); a boot marks the mixer stale
+		// (I8TMixer:markStale, its own ServerBoot hook), which nodeLive and defLoaded check as well.
+		// Not the \newAllocators notification (review round 4 of 41bf977, MED-1): Server:clientID_
+		// sends it on a server that keeps running too (s.notify_(false); s.notify_(true)), and the
+		// node is still there then: forgetting it left it at its old level, out of reach of the
+		// setters and of kill
 		ServerQuit.add(this, server);
 	}
 
 	doOnServerQuit { this.serverReset }
 
-	// the server it was made on quit or rebooted: the node went with it. From now on no command
+	// the server it was made on quit (or crashed): the node went with it. From now on no command
 	// names its ID: no /n_free (kill), no /n_set (the setters only store the state), no /s_new
 	// (a late /synced: the wait is dropped; a rebuild: rebuildMsg is nil). Nothing sets
 	// defReady again. Safe twice
@@ -108,7 +110,6 @@ I8TMasterLimiter {
 	free {
 		this.stopWaiting;
 		CmdPeriod.remove(this);
-		NotificationCenter.unregister(server, \newAllocators, this);
 		ServerQuit.remove(this, server);
 		if( this.nodeLive ) {
 			// errors off for this command: after a Cmd-. whose rebuild never came the node is gone
