@@ -469,6 +469,104 @@ TestI8TSynthPlayerFixes : UnitTest {
 		this.assertFloatEquals(this.lastSNewArg(\freq), 48.midicps, "note plays at default octave", 0.01);
 	}
 
+	// ---------------------------------------------------------------- R24 (round 11-28)
+	// `?` and `|` resolve once per play (I8TStepResolver). Rates are counted over N plays of
+	// one step with a fixed seed, so each run is deterministic; the tolerance 0.03 is about
+	// 3.8 standard deviations at p = 0.5, N = 4000 (sd = sqrt(0.25 / 4000) = 0.0079), so it
+	// still holds if the draw order changes.
+	r24Step {|step| ^if( step.isKindOf(String) ) { I8TParser.parse(step, 1)[0][0] } { step } }
+
+	// [fraction of plays that made a synth, Dictionary amp -> count]
+	r24Play {|p, step, n = 4000, seed = 2411|
+		var played = 0, amps = Dictionary.new, e = this.r24Step(step);
+		thisThread.randSeed = seed;
+		n.do {
+			I8TTestTrapAddr.resetLog;
+			p.trigger(\trigger, e);
+			if( I8TTestTrapAddr.sNews.notEmpty ) {
+				var a = this.lastSNewArg(\amp);
+				played = played + 1;
+				amps[a] = (amps[a] ? 0) + 1;
+			};
+		};
+		^[played / n, amps]
+	}
+
+	test_r24_maybePlaysOnceAtTheStatedRate {
+		var p = this.rawPlayer(perc);
+		[0.1, 0.25, 0.5, 0.75, 0.9].do {|prob|
+			var r = this.r24Play(p, "1?" ++ prob);
+			this.assertFloatEquals(r[0], prob, "\"1?%\" plays at % (got %)".format(prob, prob, r[0]), 0.03);
+		};
+		this.assertFloatEquals(this.r24Play(p, "1?")[0], 0.5, "bare \"1?\" plays half the steps", 0.03);
+	}
+
+	// the double check before R24: trigger skipped the step when probability > rand, then
+	// doOperation played it when rand < probability. It only stayed hidden because the parser
+	// hands the probability over as a String ("0.5" > 0.3 is false). A numeric probability
+	// played (1 - p) * p: 25% for p = 0.5 (measured on df76ec9).
+	test_r24_numericProbabilityIsAppliedOnce {
+		var p = this.rawPlayer(perc);
+		var step = (val: (operation: \maybe, probability: 0.5, val: "1"), amplitude: 0.5, duration: 1);
+		var r = this.r24Play(p, step);
+		this.assertFloatEquals(r[0], 0.5, "probability 0.5 (a Float) plays half the steps (got %)".format(r[0]), 0.03);
+		// no probability given: 0.5, as the parser's bare `?`
+		r = this.r24Play(p, (val: (operation: \maybe, val: "1"), amplitude: 0.5, duration: 1));
+		this.assertFloatEquals(r[0], 0.5, "a \\maybe with no probability plays half the steps (got %)".format(r[0]), 0.03);
+	}
+
+	test_r24_orPicksOneAlternativeEachPlay {
+		var p = this.rawPlayer(perc), r = this.r24Play(p, "1|0.5"), r3;
+		this.assertEquals(r[0], 1, "\"1|0.5\" plays every step");
+		this.assertEquals(r[1].keys.as(Set), Set[1.0, 0.5], "\"1|0.5\" sends only its two amps (%)".format(r[1]));
+		this.assertFloatEquals((r[1][0.5] ? 0) / 4000, 0.5, "\"1|0.5\" picks each half the time", 0.03);
+		// a third alternative used to stay glued to the second ("0.5|0.2" coerces to 0.5)
+		r3 = this.r24Play(p, "1|0.5|0.2");
+		this.assertEquals(r3[1].keys.as(Set), Set[1.0, 0.5, 0.2], "\"1|0.5|0.2\" sends its three amps (%)".format(r3[1]));
+		[1.0, 0.5, 0.2].do {|a|
+			this.assertFloatEquals((r3[1][a] ? 0) / 4000, 1/3, "\"1|0.5|0.2\" picks % a third of the time".format(a), 0.03);
+		};
+	}
+
+	// "1?|0.5": the `?` wraps the `|` (the parser nests them); before R24 the `?` was dropped
+	test_r24_nestedMaybeAndOrBothApply {
+		var p = this.rawPlayer(perc), r = this.r24Play(p, "1?|0.5");
+		this.assertFloatEquals(r[0], 0.5, "\"1?|0.5\" plays half the steps (got %)".format(r[0]), 0.03);
+		this.assertEquals(r[1].keys.as(Set), Set[1.0, 0.5], "\"1?|0.5\" sends its two amps (%)".format(r[1]));
+	}
+
+	// r24PlainOsc captured on df76ec9 (main, before R24) with the same test code; the target group is "g"
+	*r24PlainOscMain { ^"[ [ 9, \"i8tTestPerc\", 0, 0, \"g\", \"t_trig\", 1, \"amp\", 1.0, \"out\", nil ], [ 9, \"i8tTestPerc\", 1, 0, \"g\", \"t_trig\", 1, \"amp\", 0.5, \"out\", nil ], [ 9, \"i8tTestPerc\", 2, 0, \"g\", \"t_trig\", 1, \"amp\", 1.0, \"out\", nil ], [ 9, \"i8tTestPerc\", 3, 0, \"g\", \"t_trig\", 1, \"amp\", 1.0, \"out\", nil ], [ 9, \"i8tTestPerc\", 4, 0, \"g\", \"t_trig\", 1, \"amp\", 0.3, \"out\", nil ], [ 9, \"i8tTestPerc\", 5, 0, \"g\", \"t_trig\", 1, \"amp\", 1.0, \"out\", nil, \"cutoff\", 800.0 ], [ 9, \"i8tTestPerc\", 6, 0, \"g\", \"t_trig\", 1, \"freq\", 130.8127826503, \"note\", 48.0, \"amp\", 0.5, \"out\", nil, \"cutoff\", 800.0 ], [ 9, \"i8tTestPerc\", 7, 0, \"g\", \"t_trig\", 1, \"freq\", 155.56349186104, \"note\", 51.0, \"amp\", 0.5, \"out\", nil, \"cutoff\", 800.0 ], [ 9, \"i8tTestPerc\", 8, 0, \"g\", \"t_trig\", 1, \"freq\", 195.99771799087, \"note\", 55.0, \"amp\", 0.5, \"out\", nil, \"cutoff\", 800.0 ] ]" }
+
+	// untouched == main: steps without `?` or `|` send the OSC df76ec9 sent (node IDs
+	// normalised) and draw no random number
+	r24PlainOsc {
+		var p = this.rawPlayer(perc), out = List.new, ids = IdentityDictionary.new;
+		var norm = {|id| ids[id] ?? { ids[id] = ids.size; ids[id] } };
+		I8TTestTrapAddr.resetLog;
+		[[\trigger, "1 0.5 r 0 1x2 0.3*2"], [\cutoff, "200 800 r"], [\trigger, "1"], [\note, "0 3 r 7"]].do {|pair|
+			I8TParser.parse(pair[1], 1)[0].do {|e| p.trigger(pair[0], e) };
+		};
+		I8TTestTrapAddr.messages.do {|e|
+			var m = e[2].copy;
+			case
+			{ I8TTestTrapAddr.isCmd(m, 9, "/s_new") } { m[2] = norm.(m[2]); m[4] = "g" }
+			{ I8TTestTrapAddr.isCmd(m, 15, "/n_set") } { m[1] = norm.(m[1]) };
+			out.add(m.collect {|x| if( x.isKindOf(Symbol) ) { x.asString } { x } });
+		};
+		^out.asArray
+	}
+
+	test_r24_plainStepsUntouched {
+		var a, b, osc;
+		thisThread.randSeed = 77; a = 1.0.rand;
+		thisThread.randSeed = 77;
+		osc = this.r24PlainOsc;
+		b = 1.0.rand;
+		this.assertEquals(b, a, "plain steps draw no random number");
+		this.assertEquals(osc.cs, this.class.r24PlainOscMain, "plain steps send the OSC main sent");
+	}
+
 }
 
 // Proxy with a fake NodeProxy that records set calls
