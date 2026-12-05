@@ -2949,7 +2949,7 @@ it is a safety net, not a mastering limiter.
 i = INSTRUMENT();
 
 i.mixer.limiter.level = -3;      // ceiling in dBFS, from -24 to 0 (default -1); knee 2 dB under it
-i.mixer.limiter.bypass = true;   // off (the output is then exactly what it was without it)
+i.mixer.limiter.bypass = true;   // off (with one main: the output is then exactly what it was without it)
 i.mixer.limiter.bypass = false;  // on again
 i.mixer.limiter.latency;         // 0
 
@@ -2959,10 +2959,21 @@ I8TMixer.limiterDefault = false; // before INSTRUMENT()
 ```
 
 The level and bypass survive Cmd-. (the mixer rebuilds and the limiter comes back as it was).
+Setting them right after `INSTRUMENT()`, before the server has the limiter, is fine: the limiter
+starts with them.
 
-Not limited: only sound that goes through INSTRUMENT's master is. SynthDefs that write
-`Out.ar(0, ...)` straight to the hardware outputs, raw `{ }.play`, NodeProxy monitors that skip
-the mixer, and anything outside INSTRUMENT are not covered.
+With two mains (`INSTRUMENT(s, true)`, `createNew`) each main has its own limiter on the same
+hardware outputs, and the older main's runs last, on the sum of both. Bypassing the newer one
+does not unlimit anything (the older one still limits the sum), and bypassing only the older one
+lets the newer main's limited signal plus the older main's raw signal through. To hear the mix
+unlimited, bypass both.
+
+Not limited: only sound that goes through INSTRUMENT's master to `mixer.outbus` is. SynthDefs
+that write `Out.ar(0, ...)` straight to the hardware outputs, raw `{ }.play`, NodeProxy monitors
+that skip the mixer, a master channel moved to another output (`i.mixer.master[1].setOutbus(2)`:
+the limiter works on the 2 channels of `mixer.outbus` only), and anything outside INSTRUMENT are
+not covered. The limiter assumes scsynth (on supernova the master's ParGroup does not fix the
+order of its nodes). NaN samples pass through unchanged.
 
 ### BPM Alias
 

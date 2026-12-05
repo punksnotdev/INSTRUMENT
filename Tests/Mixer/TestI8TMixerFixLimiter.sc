@@ -13,11 +13,9 @@ TestI8TMixerFixLimiter : I8TMixerTestCase {
 
 	argOf {|m, key| var v; m.drop(5).clump(2).do {|p| if( (p[0] == key) or: { p[0].asString == key.asString } ) { v = p[1] } }; ^v }
 
-	// the /s_new a fresh mixer sends for its limiter: the completion message of its /d_recv
-	limiterSNew {
-		var d = I8TMixerTestTrapAddr.cmds(37, "/d_recv").detect {|m| m[2].isArray and: { m[2][1].asString == "i8tMasterLimiter" } };
-		^d !? { d[2] }
-	}
+	// the /s_new a fresh mixer sends for its limiter, once its def is on the server (the fake
+	// answers the /sync after the /d_recv 0.05 s later: wait for it before calling this)
+	limiterSNew {|mx| ^I8TMixerTestTrapAddr.sNews.detect {|m| m[2] == mx.limiter.synth.nodeID } }
 
 	// the value given for key in an /n_set
 	setArg {|m, key| ^this.argOf([0, 0, 0] ++ m, key) }
@@ -74,10 +72,12 @@ TestI8TMixerFixLimiter : I8TMixerTestCase {
 		this.assertEquals(this.lim.kneeLevel, -3, "knee -3 dBFS");
 		I8TMixerTestTrapAddr.resetLog;
 		mx = this.freshMixer;
-		m = this.limiterSNew;
-		this.assert(m.notNil, "the def goes to the server with the node as its completion message");
+		this.assert(this.limiterSNew(mx).isNil, "no /s_new before the def is on the server");
+		this.assert(I8TMixerTestTrapAddr.cmds(37, "/d_recv").notEmpty and: { I8TMixerTestTrapAddr.syncIDs.notEmpty }, "the def goes with /d_recv, then a /sync");
+		0.2.wait;
+		m = this.limiterSNew(mx);
+		this.assert(m.notNil, "the /synced brings the node's /s_new");
 		m !? {
-			this.assertEquals(m[0], 9, "completion message is an /s_new");
 			this.assertEquals(m[2], mx.limiter.synth.nodeID, "for the limiter's node");
 			this.assertEquals([m[3], m[4]], [1, mx.masterGroup.nodeID], "added to the tail of masterGroup");
 			this.assertEquals(this.argOf(m, \bypass), 0, "not bypassed");
@@ -108,7 +108,8 @@ TestI8TMixerFixLimiter : I8TMixerTestCase {
 		I8TMixerTestTrapAddr.resetLog;
 		mx = this.freshMixer;
 		I8TMixer.limiterDefault = true;
-		m = this.limiterSNew;
+		0.2.wait;
+		m = this.limiterSNew(mx);
 		this.assertEquals(mx.limiter.bypass, true, "limiterDefault false: the stage starts bypassed");
 		this.assertEquals(m !? { this.argOf(m, \bypass) }, 1, "and its node is created with bypass 1");
 		this.dropMixer(mx);

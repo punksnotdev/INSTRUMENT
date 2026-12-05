@@ -25,19 +25,43 @@ I8TMasterLimiter {
 	classvar <minLevel = -24, <maxLevel = 0;
 
 	var <mixer, <synth, <level = -1, <bypass = false;
+	// The server state (review MED-1 of 8775103): the def goes with /d_recv, which is async, and
+	// a /sync after it. Its /synced says the def is on the server; only then is the node created,
+	// with a plain /s_new that reads level and bypass when it is sent. The setters only store the
+	// state until then, and send /n_set once the /s_new has gone (the server runs commands in
+	// order, so every /n_set reaches the node after its /s_new). So the node always gets the
+	// client's state, in any order of setters, Cmd-., double Cmd-. or createNew.
+	// defReady: the /synced came and the /s_new was sent. defSyncId / defFunc: the /sync waited for.
+	var <defReady = false, defSyncId, defFunc;
 
 	*new {|mixer, bypass = false| ^super.new.init(mixer, bypass) }
 
 	init {|mixer_, bypass_|
-		var server, msg;
+		var server;
 		mixer = mixer_;
 		bypass = bypass_ == true;
 		server = mixer.masterGroup.server;
 		synth = Synth.basicNew(this.class.defName, server);
-		// the def is built here (no file in Sounds/): send it with the node as its completion
-		// message, so the node is never created before the server has the def
-		msg = synth.newMsg(mixer.masterGroup, this.args, \addToTail);
-		server.sendMsg("/d_recv", this.class.def.asBytes, msg);
+		defSyncId = UniqueID.next;
+		// permanent: a Cmd-. before the /synced comes must not lose it (the node would never be made)
+		defFunc = OSCFunc({|msg| if( msg[1] == defSyncId ) { this.defLoaded } }, '/synced', server.addr).permanent_(true);
+		// the def is built here (no file in Sounds/); /sync is answered once the /d_recv is done
+		server.sendMsg("/d_recv", this.class.def.asBytes);
+		server.sendMsg("/sync", defSyncId);
+	}
+
+	// the def is on the server: create the node, with the state as it is now
+	defLoaded {
+		this.free;
+		defReady = true;
+		synth.server.sendMsg(*this.newMsg);
+	}
+
+	// stops waiting for the def (I8TMixer:free, so a killed main makes no node); safe twice
+	free {
+		defFunc !? { defFunc.free };
+		defFunc = nil;
+		defSyncId = nil;
 	}
 
 	*defName { ^\i8tMasterLimiter }
@@ -82,7 +106,7 @@ I8TMasterLimiter {
 		db = db.asFloat;
 		if( db != level ) {
 			level = db;
-			synth.set(\ceiling, this.ceiling, \knee, this.knee);
+			this.sendSet(\ceiling, this.ceiling, \knee, this.knee);
 		};
 	}
 
@@ -93,11 +117,20 @@ I8TMasterLimiter {
 		};
 		if( bool != bypass ) {
 			bypass = bool;
-			synth.set(\bypass, bypass.binaryValue);
+			this.sendSet(\bypass, bypass.binaryValue);
 		};
 	}
 
-	// R10 (I8TMixer:rebuild): re-creates the node, same ID, at the tail of masterGroup, with the
-	// current level and bypass
-	rebuildMsg { ^synth.newMsg(mixer.masterGroup, this.args, \addToTail) }
+	// before the node's /s_new has gone there is no node: the state is only stored, and that
+	// /s_new carries it. The set-twice guards above compare against this stored state, which is
+	// the node's state once it exists, so they never drop a value the server did not get.
+	sendSet {|... args| if( defReady ) { synth.set(*args) } }
+
+	// the node's /s_new, at the tail of masterGroup, with the current level and bypass
+	newMsg { ^synth.newMsg(mixer.masterGroup, this.args, \addToTail) }
+
+	// R10 (I8TMixer:rebuild): re-creates the node, same ID. nil while the def is not on the
+	// server yet: the /s_new would fail there, and defLoaded creates the node (with the state as
+	// it is then) when the def lands, Cmd-. or not
+	rebuildMsg { ^if( defReady ) { this.newMsg } }
 }

@@ -78,10 +78,11 @@ I8TMixer : Sequenceable
 
 		masterFx = this.addFxChain('master',nil,master);
 
-		// after everything else, so the node IDs above stay the same
-		limiter = I8TMasterLimiter(this, limiterDefault != true);
-
 		this.registerTreeRebuild;
+
+		// after everything else, so the node IDs above stay the same (and after
+		// registerTreeRebuild, whose this.free would free the limiter's /synced responder)
+		limiter = I8TMasterLimiter(this, limiterDefault != true);
 
 	}
 
@@ -137,6 +138,8 @@ I8TMixer : Sequenceable
 		syncFunc !? { syncFunc.free };
 		syncFunc = nil;
 		syncId = nil;
+		// a limiter still waiting for its def makes no node after a kill
+		limiter !? { limiter.free };
 	}
 
 	// Re-creates, under their existing node IDs and in one bundle: main's parGroup,
@@ -171,7 +174,8 @@ I8TMixer : Sequenceable
 		// listeners sit after their source's outSynth: every channel must exist first
 		chans.do {|ch| msgs.addAll( ch.rebuildListenerMsgs ) };
 		// the limiter, at the tail of masterGroup, with its level and bypass as they were
-		limiter !? { msgs.add( limiter.rebuildMsg ) };
+		// (none while its def is not on the server yet: the limiter creates the node when it lands)
+		limiter !? { limiter.rebuildMsg !? {|m| msgs.add(m) } };
 		treeEpoch = treeEpoch + 1;
 		syncId = UniqueID.next;
 		syncSince = Main.elapsedTime;

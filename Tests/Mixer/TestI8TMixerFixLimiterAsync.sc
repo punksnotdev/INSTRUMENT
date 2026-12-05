@@ -1,0 +1,38 @@
+// L13(a) review MED-1 (8775103): the limiter's node was only created as the completion message
+// of the async /d_recv of its def, so a level_ / bypass_ before that hit a missing node, the node
+// then came up with the old state, and the set-twice guard turned a repeat into a no-op. Now the
+// node is created only once the def is on the server, with the state as it is then, and the
+// setters send /n_set only after that. Judged by a child (scenarios/limiterAsync.scd) whose fake
+// server finishes async commands only when told to, through I8TLimiterServerModel.
+TestI8TMixerFixLimiterAsync : I8TMixerTestCase {
+	classvar result;
+
+	run { ^result ?? { result = I8TMixerTestEnv.runChild("limiterAsync", 150) } }
+
+	line {|name, step| ^this.run.output.findRegexp("I8T-LA % % ([^\n]*)".format(name, step)) }
+
+	ok {|name, step|
+		var m = this.line(name, step);
+		this.assert(m.size >= 2 and: { m[1][1] == "ok" }, "% / %: % %".format(name, step,
+			if( m.size >= 2 ) { m[1][1] } { "no line" }, I8TMixerTestEnv.childInfo(this.run)));
+	}
+
+	test_childFinishes {
+		this.assertEquals(this.run.exit, 0, "child exits 0 " ++ I8TMixerTestEnv.childInfo(this.run));
+		this.assert(this.run.output.contains("I8T-SCENARIO limiterAsync finished"), "child finished");
+	}
+
+	// level_ / bypass_ before the def lands: the node comes up with them, no /n_set fails;
+	// the same values again send nothing and change nothing; a new value reaches the node
+	test_settersBeforeTheDef { ["beforeDef", "repeat", "after"].do {|s| this.ok("setters", s) } }
+
+	// R10: Cmd-. (and a setter after it) before the def lands
+	test_cmdPeriodBeforeTheDef { ["landed", "nextCmdPeriod"].do {|s| this.ok("cmdPeriodBeforeDef", s) } }
+
+	test_doubleCmdPeriod { ["beforeDef", "afterDef"].do {|s| this.ok("doubleCmdPeriod", s) } }
+
+	test_createNew { ["first", "second", "firstAfterCmdPeriod", "secondAfterCmdPeriod"].do {|s| this.ok("createNew", s) } }
+
+	// I8TMixer:free (I8TMain:kill) stops the wait: a killed main gets no limiter node later
+	test_killBeforeTheDef { this.ok("killBeforeDef", "node") }
+}
