@@ -2970,10 +2970,14 @@ unlimited while both mains run, bypass both. Killing a main (`i.kill`) takes its
 server, so after `i.kill; i = INSTRUMENT()` only the new main's limiter is left, and its bypass
 alone decides.
 
-After the server quits, crashes or reboots, the limiter goes with it: it is quiet from the quit
-on (a setter only stores the value). INSTRUMENT does not warn at the quit; when the server boots
+After the server quits, crashes or reboots, the limiter goes with it. After `s.quit` (with
+notify on or off) or a crash with notify on, it is quiet from then on: a setter only stores the
+value, and `i.kill` sends nothing. INSTRUMENT does not warn at the quit; when the server boots
 again, the main made before is stale and INSTRUMENT warns then (`i.kill; i = INSTRUMENT()` gets
-a working one). The stale main's limiter sends the new server nothing: `level` and `bypass` on the stale main only store the value, and `i.kill`
+a working one). One gap: after `s.notify = false`, a crash (no `s.quit`) is not noticed, so until
+the same server object boots again the limiter still sends its setters and `i.kill` to its old
+node number; if a different server object boots on that port in between, they can reach an
+unrelated synth there. Run `i.kill` before booting it, or boot with the same server object. The stale main's limiter sends the new server nothing: `level` and `bypass` on the stale main only store the value, and `i.kill`
 frees nothing there (the new server may have given the old limiter's node number to another
 synth). Known issue, not fixed here: the stale main's other mixer channels still send their
 settings to their old node numbers, so a setter on a stale main can change an unrelated synth on

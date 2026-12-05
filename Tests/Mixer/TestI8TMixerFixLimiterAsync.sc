@@ -64,9 +64,17 @@ TestI8TMixerFixLimiterAsync : I8TMixerTestCase {
 	test_allocatorResetOnARunningServerKeepsTheNode { ["made", "setters", "kill"].do {|s| this.ok("allocKeeps", s) } }
 	test_allocatorResetBeforeTheDefKeepsTheNode { ["made", "kill"].do {|s| this.ok("allocKeepsBeforeDef", s) } }
 
+	// review round 5 of 10f9b30 (MED): a quit with notify off runs no ServerQuit (serverRunning was
+	// already false), and another Server object booting on the port marks nothing stale. The
+	// newAllocators of Server:quit (hasBooted false by then) must make the limiter forget its node:
+	// no setter or kill names the old ID after it. The same for a stand-alone mixer (no ServerBoot
+	// hook) after notify off, quit and a boot of the same Server object (review LOW, case A7)
+	test_quitWithNotifyOffForgetsTheNode { ["made", "noServerQuit", "noOldID"].do {|s| this.ok("quitNotifyOff", s) } }
+	test_quitWithNotifyOffStandaloneMixer { this.ok("quitNotifyOffStandalone", "noOldID") }
+
 	// review of b496c59 (LOW): kill takes off every hook the limiter registered
 	test_killRemovesTheHooks {
-		["cmdPeriod", "serverQuit"].do {|h|
+		["cmdPeriod", "serverQuit", "newAllocators"].do {|h|
 			this.ok("hooks", h ++ "Registered");
 			this.ok("hooks", h ++ "Removed");
 		}

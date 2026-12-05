@@ -9,7 +9,7 @@ SystemClock.sched(100, { "I8T-SCENARIO limiterAsync watchdog".postln; 2.exit });
 I8TMixerTestTrapAddr.ackSync = false;
 Routine({
 	var i = I8TMixerTestEnv.setup, fake = I8TMixerTestEnv.fake, acked = Set.new;
-	var fresh, judge, ack, panic, cmdPeriod, oldID, says, afterReset;
+	var fresh, judge, ack, panic, cmdPeriod, oldID, says, afterReset, quitNotifyOff;
 	0.3.wait;
 	// a new main (createNew) and a model for its limiter; the log starts with its creation
 	fresh = {
@@ -219,6 +219,7 @@ Routine({
 	// review round 4 of 41bf977 (MED-1): newAllocators also comes from Server:clientID_ on a
 	// server that keeps running (s.notify_(false); s.notify_(true)). Its node is still there, so
 	// the limiter must not forget it: a setter after it reaches the node, and kill frees it.
+	// (the fake is booted: hasBooted true, as on a running server; round 5 resets only when it is false)
 	// 10. the allocator reset on a running server, after the node exists
 	{
 		var mm = fresh.value, m = mm[0], model = mm[1], lim = m.mixer.limiter;
@@ -273,17 +274,67 @@ Routine({
 		says.("bootBeforeDef", "noOldID", if( hits.isEmpty ) { "" } { "% to the old ID %".format(hits, id) });
 	}.value;
 	// 14. kill takes every hook the limiter registered off (review of b496c59, LOW): CmdPeriod,
-	// ServerQuit. A leaked hook keeps the killed limiter alive and running on every Cmd-. / quit
+	// ServerQuit, newAllocators. A leaked hook keeps the killed limiter alive and running on every Cmd-. / quit
 	{
 		var mm = fresh.value, m = mm[0], lim = m.mixer.limiter, hooks;
 		hooks = {[
 			["cmdPeriod", CmdPeriod.objects.includes(lim)],
-			["serverQuit", (ServerQuit.objects.at(fake) ? []).includes(lim)]
+			["serverQuit", (ServerQuit.objects.at(fake) ? []).includes(lim)],
+			["newAllocators", NotificationCenter.registrationExists(fake, \newAllocators, lim)]
 		]};
 		ack.value;
 		hooks.value.do {|h| says.("hooks", h[0] ++ "Registered", if( h[1] ) { "" } { "not registered" }) };
 		m.kill;
 		hooks.value.do {|h| says.("hooks", h[0] ++ "Removed", if( h[1] ) { "still registered after kill" } { "" }) };
+	}.value;
+
+	// review round 5 of 10f9b30 (MED): a quit with notify off. ServerStatusWatcher:serverRunning_
+	// runs ServerQuit only on a change, and notify_(false) had already made serverRunning false, so
+	// no ServerQuit comes; and when a DIFFERENT Server object boots on that port nothing marks the
+	// mixer stale. Server:quit's newAllocators (hasBooted already false there) is then the only
+	// signal: after it no command may name the old ID. quitNotifyOff: a quit as Server:quit does it
+	// with notify off (the status watcher quits without a ServerQuit, then newAllocators); the
+	// fake is made running again afterwards
+	quitNotifyOff = {|then|
+		var quitRan = false, qf = { quitRan = true };
+		ServerQuit.add(qf, fake);
+		fake.statusWatcher.notified = false;
+		fake.quit(watchShutDown: false);
+		ServerQuit.remove(qf, fake);
+		then.value(quitRan);
+		fake.statusWatcher.notified = true;
+		fake.statusWatcher.serverRunning = true;
+	};
+	// 15. the main's limiter (the reviewer's A9: then another Server object boots on the port)
+	{
+		var mm = fresh.value, m = mm[0], model = mm[1], lim = m.mixer.limiter, id = lim.synth.nodeID, mark;
+		lim.level_(-6);
+		ack.value;
+		model.feed;
+		says.("quitNotifyOff", "made", if( model.node.notNil ) { "" } { "no node before the quit" });
+		mark = I8TMixerTestTrapAddr.log.size;
+		quitNotifyOff.({|quitRan|
+			says.("quitNotifyOff", "noServerQuit", if( quitRan ) { "ServerQuit ran: not the notify-off quit" } { "" });
+			lim.level_(-12.5); lim.bypass_(true);
+			m.kill;
+			says.("quitNotifyOff", "noOldID", oldID.(mark, id).collect {|h| "% to the old ID %".format(h, id) }.join("; "));
+		});
+	}.value;
+	// 15b. a stand-alone (non-main) mixer, which has no ServerBoot hook (the reviewer's A7): notify
+	// off, quit, then the same Server object boots (ServerBoot marks only the main's mixer stale)
+	{
+		var mm = fresh.value, m = mm[0], mx, lim, id, mark;
+		mx = I8TMixer(m); mx.setupMaster;
+		lim = mx.limiter; id = lim.synth.nodeID;
+		lim.level_(-6);
+		ack.value;
+		mark = I8TMixerTestTrapAddr.log.size;
+		quitNotifyOff.({|quitRan|
+			ServerBoot.run(fake);
+			lim.level_(-12.5); lim.bypass_(true);
+			mx.free; m.kill;
+			says.("quitNotifyOffStandalone", "noOldID", oldID.(mark, id).collect {|h| "% to the old ID %".format(h, id) }.join("; "));
+		});
 	}.value;
 
 	"I8T-SCENARIO limiterAsync finished".postln;
