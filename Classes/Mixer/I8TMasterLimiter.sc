@@ -31,8 +31,14 @@ I8TMasterLimiter {
 	// state until then, and send /n_set once the /s_new has gone (the server runs commands in
 	// order, so every /n_set reaches the node after its /s_new). So the node always gets the
 	// client's state, in any order of setters, Cmd-., double Cmd-. or createNew.
-	// defReady: the /synced came and the /s_new was sent. defSyncId / defFunc: the /sync waited for.
+	// defReady: the /synced came and the /s_new was sent (false again once free sent the /n_free).
+	// defSyncId / defFunc: the /sync waited for.
 	var <defReady = false, defSyncId, defFunc;
+	// a Cmd-. freed every node and the mixer's rebuild has not run yet: masterGroup is not on the
+	// server, so a /synced landing now makes no /s_new (it would fail: Group not found); the
+	// rebuild carries the node instead (rebuildMsg). A mixer that never rebuilds (not main's)
+	// has no masterGroup after a Cmd-. either, so it stays set there.
+	var <rebuildPending = false;
 
 	*new {|mixer, bypass = false| ^super.new.init(mixer, bypass) }
 
@@ -48,20 +54,40 @@ I8TMasterLimiter {
 		// the def is built here (no file in Sounds/); /sync is answered once the /d_recv is done
 		server.sendMsg("/d_recv", this.class.def.asBytes);
 		server.sendMsg("/sync", defSyncId);
+		CmdPeriod.add(this);
 	}
 
-	// the def is on the server: create the node, with the state as it is now
+	// CmdPeriod: the server is about to free every node (Server:freeAll), and the mixer's rebuild
+	// comes later (ServerTree runs in a fork, after a /sync)
+	cmdPeriod { rebuildPending = true }
+
+	// the def is on the server: create the node, with the state as it is now (unless a Cmd-. took
+	// masterGroup: then the rebuild creates it, see rebuildPending)
 	defLoaded {
-		this.free;
+		this.stopWaiting;
 		defReady = true;
-		synth.server.sendMsg(*this.newMsg);
+		if( rebuildPending.not ) { synth.server.sendMsg(*this.newMsg) };
 	}
 
-	// stops waiting for the def (I8TMixer:free, so a killed main makes no node); safe twice
-	free {
+	stopWaiting {
 		defFunc !? { defFunc.free };
 		defFunc = nil;
 		defSyncId = nil;
+	}
+
+	// I8TMixer:free (I8TMain:kill, I8TMain:free): takes this limiter off the server. A node that
+	// was created (or is carried by a rebuild already sent: the server runs commands in order) gets
+	// an /n_free; a limiter still waiting for its def stops waiting, so no node comes later. The
+	// def itself stays loaded: it is shared by name with every other main's limiter (ASSUMED).
+	// After this the setters only store the state. Safe twice.
+	free {
+		this.stopWaiting;
+		CmdPeriod.remove(this);
+		if( defReady ) {
+			defReady = false;
+			// errors off for this command: after a Cmd-. whose rebuild never came the node is gone
+			synth.server.sendBundle(nil, ["/error", -1], synth.freeMsg);
+		};
 	}
 
 	*defName { ^\i8tMasterLimiter }
@@ -132,5 +158,8 @@ I8TMasterLimiter {
 	// R10 (I8TMixer:rebuild): re-creates the node, same ID. nil while the def is not on the
 	// server yet: the /s_new would fail there, and defLoaded creates the node (with the state as
 	// it is then) when the def lands, Cmd-. or not
-	rebuildMsg { ^if( defReady ) { this.newMsg } }
+	rebuildMsg {
+		rebuildPending = false;
+		^if( defReady ) { this.newMsg }
+	}
 }

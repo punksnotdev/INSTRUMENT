@@ -2966,7 +2966,9 @@ With two mains (`INSTRUMENT(s, true)`, `createNew`) each main has its own limite
 hardware outputs, and the older main's runs last, on the sum of both. Bypassing the newer one
 does not unlimit anything (the older one still limits the sum), and bypassing only the older one
 lets the newer main's limited signal plus the older main's raw signal through. To hear the mix
-unlimited, bypass both.
+unlimited while both mains run, bypass both. Killing a main (`i.kill`) takes its limiter off the
+server, so after `i.kill; i = INSTRUMENT()` only the new main's limiter is left, and its bypass
+alone decides.
 
 Not limited: only sound that goes through INSTRUMENT's master to `mixer.outbus` is. SynthDefs
 that write `Out.ar(0, ...)` straight to the hardware outputs, raw `{ }.play`, NodeProxy monitors

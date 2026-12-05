@@ -138,7 +138,8 @@ I8TMixer : Sequenceable
 		syncFunc !? { syncFunc.free };
 		syncFunc = nil;
 		syncId = nil;
-		// a limiter still waiting for its def makes no node after a kill
+		// the limiter leaves the server too: its node is freed, or, still waiting for its def, it
+		// makes none (a killed main's limiter would otherwise run last, out of reach)
 		limiter !? { limiter.free };
 	}
 

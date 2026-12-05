@@ -35,4 +35,17 @@ TestI8TMixerFixLimiterAsync : I8TMixerTestCase {
 
 	// I8TMixer:free (I8TMain:kill) stops the wait: a killed main gets no limiter node later
 	test_killBeforeTheDef { this.ok("killBeforeDef", "node") }
+
+	// review of 4db9ca1 (MED): kill frees the limiter's node; a setter after it sends nothing; the
+	// next main's limiter is then the only one (the reviewer's repro)
+	test_killFreesTheNode { ["made", "freed", "setterAfterKill", "newMain", "oneNode"].do {|s| this.ok("killAfterDef", s) } }
+
+	// ten create/kill cycles (killed after and before the def lands) leave no limiter node
+	test_killCyclesLeaveNoNode { ["nodes", "failures"].do {|s| this.ok("killCycles", s) } }
+
+	test_killBetweenCmdPeriodAndRebuild { this.ok("killInCmdPeriod", "node") }
+
+	// review of 4db9ca1 (LOW): a /synced between a Cmd-.'s /g_freeAll and the rebuild makes no
+	// /s_new into the freed group; the rebuild creates the node with the state
+	test_syncedBetweenCmdPeriodAndRebuild { ["rebuilt", "after"].do {|s| this.ok("syncedInCmdPeriod", s) } }
 }
