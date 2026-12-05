@@ -1,5 +1,8 @@
 I8TMixer : Sequenceable
 {
+	// L13(a), R58: the master safety clipper (I8TMasterLimiter) is on in every new mixer.
+	// Set it to false before INSTRUMENT() to start with the stage bypassed.
+	classvar <>limiterDefault = true;
 
 	var channels;
 	var channelGroups;
@@ -21,6 +24,7 @@ I8TMixer : Sequenceable
 	var <fxNodeGroup;
 
 	var <masterGroup;
+	var <limiter; // I8TMasterLimiter: the last node of masterGroup
 
 	// this mixer's own ServerTree / ServerBoot functions. Each live main's mixer has its own
 	// (a createNew main no longer replaces the first one's); I8TMain:kill and free remove them.
@@ -73,6 +77,9 @@ I8TMixer : Sequenceable
 		master = this.createMasterChannels();
 
 		masterFx = this.addFxChain('master',nil,master);
+
+		// after everything else, so the node IDs above stay the same
+		limiter = I8TMasterLimiter(this, limiterDefault != true);
 
 		this.registerTreeRebuild;
 
@@ -163,6 +170,8 @@ I8TMixer : Sequenceable
 		chans.do {|ch| msgs.addAll( ch.rebuildMsgs ) };
 		// listeners sit after their source's outSynth: every channel must exist first
 		chans.do {|ch| msgs.addAll( ch.rebuildListenerMsgs ) };
+		// the limiter, at the tail of masterGroup, with its level and bypass as they were
+		limiter !? { msgs.add( limiter.rebuildMsg ) };
 		treeEpoch = treeEpoch + 1;
 		syncId = UniqueID.next;
 		syncSince = Main.elapsedTime;

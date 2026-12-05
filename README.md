@@ -2932,6 +2932,38 @@ i.volume = 1;
 
 ```
 
+### Master Limiter
+
+A safety clipper sits at the very end of the master path (after the master FX and the master
+channels' eq, compressor and low cut), just before the hardware outputs. It is **on by default**.
+It has no look-ahead and adds no delay (`latency` is 0), so live instruments and MIDI input are
+never delayed: each output sample depends only on the same input sample.
+
+Below the knee (2 dB under the ceiling: -3 dBFS by default) the signal passes bit for bit
+unchanged. Between the knee and the ceiling (-1 dBFS) a tanh curve bends it smoothly toward
+the ceiling, which the output never exceeds. Loud material is distorted rather than turned down:
+it is a safety net, not a mastering limiter.
+
+```SuperCollider
+
+i = INSTRUMENT();
+
+i.mixer.limiter.level = -3;      // ceiling in dBFS, from -24 to 0 (default -1); knee 2 dB under it
+i.mixer.limiter.bypass = true;   // off (the output is then exactly what it was without it)
+i.mixer.limiter.bypass = false;  // on again
+i.mixer.limiter.latency;         // 0
+
+// start new sessions with the limiter bypassed:
+I8TMixer.limiterDefault = false; // before INSTRUMENT()
+
+```
+
+The level and bypass survive Cmd-. (the mixer rebuilds and the limiter comes back as it was).
+
+Not limited: only sound that goes through INSTRUMENT's master is. SynthDefs that write
+`Out.ar(0, ...)` straight to the hardware outputs, raw `{ }.play`, NodeProxy monitors that skip
+the mixer, and anything outside INSTRUMENT are not covered.
+
 ### BPM Alias
 
 `bpm` and `bpm_` are aliases for `tempo`:
