@@ -1,3 +1,5 @@
+// seq-core E1 (11-28): waitTolerance is gone (track times are computed from the anchor, no drift);
+// these cases pass unchanged and now pin the anchor model (locate: an event within 1e-6 beats is due).
 // S24 (review 11-21, follow-up of B1): pins of main's float window for a step whose computed
 // position is a rounding error before the start position (ParameterTrack:waitTolerance,
 // 1e-9 x max(1, |beat|)). w1c route B (11-23): the ulp-scaled window and the step snap were backed

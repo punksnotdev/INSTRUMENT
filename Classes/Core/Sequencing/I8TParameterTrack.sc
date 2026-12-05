@@ -25,11 +25,19 @@ ParameterTrack
 	var currentPlayingKey;
 
 	var routine;
-	var activeSequenceInfo;
-	var activeSequenceDuration;
 
 	var <>pendingRestart;
-	var cycleOrigin;    // R31b: clock beat where the playing sequence was at step 0 (for resume)
+
+	// seq-core E1 (plan PLAN-i8t-sequencer-core-2026-11-21 §2.2): the adopted sequence as arrays, the
+	// anchor and a cursor. Position is a function of the clock beat b, nothing accumulates:
+	//   time of event j in cycle c = anchor + (c * cycle + shuffle(pos[j])) / speed
+	var <anchor;        // clock beat of step 0 of cycle 0 (kept across stop and panic: R31b resume)
+	var pos;            // position of each event in the cycle, in pattern beats (before speed)
+	var events;         // the events, in position order
+	var <cycle;         // cycle length in pattern beats, snapped (see *snapCycle)
+	var cursorC = 0, cursorJ = 0;   // the next event to fire: cycle, index
+	var routineStarted = false;     // the play routine has located its cursor (it may have fired events)
+	var resumeFloor;    // the time of the first event not yet fired when the play routine was last stopped
 
 	var <>shuffle;
 	var <>shuffleGrid;
@@ -62,8 +70,9 @@ ParameterTrack
 
 	}
 
-	play {|position, quantize|
-		var startBeat;
+	// position: start at this pattern time (go). keepAnchor: resume (R31b) with the stored anchor,
+	// as if the track had kept playing. Otherwise the start (the bar line, or now) is step 0.
+	play {|position, quantize, keepAnchor = false|
 
 		// already running and no position asked for: keep it sounding and restart
 		// it from step 0 exactly on the next bar line (no gap until the bar, and a
@@ -82,86 +91,131 @@ ParameterTrack
 
 		// Don't start if no sequence data
 		if(this.adoptSequenceInfo.not) { ^playing };
+		if(keepAnchor and: { anchor.isNil }) { keepAnchor = false };
 
-		startBeat = position ? 0;
-
+		// The routine is only a driver: it computes the next event's time from the anchor, waits
+		// the difference to now (stopping at bar lines for a pending restart), and fires. No wait
+		// is added to another, so there is no drift (F3 M3).
+		routineStarted = false;
 		routine = Routine({
-			var previousBeatPos, previousShuffledPos, waitBeats, remainingBeats;
-			var cycleSequenceInfo, cycleDuration;
-			var shuffledPos;
-			var restart;
-			var triggerError;
+			var start, next, triggerError, bar, lo;
 
-			// B1 (review 11-21): an origin is the grid beat it stands for, never a float clock
-			// read. Started on the bar grid (quantize > 0: play, resume, go at a bar line), the
-			// start is that bar: whole bars x quantize. go(t, now: true) (quantize 0) has no grid:
-			// its origin is the caller's logical beat. Then, as the seq-core plan, anchor = B - t.
-			cycleOrigin = this.gridBeat(thisThread.beats, quantize) - startBeat;
+			// B1: an anchor is the grid beat it stands for, never a float clock read. Started on
+			// the bar grid (quantize > 0: play, resume, go at a bar line) the start is that bar;
+			// go(t, now: true) (quantize 0) starts at the caller's logical beat. anchor = start - t.
+			start = this.gridBeat(thisThread.beats, quantize);
+			if(keepAnchor.not) { anchor = start - this.snapOffset(position ? 0) };
+			if(keepAnchor) {
+				// E1 review BLOCKER (resume only): the anchor may carry its caller's drift (a go(t)
+				// from a user Routine with relative waits: -1.16e-6 after 5000 x 0.1.wait at 1e6),
+				// so the step meant for this bar can lie a hair before it. An event up to
+				// *resumeLateWindow before the bar is due and plays on the bar, but never one that
+				// already played before the stop (resumeFloor): the track has been silent since,
+				// so this cannot double a step.
+				lo = start - this.class.resumeLateWindow;
+				if(resumeFloor.notNil) { lo = max(lo, resumeFloor - 1e-9) };
+				this.locate(start, max(1e-6, start - lo));
+			} {
+				this.locate(start);
+			};
+			routineStarted = true;
 			loop {
-				// Snapshot sequence data for this cycle. Hot-swapped data
-				// (pendingRestart) is only adopted on the next bar line.
-				cycleSequenceInfo = activeSequenceInfo;
-				cycleDuration = activeSequenceDuration;
-				restart = false;
-
 				// the track speed may have changed since the cycle was adopted
-				if(this.isPlayableCycle(cycleDuration).not) {
-					this.warnUnplayableCycle(cycleDuration);
+				if(this.isPlayableCycle(cycle).not) {
+					this.warnUnplayableCycle(cycle);
 					routine = nil;
 					nil.alwaysYield;
 				};
-
-				// a start position beyond the cycle wraps around it. The cycle length is a float
-				// sum of step durations (6 x 1/6 = 0.99999999999999989) and a resume position
-				// (positionAt) carries clock drift, so a position within 1e-9 of a cycle
-				// boundary is the boundary: snap it to step 0 (audit 2026-11-21 M1, S22)
-				previousBeatPos = (startBeat * speed) % cycleDuration;
-				if((previousBeatPos < 1e-9) or: { (cycleDuration - previousBeatPos) < 1e-9 }) { previousBeatPos = 0 };
-				previousShuffledPos = this.applyShuffle(previousBeatPos);
-
-				block {|break|
-					cycleSequenceInfo.do {|event, beatPosition|
-						shuffledPos = this.applyShuffle(beatPosition);
-						waitBeats = (shuffledPos - previousShuffledPos) / speed;
-
-						// events before the start position (go/position) are skipped
-						// without moving the reference point. Defence in depth (B1): a wait in
-						// [-eps, 0) is float error, not an earlier event: it plays now, with
-						// eps = 1e-9 x max(1, |beat|) relative to the clock beat's size
-						if(waitBeats >= this.waitTolerance.neg) {
-							if(this.waitOrRestart(waitBeats.max(0))) { restart = true; break.value };
-							triggerError = this.triggerBundled(event);
-							if(triggerError.notNil) { this.reportTriggerError(triggerError) };
-							// the trigger ran on the guard's routine: if it replaced (go, play)
-							// or stopped this track's routine, this one is no longer the
-							// track's play routine and ends here
-							if(routine !== thisThread) { nil.alwaysYield };
-							previousBeatPos = beatPosition;
-							previousShuffledPos = shuffledPos;
-						};
-					};
-
-					// Wait remaining time to complete the cycle
-					remainingBeats = (cycleDuration - previousShuffledPos) / speed;
-					if(this.waitOrRestart(remainingBeats.max(0))) { restart = true };
-				};
-
-				startBeat = 0;
-
-				if(restart) {
-					// waitOrRestart returned true on a bar line: the origin is that bar beat
-					// (bar count x bar length), not thisThread.beats, which after 1/3- or
-					// 1/speed-steps is ~1e-14 early and put resume a hair past a step (B1)
-					cycleOrigin = this.gridBeat(thisThread.beats, main.sequencer.timeSignature.beats);
+				next = this.timeOf(cursorC, cursorJ);
+				if(this.waitUntil(next)) {
+					// a pending restart (re-seq, speed change) on a bar line: the new sequence
+					// starts there from step 0. The bar is the grid value, not the float read.
+					bar = this.gridBeat(thisThread.beats, main.sequencer.timeSignature.beats);
 					if(this.adoptSequenceInfo.not) {
 						routine = nil;
 						nil.alwaysYield;
 					};
+					anchor = bar;
+					this.locate(bar);
+				} {
+					next = events[cursorJ];
+					cursorJ = cursorJ + 1;
+					if(cursorJ >= pos.size) { cursorJ = 0; cursorC = cursorC + 1 };
+					triggerError = this.triggerBundled(next);
+					if(triggerError.notNil) { this.reportTriggerError(triggerError) };
+					// the trigger ran on the guard's routine: if it replaced (go, play)
+					// or stopped this track's routine, this one is no longer the
+					// track's play routine and ends here
+					if(routine !== thisThread) { nil.alwaysYield };
 				};
 			};
 		}).play(main.clock, quant: quantize);
 
 		^playing;
+	}
+
+	// R31b (SequencerTrack:resumeParameterTracks): restart on the next bar line at the position
+	// the stored anchor gives there, as if the track had kept playing (a track that never played
+	// starts from step 0)
+	resume { ^this.play(nil, nil, true) }
+
+	// on resume, an event this many beats before the resume bar line still plays (on the bar).
+	// Far above a drifted caller's error (about 1e-6 at beat 1e6), far below a step (1e-4 beats is
+	// 50 microseconds at 120 BPM)
+	*resumeLateWindow { ^1e-4 }
+
+	// ---- E1 arithmetic (no clock; FA-4 tests it alone)
+
+	// the cycle, snapped to the nearest fraction with a denominator up to 10,000 when within 1e-9
+	// of it: 6 x 1/6 sums to 0.99999999999999989 and 3 x "1:1/3" to 0.99999999999999001 (F3 M1)
+	*snapCycle {|duration|
+		var frac, snapped;
+		if(duration.isNumber.not or: { duration.isNaN } or: { duration.abs == inf } or: { duration <= 0 }) { ^duration };
+		frac = duration.asFraction(10000, false);
+		snapped = frac[0] / frac[1];
+		^if((snapped - duration).abs < 1e-9, { snapped }, { duration })
+	}
+
+	// lay out an Order of events (key = position) with the cycle length
+	prLayout {|info, duration|
+		pos = info.indices.asArray;
+		events = info.array.asArray;
+		cycle = this.class.snapCycle(duration);
+		cursorC = 0; cursorJ = 0;
+	}
+
+	// PRIVATE, for tests only (I8TSeqTestBareTrack): set the anchor without playing
+	prSetAnchor {|beat| anchor = beat }
+
+	// the clock beat of event j in cycle c
+	timeOf {|c, j| ^anchor + (((c * cycle) + this.applyShuffle(pos[j])) / speed) }
+
+	// point the cursor at the first event whose time is at or after b - tolerance beats (default
+	// 1e-6, plan §2.2; a resume passes its late window); answers [c, j]
+	locate {|b, tolerance = 1e-6|
+		var x, tol = tolerance * speed, c, r, j;
+		if(pos.isNil or: { pos.size == 0 } or: { anchor.isNil }) { ^[cursorC, cursorJ] };
+		x = (b - anchor) * speed;
+		c = ((x + tol) / cycle).floor;
+		r = x - (c * cycle);
+		j = pos.detectIndex {|p| this.applyShuffle(p) >= (r - tol) };
+		if(j.isNil) { c = c + 1; j = 0 };
+		cursorC = c; cursorJ = j;
+		^[c, j]
+	}
+
+	// a start offset (go(t)) a rounding error away from a step or a cycle boundary is that step:
+	// go(1 + 5e-15, now) plays step 2 with its next step exactly a beat later (S24e)
+	snapOffset {|t|
+		var x, c, r, j;
+		if(pos.isNil or: { pos.size == 0 } or: { cycle.isNil }) { ^t };
+		x = t * speed;
+		c = ((x + 1e-9) / cycle).floor;
+		r = x - (c * cycle);
+		j = pos.detectIndex {|p| (p - r).abs < 1e-9 };
+		if(j.notNil) { ^((c * cycle) + pos[j]) / speed };
+		if((cycle - r).abs < 1e-9) { ^((c + 1) * cycle) / speed };
+		^t
 	}
 
 	// Warn once per distinct error message (the routine would otherwise warn on every event).
@@ -259,18 +313,17 @@ ParameterTrack
 			this.warnUnplayableCycle(sequenceDuration);
 			^false
 		};
-		activeSequenceInfo = newSequenceInfo;
-		activeSequenceDuration = sequenceDuration;
+		this.prLayout(newSequenceInfo, sequenceDuration);
 		^true
 	}
 
 	// A cycle shorter than 1e-3 beats (after speed) or not finite would make the
 	// play routine spin forever without letting the clock advance.
 	isPlayableCycle {|duration|
-		var cycle;
+		var beats;
 		if(duration.isNumber.not or: { speed.isNumber.not }) { ^false };
-		cycle = duration / speed;
-		^(cycle.isNaN.not and: { cycle != inf } and: { cycle >= 1e-3 })
+		beats = duration / speed;
+		^(beats.isNaN.not and: { beats != inf } and: { beats >= 1e-3 })
 	}
 
 	warnUnplayableCycle {|duration|
@@ -283,12 +336,11 @@ ParameterTrack
 		^(duration.isNumber and: { duration.isNaN.not } and: { duration != inf } and: { duration >= 0 })
 	}
 
-	// Wait 'beats' (must be called from the play routine), stepping through
-	// bar lines. Returns true as soon as a bar line is reached with a
-	// pending restart, so the new sequence starts exactly on the bar.
-	waitOrRestart {|beats|
+	// Wait until clock beat `target` (must be called from the play routine), stepping through
+	// bar lines. Returns true as soon as a bar line is reached with a pending restart, so the new
+	// sequence starts exactly on the bar; false at the target (or at once if it is past).
+	waitUntil {|target|
 		var barLength = main.sequencer.timeSignature.beats;
-		var target = thisThread.beats + beats;
 		var tolerance = 1e-6;
 		var now, nextBar;
 
@@ -304,7 +356,7 @@ ParameterTrack
 	}
 
 	// B1: the grid beat `beats` stands for: the nearest multiple of `grid` (whole grid steps x grid)
-	// when within 1e-6 of it (the bar-line tolerance of waitOrRestart), else `beats` unchanged
+	// when within 1e-6 of it (the bar-line tolerance of waitUntil), else `beats` unchanged
 	// (grid 0 = no grid: go(t, now: true) from an arbitrary function)
 	gridBeat {|beats, grid|
 		var n;
@@ -313,16 +365,16 @@ ParameterTrack
 		^if((n * grid - beats).abs < 1e-6, { n * grid }, { beats })
 	}
 
-	// B1: a computed wait in [-eps, 0) is float error and counts as 0; eps relative to the beat size
-	waitTolerance { ^1e-9 * max(1, thisThread.beats.abs) }
-
-	// R31b (Sequencer:resume): the position this track would be at on clock beat `at` had it kept
-	// playing since it last started, or nil if it never played
-	positionAt {|at| ^cycleOrigin !? {|origin| at - origin } }
-
 	stop {|position|
 		playing = false;
-		if(routine.notNil) { routine.stop; routine = nil };
+		if(routine.notNil) {
+			// resume's lower bound: every event fired so far is before the cursor's event (a routine
+			// that never started fired nothing, and an earlier floor still holds)
+			if(routineStarted and: { anchor.notNil } and: { pos.notNil } and: { pos.size > 0 }) {
+				resumeFloor = this.timeOf(cursorC, cursorJ)
+			};
+			routine.stop; routine = nil
+		};
 		^playing;
 	}
 
@@ -624,8 +676,10 @@ ParameterTrack
 		// second half of each pair: piecewise warp, so the off-beat moves by
 		// shuffle * grid (as before) and the rest of the half is compressed to
 		// end on the next pair. (A plain shift carried events past the next one.)
+		// E1 review LOW1: never past the cycle end (7 steps of 0.25 with shuffle 0.8 put step 7 at
+		// 1.9 of a 1.75 cycle, after the next downbeat, which then came late with it)
 		if(posInPair >= (shuffleGrid - tolerance)) {
-			^(pairStart + (shuffleGrid * (1 + shuffle)) + ((posInPair - shuffleGrid) * (1 - shuffle)))
+			^min(pairStart + (shuffleGrid * (1 + shuffle)) + ((posInPair - shuffleGrid) * (1 - shuffle)), cycle ? inf)
 		};
 		^beatPosition
 	}
@@ -725,7 +779,7 @@ ParameterTrack
 		};
 
 		// If currently playing, the routine swaps to the new data on the
-		// next bar line (see waitOrRestart). If playing but idle (no data
+		// next bar line (see waitUntil). If playing but idle (no data
 		// before) or its routine died, start it now, quantized to the bar.
 		// (state 6 = done; a routine still waiting for its first bar is state 0)
 		if(playing == true) {

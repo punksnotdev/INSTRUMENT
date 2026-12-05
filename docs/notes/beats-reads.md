@@ -29,29 +29,54 @@ seconds, not a clock beat, so the grep does not list it. A second pass looked fo
 throttles (`I8TMain.sc:1188`, `I8TInstrumentGroup.sc:444`, `I8TParser.sc:42/57/74`). Those keep
 seconds for "warn at most every n s" and no musical time.
 
-## Reads that feed stored state (11 lines, 12 reads)
+Seq-core T1 (R41 quarter-note tempo, L12 queue size; measured: same grep on i8t/seq-core over
+df76ec9, 2026-11-28 ~12:20 CST): still 17 lines, none moved. T1 adds and changes no beat read. It
+changes what a beat is worth in seconds: `i.tempo = bpm` sets `clock.tempo = bpm / 60` (was
+`/ 120`), and the main's clock is built as `TempoClock.new(120 / 60, queueSize: 2048)` instead of
+from `TempoClock.default.tempo`. Every read below keeps beats, so none changes meaning. Reads that
+turn beats into seconds divide by a clock's tempo: the Looper's :124/:166 divide by
+`TempoClock.default.tempo`, which T1 does not touch (still not `main.clock`, M2). Outside this
+census, `I8TMIDIManager.sc:211` reads `TempoClock.default.tempo*120` as the MIDI-clock BPM: it
+ignores the main's clock and still uses the old `* 120` factor (not changed here; Controllers lane).
+
+Seq-core E1 (position from the anchor, plan §5.2 E1; measured: same grep on i8t/seq-core over
+e02eecc, 2026-11-28 ~12:50 CST): **14 lines**: 13 lines read the beat (14 reads: `Sequencer:383` has two)
+and 1 line calls `nextTimeOnGrid`. Removed:
+`ParameterTrack:291` (the relative `target` of `waitOrRestart`, now `waitUntil(target)` with an
+absolute target), `ParameterTrack:317` (`waitTolerance`, gone with the drift it tolerated) and
+`SequencerTrack:166` (resume computed `at` for `positionAt`; resume now keeps the anchor and reads
+no beat). Moved: `ParameterTrack:99 -> :103`, `:155 -> :117`, `:224 -> :255`, `:296 -> :325`. A
+track no longer accumulates waits: every wake time is `anchor + (c * cycle + pos[j]) / speed`, one
+expression from stored values (F3-6 passes: drift below 1e-9 beats over more than 20,000
+steps of 1/6 beat from beat 4e6, measured 11-28; it failed with 1.1e-5 on e02eecc). So `thisThread.beats` inside a track's trigger is an exact event time, which
+removes the drift source of the known limit below.
+
+E1 review fix (lane e1fix; measured: same grep on i8t/seq-core 52c520b + the fix, 2026-12-05 ~03:45 CST):
+still 14 lines (13 lines with 14 reads, 1 `nextTimeOnGrid`). The fix adds no beat read: resume's lower
+bound (`resumeFloor`, the time of the first event not yet fired when the play routine stopped) is
+`timeOf(cursor)`, computed from the anchor. Moved: `ParameterTrack:103 -> :106`, `:117 -> :133`,
+`:255 -> :278`, `:325 -> :348`. The table rows below are for 52c520b + the fix.
+
+## Reads that feed stored state (10 lines after E1: 9 lines with 10 reads, 1 `nextTimeOnGrid`)
 
 | Site | What it stores | Why it is safe |
 |---|---|---|
-| `Classes/Core/Sequencing/I8TParameterTrack.sc:99` | `cycleOrigin`, the beat where the cycle was at step 0 (`positionAt`, resume) | With quantize > 0 (play, resume, a go at a bar line), `gridBeat` replaces the read with whole bars x bar length when it is within 1e-6 of one. With quantize 0 (`go(t)` outside a bar lead, including a go from another track's trigger), `gridBeat` returns the read unchanged: the origin is the RAW caller beat minus `t`, with no grid snap, and it carries the caller's drift (R9a: -2.3e-7). The code comment at :98 calls it "the caller's logical beat"; for a drifted caller it is not. It is tolerated, not removed: a later resume computes its start from this origin, and the step that drift puts in the past has a wait a little below 0, which the `waitTolerance` window (:317) plays now. Known limit, see below. |
-| `Classes/Core/Sequencing/I8TParameterTrack.sc:155` | `cycleOrigin` after a bar-line restart (re-seq, speed change) | `gridBeat(..., timeSignature.beats)`. `waitOrRestart` only returns true within 1e-6 of a bar line, so this is always that bar (S23). |
-| `Classes/Core/Sequencing/I8TParameterTrack.sc:224` | `triggerErrorsFullBar`, the bar of the last "too many errors" warning | `.floor` of beat / bar, an integer. At worst one extra or one missing warning at a bar edge. |
+| `Classes/Core/Sequencing/I8TParameterTrack.sc:106` | `anchor`, the clock beat of step 0 of cycle 0 (`timeOf`, `locate`, resume) | `start` is `gridBeat(read, quantize)`: with quantize > 0 (play, resume, a go at a bar line) the read is replaced by whole bars x bar length when within 1e-6 of one. The anchor is `start - snapOffset(t)` (an offset a rounding error, 1e-9, from a step is that step's exact position, S24e). With quantize 0 (`go(t)` outside a bar lead) `gridBeat` returns the read unchanged: the anchor is the caller's logical beat minus `t`. A caller that is another track's trigger now has an exact event time (no drift since E1); an arbitrary user Routine's beat is taken as it is (its drift is why resume takes an event up to 1e-4 beats before the bar as due, `resumeLateWindow`, E1 review BLOCKER). Resume (`keepAnchor`) does not write the anchor at all. Pinned by S29b (mutant M6). |
+| `Classes/Core/Sequencing/I8TParameterTrack.sc:133` | `anchor` after a bar-line restart (re-seq, speed change) | `gridBeat(..., timeSignature.beats)`. `waitUntil` only returns true within 1e-6 of a bar line, so this is always that bar (S23; S29a pins the snap, mutant M6). |
+| `Classes/Core/Sequencing/I8TParameterTrack.sc:278` | `triggerErrorsFullBar`, the bar of the last "too many errors" warning | `.floor` of beat / bar, an integer. At worst one extra or one missing warning at a bar edge. |
 | `Classes/Core/Sequencing/I8TSequencer.sc:128` | `lastTick`, the beat of the beat routine's last tick | `.round`. The beat routine plays at quant 1 and waits `1`, so it always stands for a whole beat. |
-| `Classes/Core/Sequencing/I8TSequencer.sc:192` | `functionErrorsFullBar[function]`, as ParameterTrack:224 | Same as ParameterTrack:224. |
+| `Classes/Core/Sequencing/I8TSequencer.sc:192` | `functionErrorsFullBar[function]`, as ParameterTrack:278 | Same as ParameterTrack:278. |
 | `Classes/Core/Sequencing/I8TSequencer.sc:307` | the bar an `atNextBar` entry aims at (`entry[\bar]`, then `\due`) | `prBarAfter` (:329) returns whole bars x bar length (with the 1e-6 rule), so the stored value is on the grid. The read itself is not kept. |
 | `Classes/Core/Sequencing/I8TSequencer.sc:383` (2 reads) | `panicNextTick`, the tick the beat routine would have run next | `lastTick + 1` (an integer, see :128) or `clock.beats.ceil` (an integer). The raw read is only compared (`< 1`). |
 | `Classes/Core/Sequencing/I8TSequencer.sc:410` (`nextTimeOnGrid(1)`) | `beats`, the beat counter, plus the ticks missed while panicked | `nextTimeOnGrid` returns a whole beat. The difference is `.round.asInteger`. |
-| `Classes/Core/Sequencing/I8TSequencerTrack.sc:166` (`nextTimeOnGrid(bar)`) | `at`, the bar line resume plays on. Through `play(positionAt(at))` it becomes the resumed track's origin | A whole-bar beat, and the resumed play runs at bar quantize, so its new origin is `gridBeat(bar) - start`. The start `at - cycleOrigin` carries the old origin's error (raw drift for a quantize-0 origin). A start within 1e-9 of a cycle boundary snaps to step 0 (ParameterTrack:119, S22); any other step the error puts a little in the past plays now through the `waitTolerance` window. |
 | `Classes/Harmony/I8THarmonyLive.sc:89` | `curBeats`, the beat of the last vertical chosen | Raw float, but only compared with a 0.001-beat tolerance ("has the logical time moved on"). No position is derived from it. |
 | `Extensions/Looper/I8TLooper.sc:160` | `lastDuration`, the beat a recording started | Raw `TempoClock.default` beat. It is used at :124 (stopRecording) and :166 (Cmd-. frees the rec synth), each time as end minus start over tempo: a buffer length in seconds, where millisecond precision is enough. It reads `TempoClock.default`, not `main.clock` (Looper tempo-follow is open, audit Q6). |
 
-## Local reads (6 lines)
+## Local reads (4 lines after E1)
 
 | Site | What it computes | Why it is safe |
 |---|---|---|
-| `Classes/Core/Sequencing/I8TParameterTrack.sc:291` | `target` of one `waitOrRestart` call | Used within this call only. The play routine's own time accumulates rounding across waits, which is why bar-line tests use a 1e-6 tolerance. |
-| `Classes/Core/Sequencing/I8TParameterTrack.sc:296` | `now` inside the `waitOrRestart` loop: the bar-line test and the next wait | Compared with a 1e-6 tolerance. |
-| `Classes/Core/Sequencing/I8TParameterTrack.sc:317` | `waitTolerance`, the float window for a step whose wait is a little below 0 (used at :131) | 1e-9 x max(1, \|beat\|). It scales with the beat: about 1e-8 at beat 10, 2e-4 at beat 2e5, 1e-3 at beat 1e6 (arithmetic). That width is what tolerates a drifted quantize-0 origin (S25, R9a, Q12). It also means a real step up to that far in the past plays as if due now at large beats (review E1/E4: a step 1e-4 beats in the past replays at beat 2e5); that case is left to the seq-core lane. |
+| `Classes/Core/Sequencing/I8TParameterTrack.sc:348` | `now` inside the `waitUntil` loop: the bar-line test and the next wait to an absolute target (`timeOf`) | Compared with a 1e-6 tolerance. The wait is `min(target, nextBar) - now`, so the routine wakes at the target itself (`now + (target - now)` is exact for nearby doubles), and nothing carries to the next event. |
 | `Classes/Core/Sequencing/I8TSequencer.sc:143` | `waitToNextBar`: the bar routine's wait to the next bar line | `+ 1e-6` before `floor`, so a read a hair before a bar does not wait a whole bar. |
 | `Extensions/Looper/I8TLooper.sc:124` | `recDuration`, the recording length | See :160. |
 | `Extensions/Looper/I8TLooper.sc:166` | `durations[nextLayer]` when Cmd-. frees the rec synth (its `onFree`): the length recorded up to then | Same as :124: end minus the :160 start over tempo, a buffer length in seconds, where millisecond precision is enough. Also `TempoClock.default`, not `main.clock`. |
@@ -62,13 +87,19 @@ New code that keeps a beat for later (an origin, an anchor, a "started at") keep
 stands for when it has one: snap it (`ParameterTrack:gridBeat`, `.round` for whole beats) or take
 it from the grid (`nextTimeOnGrid`, `prBarAfter`).
 
-## Known limit: stored-origin drift
+## Known limit: stored-origin drift (before E1)
 
 A quantize-0 origin (`go(t)` from an arbitrary caller, e.g. another track's trigger) is the raw
 caller beat. Its drift is not corrected; it is only tolerated, by the 1e-9 x |beat| window, when a
 later resume measures positions from it. Two consequences: a drift wider than the window at small
 beats is not covered, and at large beats the same window is wide enough to replay a real step
 slightly in the past (E1/E4). The seq-core anchor design (plan E-steps) removes the drift at the
-source, and the E1/E4 and tighter-window cases move to that lane. History: w1c tried an ulp-scaled
+source, and the E1/E4 and tighter-window cases move to that lane. **E1 status:** track times no
+longer drift, `waitTolerance` is gone, and `locate` takes an event within a fixed 1e-6 beats (not
+scaled by the beat) as due. S24 and S25 pass unchanged on E1 (measured). **E1 review fix:** a quantize-0
+anchor still carries a user caller's drift (a Routine with relative waits), so on resume only `locate`
+takes an event up to 1e-4 beats before the resume bar as due (`ParameterTrack:resumeLateWindow`), never
+one at or before the last event fired before the stop (`resumeFloor`); the track is silent since the
+panic, so this cannot double a step (S27). History: w1c tried an ulp-scaled
 window plus a snap of starts to the step grid; three rounds each exposed drift elsewhere, and the
 coordinator backed it out (route B, 11-23).
