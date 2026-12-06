@@ -83,11 +83,19 @@ track's pending change). Moved: `Sequencer:128 -> :132`, `:143 -> :147`, `:383 -
 (those belong to the bar and beat routines, which E3/E4 replace). The table rows below are for
 0d8e5d3 + E2.
 
-## Reads that feed stored state (6 lines after E2: 5 lines with 6 reads, 1 `nextTimeOnGrid`; plus the compare-only `I8TTimeline:76`)
+Seq-core E2 fix round (lane e2c; measured: same grep on i8t/seq-core 4ed6cbd + the fix, 2026-12-05
+~08:30 CST): still **10 lines**, no beat read added or removed. `armFor` keeps an overdue armed
+callback while it is still in the clock queue (`prArmedLive`, `I8TTimeline:152`, scans
+`main.clock.queue` for the callback object only when its beat has passed); that reads the queue, not
+the beat. The catch-up instant's due times come from the tracks' `nextTime` (anchor arithmetic). Moved:
+`I8TTimeline:72 -> :83` (`now`), `:76 -> :86` (`prInInstant`). `ParameterTrack` lines that call `now`
+moved (`:140 -> :142`, `:171 -> :175`, `:406 -> :410`; comment and `label` lines above them).
+
+## Reads that feed stored state (6 lines after E2: 5 lines with 6 reads, 1 `nextTimeOnGrid`; plus the compare-only `I8TTimeline:86`)
 
 | Site | What it stores | Why it is safe |
 |---|---|---|
-| `Classes/Core/Sequencing/I8TTimeline.sc:72` (`now`) | Through its callers: a track's `anchor` (`ParameterTrack:play` for `go(t, now: true)`, quantize 0: `anchor = now - t`), a pending change's target bar (`meter.barAfter(now)`, `meter.barAtOrAfter(now)`), the bar of a warning, and the beat the timeline arms for (`armFor`, never before now) | Inside an instant it returns T, a stamped beat (an event time computed from the anchor, or a bar from the meter), never a clock read. Outside one, a bar target goes through the meter (whole bars x bar length: on the grid whatever the read was). Only the quantize-0 anchor keeps the read as it is: the caller's logical beat (exact when the caller is another track's trigger, since E1; a user Routine's drift is why resume takes an event up to 1e-4 beats before the bar as due, `resumeLateWindow`, R60). |
+| `Classes/Core/Sequencing/I8TTimeline.sc:83` (`now`) | Through its callers: a track's `anchor` (`ParameterTrack:play` for `go(t, now: true)`, quantize 0: `anchor = now - t`), a pending change's target bar (`meter.barAfter(now)`, `meter.barAtOrAfter(now)`), the bar of a warning, and the beat the timeline arms for (`armFor`, never before now) | Inside an instant it returns T, a stamped beat (an event time computed from the anchor, or a bar from the meter), never a clock read. Outside one, a bar target goes through the meter (whole bars x bar length: on the grid whatever the read was). Only the quantize-0 anchor keeps the read as it is: the caller's logical beat (exact when the caller is another track's trigger, since E1; a user Routine's drift is why resume takes an event up to 1e-4 beats before the bar as due, `resumeLateWindow`, R60). |
 | `Classes/Core/Sequencing/I8TSequencer.sc:132` | `lastTick`, the beat of the beat routine's last tick | `.round`. The beat routine plays at quant 1 and waits `1`, so it always stands for a whole beat. |
 | `Classes/Core/Sequencing/I8TSequencer.sc:379` (2 reads) | `panicNextTick`, the tick the beat routine would have run next | `lastTick + 1` (an integer, see :132) or `clock.beats.ceil` (an integer). The raw read is only compared (`< 1`). |
 | `Classes/Core/Sequencing/I8TSequencer.sc:408` (`nextTimeOnGrid(1)`) | `beats`, the beat counter, plus the ticks missed while panicked | `nextTimeOnGrid` returns a whole beat. The difference is `.round.asInteger`. |

@@ -39,6 +39,22 @@ var l = List.new;
 		m.clock.schedAbs(base + 9.5, { h.pt(m, \a).stop; nil });
 		m.clock.schedAbs(base + 10.5, { h.pt(m, \a).play; nil });
 	}, 11, [[16, 2], [17, 3]]));
+	// E2 review LOW (P3 C2): a track that never played. Seq at 0.5 (its start pending for bar 4), panic
+	// at 1.3, resume at 6.2: the start lands on 4 (D3), so on 8 it plays '2' as if it had started
+	// there (main 9cbbcff, before D3: '1' on 8)
+	l.add((name: "S28 D3: a track that never played (start pending for 4 at the panic) resumes with '2' on 8 base %".format(base),
+		beats: 14,
+		setup: {|m|
+			if(base > 0) { m.clock = TempoClock.new(m.clock.tempo); m.clock.beats = base };
+			m.a = h.inst(m, \a);
+			m.clock.schedAbs(base + 0.5, { m.a.seq(\trigger, "1 2 3"); nil });
+			m.clock.schedAbs(base + 1.3, { m.clock.clear; m.sequencer.panic;
+				m.clock.schedAbs(base + 6.2, { m.sequencer.resume; nil }); nil });
+		},
+		check: {|m|
+			var f = List.new, got = m.a.vals(base, base + 10.1).collect({|e| [e[0] - base, e[1]] });
+			h.expect(f, h.sameEvents(got, [[8, 2], [9, 3], [10, 1]]), "events = " ++ got.asCompileString);
+			f }));
 };
 l
 }

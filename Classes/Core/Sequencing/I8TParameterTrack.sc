@@ -94,6 +94,8 @@ ParameterTrack
 	}
 
 	playing { ^state == \playing }
+	// "instrument.parameter", for warnings
+	label { ^"%.%".format(track.tryPerform(\name), name) }
 	// R16: a re-seq or speed change waiting for its bar line
 	pendingRestart { ^pendingMode == \restart }
 
@@ -153,8 +155,10 @@ ParameterTrack
 	}
 
 	// R31b (SequencerTrack:resumeParameterTracks): restart on the next bar line at the position
-	// the stored anchor gives there, as if the track had kept playing (a track that never played
-	// starts from step 0)
+	// the stored anchor gives there, as if the track had kept playing. D3: a start still pending at
+	// the panic (a track that never played) lands on the bar it was aimed at, so the track resumes as
+	// if it had started there (seq at 0.5, panic at 1.3, resume at 6.2: '2' of '1 2 3' on 8, S28).
+	// Only a track with no anchor at all (it never had data) starts from step 0 on the resume bar.
 	resume { ^this.play(nil, nil, true) }
 
 	// on resume, an event this many beats before the resume bar line still plays (on the bar).
