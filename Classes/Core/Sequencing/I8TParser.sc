@@ -6,6 +6,8 @@ I8TParser {
 	// R40: words ending in x + count met by the current parse ("clapx2"), and the warning posted
 	classvar wordRepeats, <lastWordRepeatWarning, <wordRepeatWarnCount = 0;
 	classvar wordDynamics, <lastWordDynamicWarning, <wordDynamicWarnCount = 0;
+	// A9: operators whose operand was a lone "/" in the current parse ("1:/"), and the warning posted
+	classvar slashOps, <lastSlashWarning, <slashWarnCount = 0;
 	// tests only: true = the 605d930 step rule (no R13 masking), the oracle for the musical-value
 	// cells of the step matrix (TestI8TParser:test_W10_stepMatrixMusicalValuesAsBase)
 	classvar <>baseStepRule = false;
@@ -30,12 +32,28 @@ I8TParser {
 	// for bare operator steps ("x2" in "0 2 x2 4"), which are ignored as on 605d930.
 	*parse {|input, initialDuration|
 		var res;
-		bareOps = nil; wordRepeats = nil; wordDynamics = nil;
+		bareOps = nil; wordRepeats = nil; wordDynamics = nil; slashOps = nil;
 		res = this.prParse(input, initialDuration);
 		if( bareOps.notNil ) { this.prWarnBare(input, bareOps); bareOps = nil };
 		if( wordRepeats.notNil ) { this.prWarnWordRepeat(input, wordRepeats); wordRepeats = nil };
 		if( wordDynamics.notNil ) { this.prWarnWordDynamic(input, wordDynamics); wordDynamics = nil };
+		if( slashOps.notNil ) { this.prWarnSlash(input, slashOps); slashOps = nil };
 		^res
+	}
+
+	// A9 (golden corpus @0f8ccb4: 40 strings threw 'split' not understood): an operator whose
+	// operand is a lone "/" ("1:/", "x/", "6?/") keeps its default, as with no operand. R7: warn
+	// (never throw), once per pattern string and logical time (shares the bare-step clock).
+	*prWarnSlash {|input, ops|
+		var key = "A9 " ++ input.asString, now = thisThread.seconds;
+		if( now != bareWarnTime ) { bareWarnTime = now; bareWarned = Set.new };
+		if( bareWarned.includes(key).not ) {
+			bareWarned.add(key);
+			lastSlashWarning = "INSTRUMENT: % in %: a '/' alone is not a value, so it is ignored (a fraction is written 1/2)".format(
+				ops.asArray.collect {|o| "'" ++ o.asString ++ "/'" }.join(", "), input.asString.asCompileString);
+			slashWarnCount = slashWarnCount + 1;
+			lastSlashWarning.warn;
+		};
 	}
 
 	*prWarnBare {|input, ops|
@@ -473,10 +491,19 @@ I8TParser {
 
 					if(operatorParameter.asString.contains("/")){
 						if(operator != $%) {
-							var lh, rh;
-							lh = operatorParameter.split($/)[0];
-							rh = operatorParameter.split($/)[1];
-							operatorParameter = (lh.asFloat / rh.asFloat);
+							// A9: a one-character operand is a Char, which has no split. A lone "/"
+							// holds no number: the operator keeps its default, as with no operand
+							// ("1:/" = "1:", "6?/" = "6?"), and parse warns once (prWarnSlash).
+							if( operatorParameter.asString == "/", {
+								slashOps = slashOps ?? { List.new };
+								if( slashOps.includes(operator).not ) { slashOps.add(operator) };
+								operatorParameter = if( operator == $?, { 0.5 }, { 1 });
+							}, {
+								var lh, rh;
+								lh = operatorParameter.split($/)[0];
+								rh = operatorParameter.split($/)[1];
+								operatorParameter = (lh.asFloat / rh.asFloat);
+							});
 						};
 					};
 					operatorValue = operatorParameter.asString;

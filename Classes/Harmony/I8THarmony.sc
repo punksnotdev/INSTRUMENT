@@ -25,6 +25,10 @@
 // hard rule is a one- or two-step rule, so when no step is pruned (all strict requests measured so
 // far) a strict solution is always found if one exists. If none exists, hard rules are relaxed
 // into heavy penalties tier by tier (with a warning) and the best attempt is returned.
+// Rules (PLAN-i8t-harmony-fast-2026-11-27 §5.1.1): the build and the search evaluate the single-step,
+// two-step and history rules through I8THarmonyRules, compiled once per relaxation level from
+// ctx[\modes] and equal to prUnary / prPair / prHist on every input. Those stay the reference: the
+// rule report (prCheckPath), check and the live mode's choice use them.
 // Bounds (R14 / R34; plan PLAN-i8t-harmony-bounded-2026-11-21 §3.1):
 //   - refusal (plan §3.2): the voice options of every step are listed first, and from their sizes
 //     alone (n[t] = raw verticals at step t, U = sum of n[t]) a request is refused before anything
@@ -851,7 +855,8 @@ I8THarmony {
 
 	// Candidates are made in two passes (plan §3.2): the voice options of every step first (cheap:
 	// a range filtered by scale or chord), checked against the three refusal rules from their sizes
-	// alone (prCheckSizes), and only then built (prBuild: every raw vertical, through prUnary).
+	// alone (prCheckSizes), and only then built (prBuild: every raw vertical, through the compiled
+	// single-step rules, I8THarmonyRules:unary == prUnary).
 	// An option set is [voice options (one list of pitches per voice), chord meta or nil]; each step
 	// has a list of them (one for counterpoint and cantus, one per chord choice for harmonize).
 
@@ -921,7 +926,7 @@ I8THarmony {
 	}
 
 	// build the candidates of every step: each raw vertical once, kept when it passes the hard
-	// single-step rules (prUnary), as [notes, meta, one-step cost]
+	// single-step rules (compiled, I8THarmonyRules == prUnary), as [notes, meta, one-step cost, imperfect mask]
 	// `keep` (phrase mode: 2 * maxCandidates + 1; the plan and its doubling guard use at most 2 * maxCandidates):
 	// only the `keep` cheapest candidates of a step are kept (prSelectCheapest), in their original
 	// order, and ctx[\candCounts] holds the full count per step (what prPlan reads). nil keeps all
@@ -985,19 +990,29 @@ I8THarmony {
 		^opts;
 	}
 
+	// the candidates of one option set, judged by the compiled single-step rules (== prUnary); each
+	// candidate carries its imperfect-interval mask (I8THarmonyRules:mask) for the history rules
 	*prTuples {|ctx, options, t, meta, ordered|
-		var out = List.new, solver = ctx[\solver], tuples = options.allTuples;
+		var out = List.new, solver = ctx[\solver], tuples = options.allTuples, rules = this.prRules(ctx);
 		solver !? { solver.tick(true) }; // allTuples cannot be interrupted
 		tuples.do {|notes|
 			var u;
 			ctx[\units][\unary] = ctx[\units][\unary] + 1; // every raw vertical is one unit (sum = n)
 			solver !? { solver.tick };
 			if( ordered.not or: { notes == notes.copy.sort } ) {
-				u = this.prUnary(ctx, [notes, meta, 0], t);
-				if( u.notNil ) { out.add([notes, meta, u]) };
+				u = rules.unary(notes, meta, t);
+				if( u.notNil ) { out.add([notes, meta, u, rules.mask(notes)]) };
 			};
 		};
 		^out.asArray;
+	}
+
+	// the rules compiled from ctx[\modes] (I8THarmonyRules), once per relaxation level: kept in ctx and
+	// compiled again only when the modes changed (prDemote changes them in place between levels)
+	*prRules {|ctx|
+		var r = ctx[\rules];
+		if( r.isNil or: { r.matches(ctx).not } ) { r = I8THarmonyRules(ctx); ctx[\rules] = r };
+		^r
 	}
 
 	// harmonize: diatonic triads (plus V / vii with the raised leading tone when ficta applies)
@@ -1096,11 +1111,11 @@ I8THarmony {
 	// the beam over the candidates pruned to `cap`
 	*prBeam {|ctx, cands, rng, cap|
 		var steps, cache, feas, beam, best, bestCost = inf, gumbel, narrowed = false, units = ctx[\units];
-		var solver = ctx[\solver];
+		var solver = ctx[\solver], rules = this.prRules(ctx); // compiled pair and history rules (== prPair, prHist)
 		var pair = {|t, i, j|
 			var d = cache[t], key = (i * 100000) + j, r = d[key];
 			if( r.isNil ) {
-				r = this.prPair(ctx, cands[t - 1][i], cands[t][j], t) ? false;
+				r = rules.pair(cands[t - 1][i], cands[t][j], t) ? false;
 				d[key] = r;
 				units[\pair] = units[\pair] + 1;
 				solver !? { solver.tick };
@@ -1149,7 +1164,7 @@ I8THarmony {
 						if( pc.notNil ) {
 							units[\hist] = units[\hist] + 1; // one history check per expansion
 							solver !? { solver.tick };
-							c = st[2] + cand[2] + pc + this.prHist(ctx, st[0], cand, t);
+							c = st[2] + cand[2] + pc + rules.hist(st[0], cand);
 							key = c - gumbel.value;
 							if( narrowed != false ) {
 								next.add([st[0].copy.add(cand), j, c, key]);
