@@ -15,6 +15,9 @@
 # it and locks that same fd (instant) instead of opening the lock again, which
 # would wait on its own parent forever. Do not wrap it with `flock -o` (that
 # closes the fd): it would deadlock.
+# The default lock path is the lanes' host's. On another machine set
+# I8T_SCLANG_LOCK=<your lock file> (or none); a lock file that cannot be opened
+# (missing folder) gets a warning and an unlocked run.
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
 conf=${1:?usage: $0 <sclang-conf.yaml> [out.tsv]}

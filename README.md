@@ -1968,6 +1968,8 @@ i.z.freq.reset(); // restores NodeProxy function default arg when available (e.g
 
 ```
 
+`voices` and `voice` are reserved names on every instrument (only synth instruments have voices). On a Proxy, `i.z.voices = 2`, `i.z.voices` and `i.z.voice(1)` post a warning and do nothing, even when the NodeProxy has a control with that name. Set such a control with `i.z.set(\voices, 2)`.
+
 
 ### Playing chord progressions using a NodeProxy:
 
