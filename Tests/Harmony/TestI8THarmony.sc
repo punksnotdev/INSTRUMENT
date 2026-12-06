@@ -854,4 +854,156 @@ TestI8THarmony : UnitTest {
 		this.assertEquals(q[\cap], 64, "a large budget: maxK");
 		this.assertEquals(I8THarmony.prPlan(sizes, 1000, 8, 64, 24)[\fits], false, "below the smallest search: does not fit");
 	}
+
+	// ------------------------------------------------------------ fast engine, commit 1: compiled rules
+	// PLAN-i8t-harmony-fast-2026-11-27 §5.1.1 / §6 row 1: I8THarmonyRules replaces prUnary / prPair / prHist
+	// in the build and the search; the results stay byte-identical to main (df76ec9).
+
+	fastSpec { ^(PathName(this.class.filenameSymbol.asString).pathOnly ++ "harmony-fast-requests.scd").load }
+
+	// (a) the build and the search call no reference rule (they use the compiled ones); the rule report
+	// and I8THarmony.check still do. Red on main: its build calls prUnary and its search prPair / prHist.
+	test_fast_searchCallsNoReferenceRule {
+		var reqs = [
+			[\counterpoint, (melody: fux, voices: 4, seed: 0)],
+			[\counterpoint, (melody: fux, voices: 3, strictness: 0, seed: 0)],
+			[\harmonize, (melody: "E D C D E E E D D E G G E D C", voices: 4, seed: 0)],
+			[\voicelead, (chords: [C(0, \M), C(9, \m), C(2, \m7), C(7, \M7), C(0, \M)], voices: 4, seed: 0)],
+			[\cantus, (length: 10, scale: \dorian, seed: 0, voices: 1)],
+			[\counterpoint, (melody: fux, voices: 2, ranges: [[9, 9]], seed: 1)] // relaxes: several levels
+		];
+		reqs.do {|q|
+			var counted, plain;
+			I8THarmonyCounting.resetCounts;
+			counted = I8THarmonyCounting.run(q[0], q[1].copy);
+			this.assertEquals(I8THarmonyCounting.counts, (unary: 0, pair: 0, hist: 0),
+				"% %: no prUnary / prPair / prHist call in build or search".format(q[0], q[1][\voices]));
+			plain = I8THarmony.run(q[0], q[1].copy);
+			this.assertEquals(counted.voices, plain.voices, "% %: same voices".format(q[0], q[1][\voices]));
+			this.assertEquals(counted.cost, plain.cost, "% %: same cost".format(q[0], q[1][\voices]));
+		};
+		// the counter counts: the rule check still runs the reference rules
+		I8THarmonyCounting.resetCounts;
+		I8THarmonyCounting.check([[2, 5, 4, 2], [9, 9, 7, 9]]);
+		this.assert(I8THarmonyCounting.counts[\unary] > 0 and: { I8THarmonyCounting.counts[\pair] > 0 }
+			and: { I8THarmonyCounting.counts[\hist] > 0 }, "check uses the reference rules (%)".format(I8THarmonyCounting.counts));
+	}
+
+	// (b) property: the compiled rules equal the reference on every raw vertical, on every pair of the
+	// built lattice (each step pruned to its 16 cheapest) and on 300 random history paths per shape, at
+	// the strict level and with every hard rule demoted (soft branches). Exact: same value and class.
+	// The history paths are compared twice: with the candidates as built (they carry their imperfect-
+	// interval mask) and stripped to [notes, meta, cost] (I8THarmonyRules:maskOf computes the mask).
+	// One shape sets the history rules \hard: prHist adds nothing for them, at the strict level.
+	test_fast_rulesEqualTheReference {
+		var odd = (stepwise: 0.3, contraryMotion: 0.7, parallelThirds: 0.3, leapRecovery: 0.1, perfectInterior: 0.15, repeatedNotes: 0.7, oscillation: 0.3);
+		var shapes = [
+			[\counterpoint, (melody: fux, voices: 2, seed: 0)],
+			[\counterpoint, (melody: fux, voices: 4, seed: 0)],
+			[\counterpoint, (melody: major, voices: 3, cantus: \middle, seed: 0)],
+			[\counterpoint, (melody: aeolian, voices: 3, cantus: \above, rules: odd, seed: 0)],
+			[\counterpoint, (melody: fux, voices: 3, ficta: false, seed: 0)],
+			[\harmonize, (melody: "E D C D E E E D D E G G E D C", voices: 4, rules: (progression: 0.3, stepwise: 0.3), seed: 0)],
+			[\voicelead, (chords: [C(0, \M), C(9, \m), C(2, \m7), C(7, \M7), C(0, \M)], voices: 4, rules: (leapRecovery: 0.1), seed: 0)],
+			[\cantus, (length: 10, scale: \dorian, rules: (oscillation: 0.3), seed: 0, voices: 1)],
+			[\counterpoint, (melody: fux, voices: 3, rules: (leapRecovery: \hard, oscillation: \hard, parallelThirds: \hard), seed: 0)]
+		];
+		var tally = (unary: 0, pair: 0, hist: 0, bad: List.new), rng = Routine({ loop { 1.0.rand.yield } }).randSeed_(11);
+		shapes.do {|q| this.fastCompareShape(q, false, tally, rng); this.fastCompareShape(q, true, tally, rng) };
+		this.assert(tally[\bad].isEmpty, "compiled == reference: % verticals, % pairs, % histories; % mismatches %".format(
+			tally[\unary], tally[\pair], tally[\hist], tally[\bad].size, tally[\bad].keep(3)));
+		this.assert((tally[\unary] > 10000) and: { tally[\pair] > 10000 } and: { tally[\hist] == 5400 },
+			"enough cases (% / % / %)".format(tally[\unary], tally[\pair], tally[\hist]));
+	}
+
+	fastSame {|a, b| ^(a == b) and: { a.class == b.class } }
+
+	// one shape of test_fast_rulesEqualTheReference (its own method: shallow frames, loops without closures)
+	fastCompareShape {|q, demote, tally, rng|
+		var job = I8THarmony.prPrepare(q[0], q[1].copy, Routine({ loop { 1.0.rand.yield } }).randSeed_(0));
+		var ctx = job[\ctx], opts, rules, cands, label, bad = tally[\bad], t, i, j, k, set, tuples, notes, a, b, x, y, path, n;
+		if( demote ) { I8THarmony.prDemote(ctx[\modes], ctx[\modes].keys.asArray) };
+		label = "% % demoted %".format(q[0], q[1][\voices], demote);
+		opts = job[\options].value(ctx);
+		rules = I8THarmonyRules(ctx);
+		t = 0;
+		while { t < opts.size } {
+			k = 0;
+			while { k < opts[t].size } {
+				set = opts[t][k]; tuples = set[0].allTuples; i = 0;
+				while { i < tuples.size } {
+					notes = tuples[i];
+					x = rules.unary(notes, set[1], t); y = I8THarmony.prUnary(ctx, [notes, set[1], 0], t);
+					if( this.fastSame(x, y).not ) { bad.add("% unary t% % : % vs %".format(label, t, notes, x, y)) };
+					i = i + 1;
+				};
+				tally[\unary] = tally[\unary] + tuples.size;
+				k = k + 1;
+			};
+			t = t + 1;
+		};
+		cands = I8THarmony.prBuild(ctx, opts, nil).collect {|c| I8THarmony.prPrune(c, 16) };
+		t = 1;
+		while { t < cands.size } {
+			i = 0;
+			while { i < cands[t - 1].size } {
+				a = cands[t - 1][i]; j = 0;
+				while { j < cands[t].size } {
+					b = cands[t][j];
+					x = rules.pair(a, b, t); y = I8THarmony.prPair(ctx, a, b, t);
+					if( this.fastSame(x, y).not ) { bad.add("% pair t% % % : % vs %".format(label, t, a[0], b[0], x, y)) };
+					j = j + 1;
+				};
+				tally[\pair] = tally[\pair] + cands[t].size;
+				i = i + 1;
+			};
+			t = t + 1;
+		};
+		300.do {
+			t = (rng.next * (cands.size - 1)).floor.asInteger + 1;
+			n = (rng.next * t.min(4)).floor.asInteger + 1; // 1 .. 4 steps before t
+			path = List.new; i = n;
+			while { i > 0 } { path.add(cands[t - i][(rng.next * cands[t - i].size).floor.asInteger]); i = i - 1 };
+			b = cands[t][(rng.next * cands[t].size).floor.asInteger];
+			x = rules.hist(path, b); y = I8THarmony.prHist(ctx, path, b, t);
+			if( this.fastSame(x, y).not ) { bad.add("% hist t% : % vs %".format(label, t, x, y)) };
+			x = rules.hist(path.collect {|p| p.keep(3) }, b.keep(3)); // no masks: maskOf computes them
+			if( this.fastSame(x, y).not ) { bad.add("% hist, no masks, t% : % vs %".format(label, t, x, y)) };
+			tally[\hist] = tally[\hist] + 1;
+		};
+	}
+
+	// compiled once per relaxation level: prRules keeps the compiled rules while ctx[\modes] is unchanged
+	// and compiles them again when prDemote changed the modes (in place) for the next level
+	test_fast_rulesCompiledOncePerRelaxationLevel {
+		var rng = Routine({ loop { 1.0.rand.yield } }).randSeed_(0);
+		var ctx = I8THarmony.prPrepare(\counterpoint, (melody: fux, voices: 3, seed: 0), rng)[\ctx];
+		var r1 = I8THarmony.prRules(ctx), r2, r3;
+		this.assert(I8THarmony.prRules(ctx) === r1, "same modes: the same compiled rules");
+		I8THarmony.prDemote(ctx[\modes], I8THarmony.tiers[2]);
+		r2 = I8THarmony.prRules(ctx);
+		this.assert(r2 !== r1, "the modes changed: compiled again");
+		this.assert(r2.matches(ctx) and: { r1.matches(ctx).not }, "the new rules match the new modes");
+		r3 = I8THarmony.prRules(ctx);
+		this.assert(r3 === r2, "and kept for the rest of that level");
+	}
+
+	// (c) the frozen table: main's own results (df76ec9, captured 2026-11-28 by the harmony-fast lane) for
+	// the plan's 92-request battery and the extras of harmony-fast-requests.scd; every line must be
+	// byte-identical (voices, cost to 17 digits and its class, relaxed rules, rule evaluations by kind,
+	// search cap, planned cap). This is also the "untouched = main" pin: no request changes.
+	test_fast_frozenMainResults {
+		var spec = this.fastSpec, dir = PathName(this.class.filenameSymbol.asString).pathOnly;
+		var table = File.readAllString(dir ++ "harmony-fast-main-df76ec9.txt").split($\n).reject {|l| l.isEmpty or: { l.beginsWith("#") } };
+		var diffs = List.new;
+		this.assertEquals(table.size, spec[\requests].size, "one stored line per request");
+		spec[\requests].do {|req, i|
+			var r, err, line;
+			#r, err = I8TGuard.run({ I8THarmony.run(req[1], req[2].copy) });
+			line = err.isNil.if({ spec[\line].value(req[0], r) }, { "%|ERROR %".format(req[0], err.errorString) });
+			if( line != table[i] ) { diffs.add(req[0]) };
+		};
+		this.assert(diffs.isEmpty, "% of % requests identical to main; different: %".format(table.size - diffs.size, table.size, diffs.keep(5)));
+	}
 }
+
