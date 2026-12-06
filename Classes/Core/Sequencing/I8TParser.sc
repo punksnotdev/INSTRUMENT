@@ -1233,9 +1233,17 @@ I8TParser {
 				});
 			};
 
+			// A repeat puts the very same Event in the list several times ("(1 2)x2", "(1x2)", the rests
+			// of a run of spaces), and the repeats stay shared. Wrap each distinct Event once: wrapping
+			// it once per slot nested the maybe k times, so a step repeated k times played at p^k.
 			if( operators[$?].notNil ) {
+				var wrapped = IdentitySet.new;
 				events = events.collect({|e|
-					e = this.applyMaybeModifier(e,operators[$?]);
+					if( wrapped.includes(e).not ) {
+						wrapped.add(e);
+						this.applyMaybeModifier(e,operators[$?]);
+					};
+					e
 				});
 			};
 

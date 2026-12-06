@@ -715,4 +715,71 @@ TestI8TParser : UnitTest {
 		I8TParser.parse("1 2 r0r");
 		this.assertEquals(I8TParser.rotationWarnCount, quiet, "a spec read outside parse is not reported by the next parse");
 	}
+
+	// ------------------------------------------------------------ R24m (a group "?" after a repeat)
+	// A repeat ("(1 2)x2", "(1x2)", the rests of a run of spaces) puts the very same Event in the
+	// list several times. A group "?" wrapped it once per slot, so a step repeated k times held k
+	// nested maybes and played at p^k once every wrap is resolved (review of the r24 resolver,
+	// 12-05). Each distinct Event is wrapped once; the repeats stay shared (README "(1 2)x2").
+
+	// the maybe layers of a step's value, outermost first: probabilities and the value inside
+	maybeLayers {|v|
+		var probs = List.new;
+		while { v.isKindOf(Dictionary) and: { v[\operation] == \maybe } } { probs.add(v[\probability]); v = v[\val] };
+		^[probs.asArray, v]
+	}
+	maybeWraps {|str| ^I8TParser.parse(str)[0].collect {|e| this.maybeLayers(e.val)[0].size }.asArray }
+	sharedIndices {|evs| ^evs.collect {|e| evs.detectIndex {|f| f === e } }.asArray }
+
+	test_R24m_groupMaybeWrapsARepeatedStepOnce {
+		var evs, ops;
+		[["(1 0.5)x2?0.5", 1 ! 4], ["(1 0.5)x3?0.5", 1 ! 6], ["(1)x4?", 1 ! 4], ["(1 2)x2?1/4", 1 ! 4],
+			["(1x2)?", 1 ! 2], ["(1x3 2)?0.5", 1 ! 4], ["(1 2)?x2", 1 ! 4],
+			["((1 2)x2)x2?0.5", 1 ! 8], ["((1x2)x2)?", 1 ! 4], ["((1 2)x2 3)x3?", 1 ! 15],
+			["(1   2)?", 1 ! 4], ["(1 2)x2%3/8?", 1 ! 16], ["(1 1 1x2)?", 1 ! 4],
+			// two written "?" are two layers, not more
+			["(1?0.5 2)x2?0.25", [2, 1, 2, 1]], ["((1 2)?0.5)x2?0.25", 2 ! 4], ["(1?0.5x2)?0.25", 2 ! 2]].do {|row|
+			this.assertEquals(this.maybeWraps(row[0]), row[1], "% wraps each step once per written ?".format(row[0].quote));
+		};
+		// the resolved structure: one maybe at the written probability around the step's value
+		evs = I8TParser.parse("(1 0.5)x2?0.5")[0];
+		this.assertEquals(evs.collect {|e| this.maybeLayers(e.val) }.asArray,
+			[[["0.5"], "1"], [["0.5"], "0.5"], [["0.5"], "1"], [["0.5"], "0.5"]], "(1 0.5)x2?0.5: maybe(0.5) around each value");
+		this.assertEquals(this.maybeLayers(I8TParser.parse("(1 2)x2?1/4")[0][2].val), [["0.25"], "1"], "(1 2)x2?1/4: one maybe(0.25)");
+		this.assertEquals(I8TParser.parse("((1 2)?0.5)x2?0.25")[0].collect {|e| this.maybeLayers(e.val)[0] }.asArray,
+			[["0.25", "0.5"], ["0.25", "0.5"], ["0.25", "0.5"], ["0.25", "0.5"]], "outer ?0.25 around inner ?0.5, once each");
+		// applyOperators called directly (I8THlTokenizer does) wraps a shared Event once too
+		evs = I8TParser.parse("1x3")[0];
+		ops = I8TParser.applyOperators(evs, I8TParser.extractParameters("?0.5", true));
+		this.assertEquals(ops.collect {|e| this.maybeLayers(e.val) }.asArray, [["0.5"], "1"] ! 3, "applyOperators: one maybe on a shared Event");
+		this.assertEquals(this.sharedIndices(ops), [0, 0, 0], "applyOperators: the Event stays shared");
+	}
+
+	// the fix wraps in place: the repeats stay the very same Event, as with no "?" (the golden
+	// corpus `shared` column, the highlight module)
+	test_R24m_repeatsStayShared {
+		[["(1 0.5)x2?0.5", [0, 1, 0, 1]], ["(1x2)?", [0, 0]], ["(1)x4?", [0, 0, 0, 0]], ["((1 2)x2)x2?0.5", [0, 1, 0, 1, 0, 1, 0, 1]],
+			["((1 2)x2 3)x3?", [0, 1, 0, 1, 4, 0, 1, 0, 1, 4, 0, 1, 0, 1, 4]], ["(1   2)?", [0, 1, 1, 3]],
+			["(1 2)x2%3/8?", (0..7) ++ (0..7)], ["(1 1 1x2)?", [0, 1, 2, 2]]].do {|row|
+			var noMaybe = row[0].replace("?0.5", "").replace("?", "");
+			this.assertEquals(this.sharedIndices(I8TParser.parse(row[0])[0]), row[1], "% keeps its repeats shared".format(row[0].quote));
+			this.assertEquals(this.sharedIndices(I8TParser.parse(noMaybe)[0]), row[1], "% shares the same way".format(noMaybe.quote));
+		};
+	}
+
+	// R24m, untouched: no "?" after a repeat, same wraps, probabilities and sharing as on f428a6f
+	// (measured 12-05 by lane parse3, probe-base)
+	test_R24m_untouchedMaybeAsBefore {
+		[["(1 2)?", [[["0.5"], "1"], [["0.5"], "2"]], [0, 1]], ["(1?)x2", [[["0.5"], "1"], [["0.5"], "1"]], [0, 0]],
+			["1?x2", [[["0.5"], "1"], [["0.5"], "1"]], [0, 0]], ["1x2?", [[["0.5"], "1"], [["0.5"], "1"]], [0, 0]],
+			["((1 2)?)x2", [[["0.5"], "1"], [["0.5"], "2"], [["0.5"], "1"], [["0.5"], "2"]], [0, 1, 0, 1]],
+			["(1? 2)?", [[["0.5", "0.5"], "1"], [["0.5"], "2"]], [0, 1]], ["(1 2)x2", [[[], "1"], [[], "2"], [[], "1"], [[], "2"]], [0, 1, 0, 1]],
+			["1 2? 3", [[[], "1"], [["0.5"], "2"], [[], "3"]], [0, 1, 2]],
+			["(1 2)%3/8?", [[["0.5"], "1"], [["0.5"], \r], [["0.5"], \r], [["0.5"], "2"], [["0.5"], \r], [["0.5"], \r], [["0.5"], "1"], [["0.5"], \r]], (0..7)]
+		].do {|row|
+			var evs = I8TParser.parse(row[0])[0];
+			this.assertEquals(evs.collect {|e| this.maybeLayers(e.val) }.asArray, row[1], "% as before".format(row[0].quote));
+			this.assertEquals(this.sharedIndices(evs), row[2], "% shares as before".format(row[0].quote));
+		};
+	}
 }
