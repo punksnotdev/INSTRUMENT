@@ -761,6 +761,47 @@ TestI8TApiFixes : UnitTest {
 		p.note("0 4").x(2);
 		this.assertEquals(this.ptrack(\k, \note).sequence.last.parameters[\repeat], 2, "p.note(\"0 4\").x(2) applies");
 	}
+
+	// ------------------------------------------------------------ chores (f) transpose
+
+	// transpose is the right spelling of transport; transport stays and does the same. A line
+	// evaluated twice leaves what it leaves once (seq makes the pattern again); a bare transpose
+	// moves the pattern again, as transport always did. The transport values are main's
+	// (measured 12-05 on 1b814f0): they pin the untouched name.
+	test_f_transposeDoesWhatTransportDoes {
+		var vals = {|param| this.ptrack(\k, param).newSequenceInfo.asArray.collect(_[\val]) }, r, before;
+		main.k = "test";
+		// notes: n semitones
+		main.k.note("0 2 3 5").transport(3);
+		this.assertEquals(vals.(\note), [3, 5, 6, 8], "transport(3) moves notes 3 semitones (as on main)");
+		r = main.k.note("0 2 3 5").transpose(3);
+		this.assertEquals(vals.(\note), [3, 5, 6, 8], "note(..).transpose(3) == note(..).transport(3)");
+		this.assert(r === main.k, "transpose returns the instrument, so it chains");
+		main.k.note("0 2 3 5").transpose(3);
+		this.assertEquals(vals.(\note), [3, 5, 6, 8], "the line evaluated twice == once");
+		main.k.transpose(2);
+		this.assertEquals(vals.(\note), [5, 7, 8, 10], "a bare transpose(2) moves the pattern again");
+		main.k.transport(-2);
+		this.assertEquals(vals.(\note), [3, 5, 6, 8], "transport and transpose move the same pattern");
+		// degrees: n scale steps, accidentals kept
+		main.k.degree("0 2b 4,6").transport(1);
+		this.assertEquals(vals.(\degree), ["1", "3b", "5,7"], "transport(1) on degrees (as on main)");
+		main.k.degree("0 2b 4,6").transpose(1);
+		this.assertEquals(vals.(\degree), ["1", "3b", "5,7"], "transpose(1) == transport(1) on degrees");
+		main.k.degree("0 2b 4,6").transpose(1);
+		this.assertEquals(vals.(\degree), ["1", "3b", "5,7"], "degrees: the line evaluated twice == once");
+		// before any seq: a warning, nothing thrown, the instrument returned (as transport)
+		main.j = "test";
+		this.threw { r = main.j.transpose(2) };
+		this.assert(caught.isNil and: { r === main.j }, "transpose before seq: no throw, returns the instrument (%)".format(caught !? { caught.errorString }));
+		// after a failed seq the chained transpose is swallowed: the playing pattern stays
+		main.k.note("0 2 3 5");
+		before = vals.(\note);
+		main.k.seq(\note, Object.new).transpose(5);
+		this.assertEquals(vals.(\note), before, "seq(bad).transpose(5) leaves the playing pattern alone");
+		main.k.seq(\note, Object.new).transport(5);
+		this.assertEquals(vals.(\note), before, "seq(bad).transport(5) too (as on main)");
+	}
 }
 
 // a chord whose I8TPattern conversion throws (injects an error inside seq).

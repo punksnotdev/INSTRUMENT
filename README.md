@@ -606,7 +606,7 @@ i.bass.degree("2b 3# 6bb");     // accidentals are suffixes: b lowers, # raises
 i.bass.degree("0,2,4  3,5,7");  // degree chords (comma, no spaces)
 i.bass.degree([0, 2, 4]);       // arrays work too
 i.bass.degree("0 2.5 4");       // decimals move between neighbouring steps (microtonal)
-i.bass.degree("0 2 4").transport(1);  // diatonic transposition; accidentals are kept
+i.bass.degree("0 2 4").transpose(1);  // diatonic transposition; accidentals are kept
 ```
 
 Past the end of the scale, degrees wrap up an octave (7 in a 7-note scale, 5 in a pentatonic). Negative degrees go down. Note names inside a degree pattern stay absolute.
@@ -2667,8 +2667,9 @@ i.bass.note("0 2 3 5 7").lace(8);
 // permute pattern
 i.bass.note("0 2 3 5 7").permute(2);
 
-// transpose all note values by n semitones
-i.bass.note("0 2 3 5 7").transport(3);
+// transpose all note values by n semitones (a degree pattern moves by n scale steps);
+// transport(3), the old spelling, does the same
+i.bass.note("0 2 3 5 7").transpose(3);
 
 ```
 
