@@ -138,7 +138,12 @@ I8TSynthVoice : I8TSynthPlayer {
 	play {|position| ^this.prTransport(\play, position, \direct) }
 	stop {|position| ^this.prTransport(\stop, position, \direct) }
 	// the parent's play / stop reaching this voice
-	prFromParent {|selector, position| ^this.prTransport(selector, position, \parent) }
+	// R51-B (p2c): in the i.play that ends a panic, a voice stopped by hand while panicked stays stopped
+	// when that i.play plays its parent, as a plain node stopped by hand does (I8TMain:play skips it)
+	prFromParent {|selector, position|
+		if( main.prPanicHandStopped !? {|s| s.includes(this) } ? false ) { ^this };
+		^this.prTransport(selector, position, \parent)
+	}
 
 	group { ^parent.group }
 	group_ {|group_| }

@@ -491,4 +491,89 @@ TestI8TParser : UnitTest {
 		this.assertEquals(broken.asArray, [], "every sound name parses whole (% names)".format(names.size));
 		this.assertEquals(warned.asArray, [], "no sound name warns (% names)".format(names.size));
 	}
+
+	// ------------------------------------------------------------ A9 (spec 5 A9, T4: no input throws)
+	// The 40 strings of the golden corpus @0f8ccb4 that threw 'split' not understood (its README,
+	// "Strings that throw"): an operator's one-character operand is a Char, and a lone "/" ("1:/",
+	// "x/", "6?/") was split as a fraction. (The 41st string that threw there, an empty-group
+	// Euclid, is a different fault.)
+	a9Golden {
+		^[
+			"/* /* */ try */ x", "/* a */ try { }", "p/f/x inside names are letters", " 0+x?xp:/ ", " 8</?9|.", " <9a(|%21x/",
+			" E*(f 6| ?fx/", " f0I,|/ *5>*<", " p/", " x <   %#ip*/", "( >/ 1i", ") a36(>/", "),3a9  E32|/ p", "):/?10x",
+			")I%k<3:>x/", ")b#*/>0+*3|3:E", ")rf< f/  ", "-98>/", "4#)>/", "53 ff)p/**51)", "6?/", "8I p/", ":,V </:x(* p",
+			":/  ) ", "</>p24(<62:<", ">?xp/ 2+   4.", "?/ 2V)f(/C( p:", "?/ ffxb", "?03<:p/", "?1</>%", "?m(< ||f/:k0(",
+			"I,: ?/(6r)2 :i", "b?/", "f/ x,", "f>Ip(b>< 1b|/>", "fa(?>app|f/ + ", "i/fiI 1|/", "p-)</ ", "p/|- x510, 3 ",
+			"x/"
+		]
+	}
+
+	// the canonical events and lastDuration of `str`, or "ERROR ..." when the parse throws
+	guardedCanon {|str|
+		var res, err;
+		#res, err = I8TGuard.run({ this.canon(I8TParser.parse(str)) });
+		^if( err.notNil, { "ERROR " ++ err.errorString }, { res })
+	}
+
+	// A9: none of the 40 throws. A lone "/" holds no number, so the operator keeps the default it
+	// has with no operand ("1:/" = "1:", "6?/" = "6?" = maybe 0.5), in a step and after ")".
+	test_A9_loneSlashOperandDoesNotThrow {
+		this.a9Golden.do {|str|
+			var got = this.guardedCanon(str);
+			this.assert(got.beginsWith("ERROR").not, "% parses without throwing (%)".format(str.asCompileString, got.keep(100)));
+		};
+		[["1:/", "1:"], ["1?/", "1?"], ["1x/", "1x"], ["1p/", "1p"], ["1f/", "1f"], ["1*/", "1*"], ["1</", "1<"],
+			["1>/", "1>"], ["1|/", "1|"], ["0 1:/ 2", "0 1: 2"], ["1 :/ 2", "1 : 2"], ["(1 2):/", "(1 2):"],
+			["(1 2)?/ 3", "(1 2)? 3"], ["(1 2)x/ 3", "(1 2)x 3"]].do {|pair|
+			this.assertEquals(this.guardedCanon(pair[0]), this.guardedCanon(pair[1]),
+				"% parses as % (a lone / is no operand)".format(pair[0].quote, pair[1].quote));
+		};
+		this.assertEquals(I8TGuard.run({ I8TParser.parse("6?/")[0].collect {|e| e.val[\probability] }.asArray })[0], ["0.5"],
+			"6?/ is maybe 0.5");
+		// untouched: a longer operand with a "/" still divides, and "%" keeps its "/" (expected values
+		// measured on 0f8ccb4: golden corpus.jsonl)
+		this.assertEquals(I8TParser.parse("1:1/0")[0].collect(_.duration).asArray, ["inf"], "1:1/0 as on 0f8ccb4");
+		this.assertEquals(I8TParser.parse("1 :1/4 1x3 ")[0].collect {|e| e.duration.asString }.asArray,
+			["1", "0.25", "0.25", "0.25", "0.25"], "1 :1/4 1x3 as on 0f8ccb4");
+		this.assertEquals(I8TParser.parse("1xx  :1/3 1x3")[0].collect {|e| e.duration.asString }.asArray,
+			["1", "1", "1", "0.33333333333333", "0.33333333333333", "0.33333333333333"], "1xx  :1/3 1x3 as on 0f8ccb4");
+		this.assertEquals(this.vals("1%3/8").asArray, ["1", "r", "r", "1", "r", "r", "1", "r"], "1%3/8 as on 0f8ccb4");
+	}
+
+	// A9, R7 (warn, never throw): one warning per pattern string and logical time names every
+	// operator that had a lone "/". Nothing is posted where nothing threw. The strings are unique
+	// to this test (a9 suffix): the warning is posted once per string and logical time, and the
+	// other tests run at the same logical time.
+	test_A9_loneSlashOperandWarnsOnce {
+		var n0 = I8TParser.slashWarnCount, quiet;
+		I8TParser.parse("0 1:/ a9");
+		this.assertEquals(I8TParser.slashWarnCount, n0 + 1, "one warning for the pattern");
+		this.assertEquals(I8TParser.lastSlashWarning,
+			"INSTRUMENT: ':/' in \"0 1:/ a9\": a '/' alone is not a value, so it is ignored (a fraction is written 1/2)",
+			"the warning names the operator");
+		I8TParser.parse("0 1:/ a9");
+		this.assertEquals(I8TParser.slashWarnCount, n0 + 1, "not repeated for the same string at the same logical time");
+		I8TParser.parse("1?/ 2x/ 3:/ 4:/ a9b");
+		this.assertEquals(I8TParser.slashWarnCount, n0 + 2, "one warning per pattern");
+		this.assertEquals(I8TParser.lastSlashWarning,
+			"INSTRUMENT: '?/', 'x/', ':/' in \"1?/ 2x/ 3:/ 4:/ a9b\": a '/' alone is not a value, so it is ignored (a fraction is written 1/2)",
+			"every operator named once, in order");
+		I8TParser.parse("(1 2):/ a9c");
+		this.assertEquals(I8TParser.slashWarnCount, n0 + 3, "after a group too");
+		this.a9Golden.do {|str|
+			var n = I8TParser.slashWarnCount;
+			I8TGuard.run({ I8TParser.parse(str ++ " a9g") });
+			this.assertEquals(I8TParser.slashWarnCount, n + 1, "% warns once".format((str ++ " a9g").asCompileString));
+		};
+		quiet = I8TParser.slashWarnCount;
+		["1:1/2 a9q", "1:1/0 a9q", "1:a/b a9q", "(1 2):1/4 a9q", "1%3/8 a9q", "1%/ a9q", "1/ 2 a9q", "V7/V a9q", "0 1: 2? a9q"].do {|str|
+			I8TGuard.run({ I8TParser.parse(str) });
+		};
+		this.assertEquals(I8TParser.slashWarnCount, quiet, "no warning for a / in a longer operand, after %, in a value, or without /");
+		// each parse starts clean: an operand read outside parse (I8THlTokenizer calls extractParameters
+		// directly) is not reported by the next parse
+		I8TParser.extractParameters("1:/");
+		I8TParser.parse("1 2 a9r");
+		this.assertEquals(I8TParser.slashWarnCount, quiet, "a / read outside parse is not reported by the next parse");
+	}
 }
