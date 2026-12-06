@@ -2970,18 +2970,21 @@ unlimited while both mains run, bypass both. Killing a main (`i.kill`) takes its
 server, so after `i.kill; i = INSTRUMENT()` only the new main's limiter is left, and its bypass
 alone decides.
 
-After the server quits, crashes or reboots, the limiter goes with it. After `s.quit` (with
-notify on or off) or a crash with notify on, it is quiet from then on: a setter only stores the
-value, and `i.kill` sends nothing. INSTRUMENT does not warn at the quit; when the server boots
-again, the main made before is stale and INSTRUMENT warns then (`i.kill; i = INSTRUMENT()` gets
-a working one). One gap: after `s.notify = false`, a crash (no `s.quit`) is not noticed, so until
-the same server object boots again the limiter still sends its setters and `i.kill` to its old
-node number; if a different server object boots on that port in between, they can reach an
-unrelated synth there. Run `i.kill` before booting it, or boot with the same server object. The stale main's limiter sends the new server nothing: `level` and `bypass` on the stale main only store the value, and `i.kill`
-frees nothing there (the new server may have given the old limiter's node number to another
-synth). Known issue, not fixed here: the stale main's other mixer channels still send their
-settings to their old node numbers, so a setter on a stale main can change an unrelated synth on
-the new server. Run `i.kill; i = INSTRUMENT()` before touching it.
+After the server quits, crashes or reboots, the main made before it is stale, and INSTRUMENT
+holds it. After `s.quit` (with notify on or off) or a crash with notify on it notices at once;
+otherwise the next boot of the same server object tells it. It then holds the sequencer as Cmd-.
+does, warns once (`i.mixer.isStale` is true from then on), and the stale main's mixer sends the
+server nothing more: the channels, FX, sends and the limiter only store what you set, and `i.kill`
+frees nothing there (a new server hands the old node numbers out again, to other synths). Run
+`i.kill; i = INSTRUMENT()` with the server up to get a working main. One gap: after
+`s.notify = false`, a crash (no `s.quit`) is not noticed, so until the same server object boots
+again the stale main keeps playing and sending to its old node numbers; if a different server
+object boots on that port in between, they can reach an unrelated synth there. Run `i.kill`
+before booting it, or boot with the same server object. Known issues, not fixed yet: on a stale
+main `i.play` resumes the sequencer and its notes go to the old groups, and so do MIDI-played
+notes; `i.volume`, FX controls set through the instrument (`i.k.fxSet(...)`,
+`fx.reverb.room = ...`), Proxy monitors and a new instrument's own group still send to the server.
+Run `i.kill; i = INSTRUMENT()` before touching a stale main.
 
 Not limited: only sound that goes through INSTRUMENT's master to `mixer.outbus` is. SynthDefs
 that write `Out.ar(0, ...)` straight to the hardware outputs, raw `{ }.play`, NodeProxy monitors

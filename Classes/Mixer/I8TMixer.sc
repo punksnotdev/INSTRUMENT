@@ -26,11 +26,13 @@ I8TMixer : Sequenceable
 	var <masterGroup;
 	var <limiter; // I8TMasterLimiter: the last node of masterGroup
 
-	// this mixer's own ServerTree / ServerBoot functions. Each live main's mixer has its own
-	// (a createNew main no longer replaces the first one's); I8TMain:kill and free remove them.
-	var treeFunc, bootFunc;
-	// the server booted after this mixer was built: its node IDs and buses belong to the old
-	// server process and the new allocators hand them out again, so it never rebuilds
+	// this mixer's own ServerTree / ServerBoot / ServerQuit functions (and its \newAllocators
+	// registration). Each live main's mixer has its own (a createNew main no longer replaces the
+	// first one's); I8TMain:kill and free remove them.
+	var treeFunc, bootFunc, quitFunc;
+	// the server this mixer was built on is gone: it quit, crashed or booted again (serverLost).
+	// Its node IDs and buses belong to the old server process and the new allocators hand them
+	// out again, so it never rebuilds and its channels send nothing (I8TChannel:prSend)
 	var stale;
 	// tree epoch (plan PLAN-i8t-sequencer-core M1, I6): treeEpoch counts the rebuild bundles this
 	// mixer sent; ackedEpoch is the last one the server answered (/synced to the /sync at the end
@@ -89,14 +91,20 @@ I8TMixer : Sequenceable
 	// R10: Cmd-. frees every node on the server; the server then runs ServerTree.
 	// Only the mixer of main registers (a stand-alone I8TMixer does not).
 	// ServerTree also runs on every boot: a ServerBoot hook (run before it) marks the mixer stale.
+	// The loss of the server (serverLost) comes from ServerQuit, a quit's newAllocators or that boot.
 	registerTreeRebuild {
 		var server = main.server;
 		if( main.mixer !== this ) { ^this };
 		this.free;
 		treeFunc = { this.rebuild };
 		bootFunc = { this.markStale };
+		// a quit or a crash: Server:quit, or the exit of the scsynth this client booted
+		// (Server:prOnServerProcessExit -> ServerStatusWatcher:quit), runs ServerQuit when notify is on
+		quitFunc = { this.serverLost(\quit) };
 		ServerTree.add(treeFunc, server);
 		ServerBoot.add(bootFunc, server);
+		ServerQuit.add(quitFunc, server);
+		NotificationCenter.register(server, \newAllocators, this, { this.allocatorReset });
 		// permanent: a Cmd-. while a rebuild is in flight must not lose its /synced
 		syncFunc = OSCFunc({|msg| this.synced(msg[1]) }, '/synced', server.addr).permanent_(true);
 	}
@@ -116,11 +124,27 @@ I8TMixer : Sequenceable
 		};
 	}
 
-	markStale {
-		if( stale != true ) {
-			stale = true;
-			"INSTRUMENT: the server (re)booted, so the mixer cannot be rebuilt there. Run `i.kill; i = INSTRUMENT()` to get a working mixer back (plain INSTRUMENT() returns the same stale one).".warn;
-		};
+	// ServerBoot after this mixer was built: the fallback when no quit was seen (a crash with
+	// notify off runs no ServerQuit and no newAllocators)
+	markStale { this.serverLost(\boot) }
+
+	// Server:quit calls newAllocators once ServerStatusWatcher:quit has set hasBooted false: a quit,
+	// also with notify off (no ServerQuit then). Server:clientID_ calls it on a server that keeps
+	// running (s.notify_(false); s.notify_(true)): not a loss (as I8TMasterLimiter:allocatorReset)
+	allocatorReset { if( main.server.statusWatcher.hasBooted.not ) { this.serverLost(\quit) } }
+
+	// Crash-rebuild step 1 (DESIGN-i8t-crash-rebuild §5): the server this mixer was built on is gone
+	// (why: \quit or \boot). Once per mixer, a second signal does nothing: the mixer goes stale, so
+	// it never rebuilds and its channels only store their settings (I8TChannel:prSend); the
+	// sequencer is held exactly as by Cmd-., through its public panic (R51: i.play restores what was
+	// playing); one warning says so.
+	serverLost {|why|
+		if( stale == true ) { ^this };
+		stale = true;
+		main.sequencer !? {|seq| seq.panic };
+		("INSTRUMENT: %. The sequencer is held (as by Cmd-.) and the mixer sends nothing to its old nodes, whose numbers a new server hands out again. Run `i.kill; i = INSTRUMENT()` with the server up to get a working mixer back (plain INSTRUMENT() returns the same stale one, and i.play on it would play into the old nodes).".format(
+			if( why == \boot ) { "the server (re)booted, so the mixer cannot be rebuilt there" } { "the server quit or crashed" }
+		)).warn;
 	}
 
 	isStale { ^stale == true }
@@ -132,9 +156,12 @@ I8TMixer : Sequenceable
 		if( server.notNil ) {
 			treeFunc !? { ServerTree.remove(treeFunc, server) };
 			bootFunc !? { ServerBoot.remove(bootFunc, server) };
+			quitFunc !? { ServerQuit.remove(quitFunc, server) };
+			NotificationCenter.unregister(server, \newAllocators, this);
 		};
 		treeFunc = nil;
 		bootFunc = nil;
+		quitFunc = nil;
 		syncFunc !? { syncFunc.free };
 		syncFunc = nil;
 		syncId = nil;
