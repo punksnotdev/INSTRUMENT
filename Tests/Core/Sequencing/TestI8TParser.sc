@@ -652,4 +652,67 @@ TestI8TParser : UnitTest {
 		I8TParser.parse("1 2 e0r");
 		this.assertEquals(I8TParser.emptyEuclidWarnCount, quiet, "a Euclid applied outside parse is not reported by the next parse");
 	}
+
+	// ------------------------------------------------------------ R24w (R24 follow-up, R7)
+	// Euclid rotations that are not read as written. Warn only: each keeps the reading it had on
+	// 7e7a3bb (measured 12-05 by lane parse2, probe2-base), and "-n" is not reinterpreted.
+	test_R24w_malformedRotationKeepsItsReading {
+		var plain = ["1", "r", "r", "1", "r", "r", "1", "r"];
+		this.assertEquals(this.vals("1%3/8-1").asArray, plain, "1%3/8-1 reads 8-1 as 8: unrotated, as before");
+		this.assertEquals(this.vals("1%3/8+x").asArray, plain, "1%3/8+x: rotation 0, as before");
+		this.assertEquals(this.vals("1%3/8+").asArray, plain, "1%3/8+ (bare +): rotation 0, as before");
+		this.assertEquals(this.vals("1%3/8+2.5").asArray, plain.rotate(-2), "1%3/8+2.5 cut to +2, as before");
+		[["1%3/8-1", "1%3/8"], ["1%3/8-", "1%3/8"], ["1%3/8-x", "1%3/8"], ["1%3/8+x", "1%3/8"], ["1%3/8+a", "1%3/8"],
+			["1%3/8+", "1%3/8"], ["1%3/8+2.5", "1%3/8+2"], ["1%3/8++2", "1%3/8+2"], ["1%3/8+2+1", "1%3/8+2"],
+			["1%3/8+2-1", "1%3/8+2"], ["1%3/8-1+2", "1%3/8+2"], ["1%3/8+2a", "1%3/8+2"], ["(1)%3/8-1", "(1)%3/8"],
+			["(1)%3/8+x", "(1)%3/8"], ["(1)%3/8+", "(1)%3/8"], ["(1)%3/8+2.5", "(1)%3/8+2"], ["(1 2)%3/8+b", "(1 2)%3/8"],
+			["0 1%3/8-1p 2", "0 1%3/8p 2"], ["(0 1%3/8+x)x2", "(0 1%3/8)x2"]].do {|pair|
+			this.assertEquals(this.guardedCanon(pair[0]), this.guardedCanon(pair[1]), "% plays as %, as before".format(pair[0].quote, pair[1].quote));
+		};
+		[["3/8-1", [3, 8, 0]], ["3/8+x", [3, 8, 0]], ["3/8+", [3, 8, 0]], ["3/8+2.5", [3, 8, 2]], ["3/8++2", [3, 8, 2]],
+			["3/8-1+2", [3, 8, 2]], ["3/8+-1", [3, 8, -1]], ["3/8+08", [3, 8, 8]], ["3+2", nil]].do {|pair|
+			this.assertEquals(I8TParser.euclideanSpec(pair[0]), pair[1], "euclideanSpec(%) as before".format(pair[0].quote));
+		};
+	}
+
+	// R24w: which rotation texts count as misread. "+n" and "+-n" are read whole; a "-" that starts
+	// the steps is a (negative) number, not a rotation.
+	test_R24w_rotationMisreadRule {
+		[["8", nil, false], ["8", "2", false], ["8", "08", false], ["8", "-1", false], ["8", "12", false], ["-8", nil, false],
+			["8-1", nil, true], ["8-", nil, true], ["8-1", "2", true], ["8", "", true], ["8", "x", true], ["8", "2.5", true],
+			["8", "+2", true], ["8", "2+1", true], ["8", "-", true], ["8", "-x", true], ["8", "2a", true]].do {|row|
+			this.assertEquals(I8TParser.prRotationMisread(row[0], row[1]), row[2],
+				"steps % rotation %: misread %".format(row[0].quote, row[1].cs, row[2]));
+		};
+	}
+
+	// R24w, R7 (warn, never throw): one warning per pattern string and logical time names each
+	// misread rotation once and what it plays as. Nothing is posted for well-formed rotations. The
+	// strings are unique to this test (r0 suffix), as in the A9 and E0 warn tests.
+	test_R24w_malformedRotationWarnsOnce {
+		var n0 = I8TParser.rotationWarnCount, quiet;
+		I8TParser.parse("1%3/8-1 r0");
+		this.assertEquals(I8TParser.rotationWarnCount, n0 + 1, "one warning for the pattern");
+		this.assertEquals(I8TParser.lastRotationWarning,
+			"INSTRUMENT: '%3/8-1' in \"1%3/8-1 r0\" plays as '%3/8': a Euclid rotation is written +n, n a whole number of steps",
+			"the warning names the rotation and what it plays as");
+		I8TParser.parse("1%3/8-1 r0");
+		this.assertEquals(I8TParser.rotationWarnCount, n0 + 1, "not repeated for the same string at the same logical time");
+		I8TParser.parse("1%3/8+x 2%3/8+ 3%3/8+2.5 (4)%3/8-1 5%3/8+x r0b");
+		this.assertEquals(I8TParser.rotationWarnCount, n0 + 2, "one warning per pattern");
+		this.assertEquals(I8TParser.lastRotationWarning,
+			"INSTRUMENT: '%3/8+x', '%3/8+', '%3/8+2.5', '%3/8-1' in \"1%3/8+x 2%3/8+ 3%3/8+2.5 (4)%3/8-1 5%3/8+x r0b\" play as '%3/8', '%3/8', '%3/8+2', '%3/8': a Euclid rotation is written +n, n a whole number of steps",
+			"every misread rotation named once, in order, steps and groups");
+		quiet = I8TParser.rotationWarnCount;
+		["1%3/8 r0q", "1%3/8+2 r0q", "(1)%3/8+2 r0q", "(1 2)%3/8+3 r0q", "1%3/8+08 r0q", "1%3/8+-1 r0q", "(1)%3/8+-1 r0q",
+			"1%3/8+2p r0q", "1%3/8+2:2 r0q", "1%3+x r0q", "1%3 r0q", "()%3/8+2 r0q", "1:1/2 r0q", "1-2 3+4 r0q"].do {|str|
+			I8TGuard.run({ I8TParser.parse(str) });
+		};
+		this.assertEquals(I8TParser.rotationWarnCount, quiet, "no warning for a well-formed rotation, without one, or without a Euclid");
+		// each parse starts clean: a spec read outside parse (I8THlTokenizer calls euclideanSpec
+		// directly) is not reported by the next parse
+		I8TParser.euclideanSpec("3/8-1");
+		I8TParser.parse("1 2 r0r");
+		this.assertEquals(I8TParser.rotationWarnCount, quiet, "a spec read outside parse is not reported by the next parse");
+	}
 }
