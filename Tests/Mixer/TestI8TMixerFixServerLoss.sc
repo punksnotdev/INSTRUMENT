@@ -194,8 +194,9 @@ TestI8TMixerFixServerLoss : I8TMixerTestCase {
 
 	// pin (as on main): Cmd-. is unchanged. I8TMain:cmdPeriod panics once, the mixer stays fresh and
 	// rebuilds under the same node IDs, a setter reaches its node, and i.play resumes the kick (R51)
+	// without the stale main's warning
 	test_cmdPeriod_isUnchanged {
-		var f = this.fresh, s, m, mark, model;
+		var f = this.fresh, s, m, mark, model, w;
 		1.wait;
 		s = f.server; m = f.main;
 		mark = f.trap.log.size;
@@ -213,9 +214,35 @@ TestI8TMixerFixServerLoss : I8TMixerTestCase {
 		f.ch.setAmp(0.2);
 		model = I8TServerLossModel(f.trap.log, mark);
 		this.assert(model.hits.includesEqual("/n_set %".format(f.ch.outSynth.nodeID)), "Cmd-.: setAmp reaches its outSynth");
+		w = m.lastWarning;
 		m.play;
+		this.assert(m.lastWarning === w, "Cmd-.: i.play warns nothing (%)".format(m.lastWarning));
 		1.wait;
 		this.assert(this.notes(f, mark) > 0, "Cmd-.: i.play resumes the kick");
+	}
+
+	// brief item 4 (lane hold2): on a stale main i.play stays held, and sends nothing: resuming would
+	// play into the old groups. It warns once (R7): an i.play while the server is down warns, a second
+	// one after the reboot (same stale main) does not
+	test_playAfterLoss_staysHeldAndWarnsOnce {
+		var f = this.fresh, m = f.main, mark, w, from;
+		1.wait;
+		this.assert(this.notes(f) > 0, "playAfterLoss: the kick plays before the loss");
+		mark = f.trap.log.size;
+		f.server.statusWatcher.quit(watchShutDown: false);
+		w = m.lastWarning;
+		m.play;
+		this.assert(m.lastWarning !== w and: { m.lastWarning.asString.contains("i.kill; i = INSTRUMENT()") },
+			"playAfterLoss: i.play on the stale main warns (%)".format(m.lastWarning));
+		w = m.lastWarning;
+		0.6.wait;
+		this.boot(f);
+		from = f.trap.log.size;
+		m.play;
+		this.assert(m.lastWarning === w, "playAfterLoss: a second i.play does not warn again (%)".format(m.lastWarning));
+		0.6.wait;
+		this.assertEquals(f.trap.log.size - from, 0, "playAfterLoss: after the reboot i.play sends nothing (%)".format(I8TServerLossModel.messagesOf(f.trap.log.drop(from)).keep(6)));
+		this.judge(f, mark, "playAfterLoss");
 	}
 
 	// a stale channel's kill gives no bus back: Server:quit's newAllocators started the allocator over,
