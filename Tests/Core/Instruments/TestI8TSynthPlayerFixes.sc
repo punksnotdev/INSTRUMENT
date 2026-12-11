@@ -120,8 +120,9 @@ TestI8TSynthPlayerFixes : UnitTest {
 	}
 
 	test_p1_releaseIsSentWithServerLatency {
+		// a note in the sequencer's time (R70: a live note's is a plain message, TestI8TMixerFixLiveNotes)
 		var p = this.rawPlayer(gated);
-		p.trigger(\note, this.noteEvent(0, 0.1));
+		main.clock.sched(0, { p.trigger(\note, this.noteEvent(0, 0.1)); nil });
 		0.5.wait;
 		this.assert(I8TTestTrapAddr.gateOffs.size == 1, "one gate-0 sent");
 		this.assert(I8TTestTrapAddr.gateOffs.every {|e| e[1].notNil }, "gate-0 is sent as a timestamped bundle");

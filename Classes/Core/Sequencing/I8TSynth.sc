@@ -116,14 +116,14 @@ I8TSynth : Sequenceable {
 						synthdefName = synthdef.name.asSymbol;
 
 
-						main_.server.bind { 
-							synth = Synth.new(
-								synthdefName,
-								args,
-								target,
-								\addBefore
-							);
-						};
+						// at once (R70), not at server.latency: an fx.set in the same block then
+						// reaches it. Inside a sequenced \fx step it joins the step's bundle
+						synth = Synth.new(
+							synthdefName,
+							args,
+							target,
+							\addBefore
+						);
 
 
 						main = main_;
