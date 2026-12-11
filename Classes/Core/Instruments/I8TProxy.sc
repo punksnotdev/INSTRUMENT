@@ -94,6 +94,9 @@ Proxy : I8TInstrument
 		var value = event;
 		// i.x.trigger("1 0"): the Sequenceable shorthand for seq(\trigger, pattern)
 		if( parameter.isKindOf(Symbol).not ) { ^this.seq(\trigger, parameter, event) };
+		// R24: `?` and `|` resolve here, once per play (before, the operation Event itself
+		// was sent: every step triggered, with amp nil)
+		event = I8TStepResolver.resolveEvent(event);
 		if( event.isKindOf(Event)) {
 			value = event.val;
 		};
