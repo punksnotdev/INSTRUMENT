@@ -70,7 +70,9 @@ MIDIController {
 				func = MIDIdef.noteOff( (name ++ "_noteOff" ).asSymbol,
 					{arg ...args;
 
-						this.set(args[1],args[0]);
+						// velocity 0, like a noteOn with velocity 0: the release velocity is not a note's
+						// amplitude (it started a new note)
+						this.set(args[1],0);
 
 					}, ctlNum, channel, sourceId
 				);

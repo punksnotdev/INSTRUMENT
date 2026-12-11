@@ -25,6 +25,10 @@ I8TSynthPlayer : I8TSynthInstrument
 
 	var voiceList; // nil, or [this, voice 1, voice 2, ...] (I8TSynthVoice)
 
+	// R70: how the last note start was sent: \now, or the server.latency it was bundled at (nil
+	// is one too). Its note-off is sent the same way (schedulePolyGateRelease)
+	var startLatency = \now;
+
 	*new{|synthdef_,name_, main_|
 		if(
 			main_.isKindOf(I8TMain) &&
@@ -261,6 +265,25 @@ I8TSynthPlayer : I8TSynthInstrument
 		voiceList.do({|v| if( v !== this ) { v.prFollowShared(parameter, value) } });
 	}
 
+	// R70: a live note goes out at once. Only a note in musical time keeps the lookahead
+	// (server.latency), so that it stays with the sequenced notes of its beat:
+	// - code running on a TempoClock: the sequencer's steps, every() / when() bodies, a Routine on
+	//   i.clock, a fork. sclang runs MIDI and OSC responders and evaluated code on SystemClock: live.
+	//   ASSUMED: any TempoClock, not only main.clock; SystemClock and AppClock are live.
+	// - code with a bundle open (a step's, or a server.bind of the caller's): it joins that bundle.
+	prInMusicalTime { ^thisThread.clock.isKindOf(TempoClock) or: { main.server.addr.hasBundle } }
+
+	// send a note start (func makes the Synth), and note how it was sent
+	prSendStart {|func|
+		if( this.prInMusicalTime, {
+			startLatency = main.server.latency;
+			main.server.bind(func);
+		}, {
+			startLatency = \now;
+			func.value;
+		});
+	}
+
 	createSynth {|parameters|
 			
 		if( synthdef.notNil, {
@@ -268,7 +291,7 @@ I8TSynthPlayer : I8TSynthInstrument
 			if( fxSynth.isKindOf(Synth), {
 
 				
-				main.server.bind {
+				this.prSendStart {
 					synth = Synth.new( 
 						synthdef.name.asSymbol, parameters++[\out,fxBus],
 						fxSynth,
@@ -279,7 +302,7 @@ I8TSynthPlayer : I8TSynthInstrument
 				synth.register;
 			}, {
 				
-				main.server.bind {
+				this.prSendStart {
 					synth = Synth.new( 
 						synthdef.name.asSymbol, parameters,
 						this.group,
@@ -455,21 +478,27 @@ I8TSynthPlayer : I8TSynthInstrument
 		^((gateDuration.asFloat * legato.asFloat).max(0.01));
 	}
 
+	// targetSynth: the synth createSynth just made
 	schedulePolyGateRelease {|targetSynth, event|
-		var holdBeats;
+		var holdBeats, latency = startLatency;
 		if(targetSynth.isKindOf(Synth) == false) { ^nil; };
 		if(this.hasGateControl.not) { ^nil; };
 		if(main.isNil || main.clock.isNil) { ^nil; };
 
 		holdBeats = this.getPolyGateBeats(event);
 
-		// No isPlaying guard: a note shorter than server.latency has not started yet
-		// when this fires. Sending with latency keeps the release after its s_new.
+		// The release goes the way its s_new went (R70), so the note keeps its length and the
+		// release never arrives first, even when server.latency was changed in between.
+		// No isPlaying guard: a note shorter than its lookahead has not started yet when this fires.
 		// NodeWatcher keeps a registered synth from creation until /n_end, so a synth
 		// that already freed itself (perc envelope, DetectSilence) is not sent a gate-0.
 		main.clock.sched(holdBeats, {
 			if( NodeWatcher.newFrom(main.server).nodes[targetSynth.nodeID] === targetSynth ) {
-				main.server.makeBundle(main.server.latency, { targetSynth.set(\gate,0) });
+				if( latency === \now, {
+					targetSynth.set(\gate,0);
+				}, {
+					main.server.makeBundle(latency, { targetSynth.set(\gate,0) });
+				});
 			};
 			nil;
 		});

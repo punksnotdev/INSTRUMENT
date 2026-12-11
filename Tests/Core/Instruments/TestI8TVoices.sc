@@ -306,21 +306,23 @@ TestI8TVoices : UnitTest {
 	// what untouchedScript sends with the library of main 578158c: measured 2026-11-27 on this
 	// fake server (a one-off script that runs untouchedScript on a fresh newPlayer and posts
 	// each entry's .cs). Regenerate it the same way, from main's Classes, if main changes.
+	// R70, an intended change: the script plays its notes by hand, so they are live and go out as
+	// plain messages (main bundled each /s_new at server.latency). Their contents are main's.
 	*untouchedGolden {
 		^[
-			[ 'bundle', [ 9, 'i8tTestGate', 'n0', 0, 'g', 't_trig', 1, 'freq', 'f130.8128', 'note', 48, 'amp', 'f0.5', 'out', 'out', 'cutoff', 500 ] ],
+			[ 'msg', [ 9, 'i8tTestGate', 'n0', 0, 'g', 't_trig', 1, 'freq', 'f130.8128', 'note', 48, 'amp', 'f0.5', 'out', 'out', 'cutoff', 500 ] ],
 			[ 'msg', [ 15, 'n0', 'cutoff', 700 ] ],
 			[ 'msg', [ 15, 'n0', 'cutoff', 750 ] ],
 			[ 'msg', [ 15, 'n0', 'amp', 'f0.3' ] ],
 			[ 'msg', [ 15, 'n0', 'cutoff', 800 ] ],
 			[ 'msg', [ 15, 'n0', 'cutoff', 'f900.0' ] ],
-			[ 'bundle', [ 9, 'i8tTestGate', 'n1', 0, 'g', 't_trig', 1, 'freq', 'f293.6648', 'note', 62, 'amp', 'f0.15', 'out', 'out', 'cutoff', 'f900.0' ] ],
-			[ 'bundle', [ 9, 'i8tTestGate', 'n2', 0, 'g', 't_trig', 1, 'freq', 'f164.8138', 'note', 52, 'amp', 'f0.15', 'out', 'out', 'cutoff', 'f900.0' ] ],
-			[ 'bundle', [ 9, 'i8tTestGate', 'n3', 0, 'g', 't_trig', 1, 'amp', 'f0.3', 'out', 'out', 'cutoff', 'f900.0' ] ],
+			[ 'msg', [ 9, 'i8tTestGate', 'n1', 0, 'g', 't_trig', 1, 'freq', 'f293.6648', 'note', 62, 'amp', 'f0.15', 'out', 'out', 'cutoff', 'f900.0' ] ],
+			[ 'msg', [ 9, 'i8tTestGate', 'n2', 0, 'g', 't_trig', 1, 'freq', 'f164.8138', 'note', 52, 'amp', 'f0.15', 'out', 'out', 'cutoff', 'f900.0' ] ],
+			[ 'msg', [ 9, 'i8tTestGate', 'n3', 0, 'g', 't_trig', 1, 'amp', 'f0.3', 'out', 'out', 'cutoff', 'f900.0' ] ],
 			// bug 2 fix, the one intended change from main 578158c: the first mono note no
 			// longer slides the poly \trigger synth n3 (main sent amp, gate 1, legato 0 and freq
 			// to n3); it makes its own mono line n4, and the rest goes to n4 instead of n3.
-			[ 'bundle', [ 9, 'i8tTestGate', 'n4', 0, 'g', 't_trig', 1, 'freq', 'f130.8128', 'note', 48, 'amp', 'f0.15', 'rel', nil, 'legato', 0, 'out', 'out', 'cutoff', 'f900.0' ] ],
+			[ 'msg', [ 9, 'i8tTestGate', 'n4', 0, 'g', 't_trig', 1, 'freq', 'f130.8128', 'note', 48, 'amp', 'f0.15', 'rel', nil, 'legato', 0, 'out', 'out', 'cutoff', 'f900.0' ] ],
 			[ 'msg', [ 15, 'n4', 'amp', 'f0.15' ] ],
 			[ 'msg', [ 15, 'n4', 'gate', 1 ] ],
 			// bug 3 fix: the glide's [ 15, 'n4', 'legato', nil ] is gone (i8tTestGate has no legato control)
