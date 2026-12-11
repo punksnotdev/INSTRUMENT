@@ -3074,7 +3074,59 @@ i.sequencer.rewind;
 // clear all repeat functions
 i.clearSequencerFunctions;
 
+// the names of the named clear snapshots (i.clear(\verse) ... i.restore(\verse)), sorted
+i.sequencer.storageNames;   // -> [ verse ]
+
 ```
+
+### Step hook
+
+For tools that follow the playing steps (pattern highlighting, a playhead, telemetry). Nothing in
+INSTRUMENT sets it: it is `nil` by default, and then each step costs one `nil` check.
+
+```SuperCollider
+
+i.sequencer.stepAction = {|trackName, paramName, event, triggerError, stepBeats, info|
+	[trackName, paramName, event[\val], info[\slot], info[\step], info[\time]].postln;
+};
+
+i.sequencer.stepAction = nil;   // off
+
+```
+
+It is called once for every step a track fires, right after the step's trigger, parameter steps
+included. It runs on the sequencer's thread at the step's logical time: `thisThread.beats` is the
+step's beat, and `thisThread.seconds` the logical time its sound bundle was sent at.
+
+- `event`: the step's own event from the playing sequence (`val`, `duration`, `key`, `idx`, ...).
+  Read it, don't change it: a change is heard.
+- `triggerError`: the error of a trigger that failed (the step sent nothing), else `nil`.
+- `stepBeats`: the step's length in clock beats (`event.duration / speed`).
+- `info`: an Event, new for each call:
+
+| key | value |
+|---|---|
+| `instrument` | the instrument |
+| `beat` | the clock beat the step sounds at |
+| `time` | the logical time in seconds of the step's bundle: its OSC time tag, the time it sounds |
+| `latency` | the latency the bundle was sent with: `addr.sendBundle(info[\latency], msg)` from the hook carries the same time tag |
+| `cycle` | the track loop's cycle number since it started |
+| `index` | the step's index in the loop (every slot and repetition, in time order) |
+| `slot` | the pattern slot's index in the track's sequence (`event[\key]`) |
+| `patternKey` | that slot's key (the `n` of `i.k[n].seq(...)`) |
+| `rep` | the slot's repetition (`x(n)`), from 0 |
+| `step` | the step's index within that repetition of the slot, from 0 |
+| `patternString` | the slot's pattern string; `nil` for an array pattern. `event[\idx]` is the step's index in the parsed list of that string |
+| `position` | the step's position in the cycle, in pattern beats (before shuffle and speed) |
+| `cycleStart` | the clock beat the cycle started on |
+| `cycleBeats` | the cycle's length in clock beats |
+
+(`range`, the step's character range in `patternString`, is reserved: the parser does not keep offsets yet.)
+
+The hook has one slot: setting it replaces the listener (setting the same one twice is setting it
+once). A listener that throws or waits never stops a track or the sequencer, and never changes the
+sound: the step has already been sent. Its first error is posted as a warning; later errors of the
+same listener are not.
 
 
 ## Looper: Per-Layer Control

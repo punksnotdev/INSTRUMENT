@@ -91,6 +91,17 @@ the beat. The catch-up instant's due times come from the tracks' `nextTime` (anc
 `I8TTimeline:72 -> :83` (`now`), `:76 -> :86` (`prInInstant`). `ParameterTrack` lines that call `now`
 moved (`:140 -> :142`, `:171 -> :175`, `:406 -> :410`; comment and `label` lines above them).
 
+Seq-core E7b (the step hook, `Sequencer:stepAction`; measured: same grep on i8t/e7-hook 26450e6 + E7b,
+2026-12-11 CST): still **10 lines**, no beat read added or removed. The hook reads no clock
+itself: `ParameterTrack:prStep` (`:321`, only when a listener is set) takes the step's beat from
+`I8TTimeline:now` (inside the instant: T, a stored value) and hands it to the listener as `info.beat`;
+nothing in the library keeps it. The same line reads `thisThread.seconds` once, for `info.time`, the
+time tag of the step's bundle (the logical seconds the bundle is sent at, plus the latency): seconds,
+not a beat, and not kept either (the second-pass list above: one more `thisThread.seconds` site, no
+throttle). Moved (`Sequencer` gains the hook's two variables): `Sequencer:132 -> :138`, `:147 ->
+:153`, `:379 -> :385`, `:408 -> :414`; the `ParameterTrack` lines that call `now`: `:142 -> :145`,
+`:175 -> :178`, `:410 -> :468`.
+
 ## Reads that feed stored state (6 lines after E2: 5 lines with 6 reads, 1 `nextTimeOnGrid`; plus the compare-only `I8TTimeline:86`)
 
 | Site | What it stores | Why it is safe |

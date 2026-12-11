@@ -59,6 +59,12 @@ Sequencer : I8TNode
 	// seq-core E2: one armed callback drives every ParameterTrack (phases 3-5), I8TTimeline.sc
 	var <timeline;
 
+	// seq-core E7b: the step hook (highlight stepAction v2, R33, + SYSTEM-06 §1 telemetry and playhead),
+	// nil by default (R63): stepAction.value(trackName, paramName, event, triggerError, stepBeats, info)
+	// once per fired event after its trigger, through I8TGuard (ParameterTrack:prStep; README "Step hook")
+	var <>stepAction;
+	var stepActionWarned;      // the listener whose error was warned about
+
 
 
 	*new {|main_|
@@ -620,6 +626,25 @@ Sequencer : I8TNode
 
 	clearRepeatFunctions {
 		repeatFunctions = IdentityDictionary.new;
+	}
+
+	// E7b: a stepAction listener failed (ParameterTrack:prStep). Warned once per listener: a listener
+	// that fails on every step would otherwise warn on every step.
+	prStepActionFailed {|action, error, label|
+		if( stepActionWarned === action ) { ^this };
+		stepActionWarned = action;
+		("Sequencer: stepAction failed at % (further errors of this listener are not reported): %"
+			.format(label, error.tryPerform(\errorString) ? error)).warn;
+	}
+
+	// E7 (SYSTEM-06 §1.3): the names of the named clear snapshots (i.clear(\name), restored with
+	// i.restore(\name)), sorted; [] when there are none. On the Sequencer and not on I8TMain: I8TMain
+	// is an Event, so a method there would hide an instrument of the same name.
+	storageNames {
+		var storage = main.tryPerform(\data) !? {|data| data.tryPerform(\at, \storage) };
+		^if( storage.isKindOf(Dictionary), {
+			storage.keys.asArray.sort({|a, b| a.asString <= b.asString })
+		}, { [] })
 	}
 
 
