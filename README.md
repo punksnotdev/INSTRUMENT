@@ -2972,19 +2972,25 @@ alone decides.
 
 After the server quits, crashes or reboots, the main made before it is stale, and INSTRUMENT
 holds it. After `s.quit` (with notify on or off) or a crash with notify on it notices at once;
-otherwise the next boot of the same server object tells it. It then holds the sequencer as Cmd-.
+otherwise (a crash with notify off) see the gap below. It then holds the sequencer as Cmd-.
 does, warns once (`i.mixer.isStale` is true from then on), and the stale main's mixer sends the
-server nothing more: the channels, FX, sends and the limiter only store what you set, and `i.kill`
-frees nothing there (a new server hands the old node numbers out again, to other synths). Run
-`i.kill; i = INSTRUMENT()` with the server up to get a working main. One gap: after
-`s.notify = false`, a crash (no `s.quit`) is not noticed, so until the same server object boots
-again the stale main keeps playing and sending to its old node numbers; if a different server
-object boots on that port in between, they can reach an unrelated synth there. Run `i.kill`
-before booting it, or boot with the same server object. Known issues, not fixed yet: on a stale
-main `i.play` resumes the sequencer and its notes go to the old groups, and so do MIDI-played
-notes; `i.volume`, FX controls set through the instrument (`i.k.fxSet(...)`,
-`fx.reverb.room = ...`), Proxy monitors and a new instrument's own group still send to the server.
-Run `i.kill; i = INSTRUMENT()` before touching a stale main.
+server nothing more: the channels, FX, sends and the limiter only store what you set, `i.play` is
+refused with a warning, and `i.kill` frees none of the mixer's nodes (a new server hands the old
+node numbers out again, to other synths). Run `i.kill; i = INSTRUMENT()` with the server up to get
+a working main.
+
+The gap: with `s.notify = false`, a crash (no `s.quit`) is not noticed, and neither is a boot
+while notify stays off: the stale main keeps playing and sending to its old node numbers, which
+can reach unrelated synths. It notices at the first boot of the same server object with notify on
+again, or, if sclang booted the scsynth, as soon as you set `s.notify = true` after the boot. Run
+`i.kill` before booting. The other way round, with a scsynth that sclang didn't start, turning
+notify off and on again can (rarely) be taken for a reboot.
+
+Known issues on a stale main, not fixed yet: `i.k.play`, `i.k.seq(...)` and MIDI-played notes
+still send notes to the old groups; `i.stop` and `i.kill` can release an old mono note (its node
+number may be another synth's by then); Looper calls, `i.volume`, FX controls set through the
+instrument (`i.k.fxSet(...)`, `fx.reverb.room = ...`), Proxy monitors and a new instrument's own
+group still send to the server. Run `i.kill; i = INSTRUMENT()` before touching a stale main.
 
 Not limited: only sound that goes through INSTRUMENT's master to `mixer.outbus` is. SynthDefs
 that write `Out.ar(0, ...)` straight to the hardware outputs, raw `{ }.play`, NodeProxy monitors

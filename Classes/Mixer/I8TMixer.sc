@@ -34,6 +34,9 @@ I8TMixer : Sequenceable
 	// Its node IDs and buses belong to the old server process and the new allocators hand them
 	// out again, so it never rebuilds and its channels send nothing (I8TChannel:prSend)
 	var stale;
+	// Server:pid of the scsynth this mixer was built on (a main makes its mixer on a running server
+	// only, I8TMain:init). nil: sclang did not start that scsynth
+	var serverPid;
 	// tree epoch (plan PLAN-i8t-sequencer-core M1, I6): treeEpoch counts the rebuild bundles this
 	// mixer sent; ackedEpoch is the last one the server answered (/synced to the /sync at the end
 	// of the bundle). While one is in flight a further ServerTree run sends nothing.
@@ -96,6 +99,7 @@ I8TMixer : Sequenceable
 		var server = main.server;
 		if( main.mixer !== this ) { ^this };
 		this.free;
+		serverPid = server.pid;
 		treeFunc = { this.rebuild };
 		bootFunc = { this.markStale };
 		// a quit or a crash: Server:quit, or the exit of the scsynth this client booted
@@ -125,13 +129,22 @@ I8TMixer : Sequenceable
 	}
 
 	// ServerBoot after this mixer was built: the fallback when no quit was seen (a crash with
-	// notify off runs no ServerQuit and no newAllocators)
-	markStale { this.serverLost(\boot) }
+	// notify off runs no ServerQuit and no newAllocators). Not a loss while the same scsynth runs:
+	// SC also runs ServerBoot on a healthy server, when a /status.reply lands between
+	// s.notify_(true) and its /done (the status watcher then finalizes a boot). Server:pid is nil
+	// from the exit of the scsynth to the next boot, so it is unchanged only on that same one.
+	// Without a pid (sclang did not start that scsynth) the two look alike: a loss
+	markStale { if( serverPid.isNil or: { main.server.pid != serverPid } ) { this.serverLost(\boot) } }
 
 	// Server:quit calls newAllocators once ServerStatusWatcher:quit has set hasBooted false: a quit,
-	// also with notify off (no ServerQuit then). Server:clientID_ calls it on a server that keeps
-	// running (s.notify_(false); s.notify_(true)): not a loss (as I8TMasterLimiter:allocatorReset)
-	allocatorReset { if( main.server.statusWatcher.hasBooted.not ) { this.serverLost(\quit) } }
+	// also with notify off (no ServerQuit then), whatever the pid (that scsynth has not exited yet).
+	// Server:clientID_ calls it on a server that keeps running (s.notify_(false); s.notify_(true)):
+	// not a loss (as I8TMasterLimiter:allocatorReset), unless it is another scsynth: one that
+	// crashed and was booted with notify off ran no ServerQuit and no ServerBoot
+	allocatorReset {
+		var server = main.server;
+		if( server.statusWatcher.hasBooted.not or: { server.pid != serverPid } ) { this.serverLost(\quit) };
+	}
 
 	// Crash-rebuild step 1 (DESIGN-i8t-crash-rebuild §5): the server this mixer was built on is gone
 	// (why: \quit or \boot). Once per mixer, a second signal does nothing: the mixer goes stale, so
@@ -142,7 +155,7 @@ I8TMixer : Sequenceable
 		if( stale == true ) { ^this };
 		stale = true;
 		main.sequencer !? {|seq| seq.panic };
-		("INSTRUMENT: %. The sequencer is held (as by Cmd-.) and the mixer sends nothing to its old nodes, whose numbers a new server hands out again. Run `i.kill; i = INSTRUMENT()` with the server up to get a working mixer back (plain INSTRUMENT() returns the same stale one, and i.play on it would play into the old nodes).".format(
+		("INSTRUMENT: %. The sequencer is held (as by Cmd-.) and the mixer sends nothing to its old nodes, whose numbers a new server hands out again. Run `i.kill; i = INSTRUMENT()` with the server up to get a working mixer back (plain INSTRUMENT() returns the same stale one, and refuses i.play).".format(
 			if( why == \boot ) { "the server (re)booted, so the mixer cannot be rebuilt there" } { "the server quit or crashed" }
 		)).warn;
 	}

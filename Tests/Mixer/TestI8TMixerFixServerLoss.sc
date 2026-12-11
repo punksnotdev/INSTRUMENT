@@ -5,10 +5,14 @@
 // Now the first loss signal (ServerQuit; Server:quit's newAllocators once hasBooted is false, as
 // with notify off; failing both, ServerBoot) holds the sequencer through its public panic, makes
 // the mixer stale, and from then on the mixer side only stores state. A second signal does nothing.
+// A ServerBoot on the scsynth the mixer was built on (the same Server:pid) is not a loss, and a
+// newAllocators on another one is, hasBooted or not.
 // Each case builds its own main on its own fake server (I8TServerLossAddr), so the loss signals
 // reach no other main; I8TServerLossModel judges the OSC that server logged.
 TestI8TMixerFixServerLoss : I8TMixerTestCase {
 	classvar count = 0;
+	// made-up scsynth pids, above Linux's largest (2 ** 22): no process can have one
+	classvar pidA = 40000001, pidB = 40000002;
 	var made; // the fixtures this test built (disposed in tearDown)
 
 	tearDown {
@@ -19,7 +23,8 @@ TestI8TMixerFixServerLoss : I8TMixerTestCase {
 
 	// a main on its own fake server, playing kick "1 1 1 1" fast (a bar is 0.25 s), with a send into
 	// an fx channel, an fx on the kick's channel and its amp set. spy (main.sequencer) counts panics.
-	fresh {
+	// pid: the server's scsynth process (nil: one sclang did not start)
+	fresh {|pid|
 		var trap = I8TServerLossAddr("127.0.0.1", 57998), s, m, k, rev, f;
 		count = count + 1;
 		s = Server(("i8tLoss" ++ count).asSymbol, trap);
@@ -28,6 +33,7 @@ TestI8TMixerFixServerLoss : I8TMixerTestCase {
 		s.statusWatcher.notified = true;
 		s.statusWatcher.serverRunning = true;
 		s.statusWatcher.slotPut(\sampleRate, 48000);
+		s.instVarPut(\pid, pid);
 		m = I8TMain(s, true);
 		m.mode = "test";
 		m.tempo = 960;
@@ -173,6 +179,114 @@ TestI8TMixerFixServerLoss : I8TMixerTestCase {
 		this.sweep(f);
 		0.6.wait;
 		this.judge(f, mark, "bootOnly");
+	}
+
+	// review L1: SC runs ServerBoot again on a HEALTHY server when a /status.reply lands between
+	// s.notify_(true) and its /done: the login resets the allocators, then ServerBoot and ServerTree
+	// run, as at a boot, but scsynth is the same process (Server:pid unchanged). Not a loss, and
+	// neither is a second one: the main keeps playing, its setters and limiter reach their nodes
+	test_bootOnTheSameProcess_isNotALoss {
+		var f = this.fresh(pidA), m = f.main, mark, model, w;
+		1.wait;
+		w = m.lastWarning;
+		2.do { this.boot(f) };
+		this.assert(m.mixer.isStale.not, "same pid: the mixer is not stale");
+		this.assert(m.mixer.treeReady, "same pid: its tree is ready (ServerTree rebuilt it)");
+		this.assertEquals(f.spy.panics, 0, "same pid: no panic");
+		mark = f.trap.log.size;
+		f.ch.setAmp(0.25);
+		m.mixer.limiter.level_(-6);
+		0.6.wait;
+		model = I8TServerLossModel(f.trap.log, mark);
+		this.assert(this.notes(f, mark) > 0, "same pid: the kick keeps playing");
+		this.assert(model.hits.includesEqual("/n_set %".format(f.ch.outSynth.nodeID)), "same pid: setAmp reaches its outSynth (%)".format(model.hits.keep(4)));
+		this.assert(model.hits.includesEqual("/n_set %".format(m.mixer.limiter.synth.nodeID)), "same pid: level_ reaches the limiter (%)".format(model.hits.keep(4)));
+		mark = f.trap.log.size;
+		m.play;
+		0.6.wait;
+		this.assert(m.lastWarning === w, "same pid: i.play is not refused (%)".format(m.lastWarning));
+		this.assert(this.notes(f, mark) > 0, "same pid: the kick plays after i.play");
+	}
+
+	// the other ServerBoots are a loss: another scsynth (another pid), or one sclang did not start
+	// (pid nil), at the boot, when the mixer was built, or both (bootOnly). ServerBoot alone: the
+	// login's newAllocators that comes first would tell the changed pids already (the test below)
+	test_bootOnAnotherProcess_holdsAndGates {
+		[[pidA, pidB], [pidA, nil], [nil, pidA]].do {|p|
+			var f = this.fresh(p[0]), mark;
+			1.wait;
+			mark = f.trap.log.size;
+			f.server.instVarPut(\pid, p[1]);
+			ServerBoot.run(f.server);
+			f.server.initTree;
+			0.3.wait;
+			this.sweep(f);
+			0.6.wait;
+			this.judge(f, mark, "boot, pid % -> %".format(*p));
+		};
+	}
+
+	// s.quit: scsynth takes a moment to exit, so its pid is still there when the only signal comes
+	// (notify off: the quit's newAllocators). A loss all the same
+	test_quitWhileTheProcessStillExits_holdsAndGates {
+		var f = this.fresh(pidA), mark;
+		1.wait;
+		mark = f.trap.log.size;
+		f.server.statusWatcher.notified = false;
+		f.server.quit(watchShutDown: false);
+		this.assertEquals(f.server.pid, pidA, "quit, same pid: the pid is unchanged");
+		this.sweep(f);
+		0.6.wait;
+		this.judge(f, mark, "quit, same pid");
+	}
+
+	// review L3: a crash and a boot with notify off run no ServerQuit, newAllocators or ServerBoot.
+	// Turning notify on again logs in (newAllocators, hasBooted true): the pid tells it
+	test_allocatorResetOnAnotherProcess_holdsAndGates {
+		[[pidA, pidB], [pidA, nil]].do {|p|
+			var f = this.fresh(p[0]), mark;
+			1.wait;
+			mark = f.trap.log.size;
+			f.server.instVarPut(\pid, p[1]);
+			f.server.newAllocators;
+			this.sweep(f);
+			0.6.wait;
+			this.judge(f, mark, "newAllocators, pid % -> %".format(*p));
+		};
+	}
+
+	// the same on the scsynth it was built on (the notify off / on of the pin below, with a pid): not a loss
+	test_allocatorResetOnTheSameProcess_isNotALoss {
+		var f = this.fresh(pidA);
+		f.server.newAllocators;
+		this.assert(f.main.mixer.isStale.not, "newAllocators, same pid: the mixer is not stale");
+		this.assertEquals(f.spy.panics, 0, "newAllocators, same pid: no panic");
+	}
+
+	// review L5: two gates the sweep does not reach (one test each, so each one's removal is red):
+	// an instrument put on a stale channel sets the out of its last synth...
+	test_staleSetInput_sendsNothing {
+		var f = this.fresh, mark, note;
+		1.wait;
+		f.server.statusWatcher.quit(watchShutDown: false);
+		mark = f.trap.log.size;
+		note = f.kick.synth;
+		this.assert(I8TServerLossModel(f.trap.log, mark).oldIDs.includes(note.nodeID), "setInput: the kick's last synth is a node of the old server");
+		f.ch.setInput(f.kick);
+		this.assert(f.ch.getInput === f.kick, "setInput: the input is set");
+		this.judge(f, mark, "setInput");
+	}
+
+	// ... and freeFxChain frees its FX
+	test_staleFreeFxChain_sendsNothing {
+		var f = this.fresh, mark, fx;
+		1.wait;
+		f.server.statusWatcher.quit(watchShutDown: false);
+		mark = f.trap.log.size;
+		fx = f.ch.fxChain[\delay1].synth;
+		this.assert(I8TServerLossModel(f.trap.log, mark).oldIDs.includes(fx.nodeID), "freeFxChain: the delay is a node of the old server");
+		f.ch.freeFxChain;
+		this.judge(f, mark, "freeFxChain");
 	}
 
 	// pin (as on main): newAllocators from Server:clientID_ on a server that keeps running
