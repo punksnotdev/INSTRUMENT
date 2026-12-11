@@ -942,7 +942,20 @@ TestI8THarmony : UnitTest {
 			};
 			t = t + 1;
 		};
-		cands = I8THarmony.prBuild(ctx, opts, nil).collect {|c| I8THarmony.prPrune(c, 16) };
+		// the lattice: the engine's build, unless the engine refuses the request by rule 1 (a step over
+		// maxTuples raw verticals: the demoted voicelead, 756,059 per step). Then, as before the
+		// voice-by-voice build, the first 16,384 raw verticals of each option set (allTuples' limit).
+		if( I8THarmony.prSizes(opts).maxItem > I8THarmony.maxTuples ) {
+			cands = opts.collect {|sets, tt|
+				sets.collect {|s|
+					s[0].allTuples.select {|nn| (ctx[\modes][\crossing] != \hard) or: { nn == nn.copy.sort } }
+					.collect {|nn| [nn, s[1], rules.unary(nn, s[1], tt), rules.mask(nn)] }.select {|c| c[2].notNil }
+				}.flatten(1)
+			};
+		} {
+			cands = I8THarmony.prBuild(ctx, opts, nil);
+		};
+		cands = cands.collect {|c| I8THarmony.prPrune(c, 16) };
 		t = 1;
 		while { t < cands.size } {
 			i = 0;
@@ -988,22 +1001,167 @@ TestI8THarmony : UnitTest {
 		this.assert(r3 === r2, "and kept for the rest of that level");
 	}
 
+	// main's lines (harmony-fast-main-df76ec9.txt), one per request of fastSpec
+	fastTable {
+		var dir = PathName(this.class.filenameSymbol.asString).pathOnly;
+		^File.readAllString(dir ++ "harmony-fast-main-df76ec9.txt").split($\n).reject {|l| l.isEmpty or: { l.beginsWith("#") } }
+	}
+
+	// a line's result columns (voices, cost and its class, relaxed rules, search cap, planned cap): all but
+	// the rule-evaluation counts (field 4); a refused or failed line whole
+	fastResult {|line| var f = line.split($|); ^(f.size == 7).if({ f.removeAt(4); f }, { f }) }
+
 	// (c) the frozen table: main's own results (df76ec9, captured 2026-11-28 by the harmony-fast lane) for
-	// the plan's 92-request battery and the extras of harmony-fast-requests.scd; every line must be
-	// byte-identical (voices, cost to 17 digits and its class, relaxed rules, rule evaluations by kind,
-	// search cap, planned cap). This is also the "untouched = main" pin: no request changes.
+	// the plan's 92-request battery and the extras of harmony-fast-requests.scd. The result columns must
+	// be byte-identical (voices, cost to 17 digits and its class, relaxed rules, search cap, planned
+	// cap). The rule-evaluation counts are performance numbers (coordinator ruling, 12-05): their
+	// differences from main are posted, not required (test_fast_budgetChargeIsMains pins the charge
+	// where it decides a result). This is also the "untouched = main" pin: no request changes.
 	test_fast_frozenMainResults {
-		var spec = this.fastSpec, dir = PathName(this.class.filenameSymbol.asString).pathOnly;
-		var table = File.readAllString(dir ++ "harmony-fast-main-df76ec9.txt").split($\n).reject {|l| l.isEmpty or: { l.beginsWith("#") } };
-		var diffs = List.new;
+		var spec = this.fastSpec, table = this.fastTable;
+		var diffs = List.new, counts = List.new, made = (unary: 0, pair: 0, hist: 0), charged = (unary: 0, pair: 0, hist: 0);
 		this.assertEquals(table.size, spec[\requests].size, "one stored line per request");
 		spec[\requests].do {|req, i|
-			var r, err, line;
+			var r, err, line, f, g;
 			#r, err = I8TGuard.run({ I8THarmony.run(req[1], req[2].copy) });
 			line = err.isNil.if({ spec[\line].value(req[0], r) }, { "%|ERROR %".format(req[0], err.errorString) });
-			if( line != table[i] ) { diffs.add(req[0]) };
+			if( this.fastResult(line) != this.fastResult(table[i]) ) { diffs.add(req[0]) };
+			f = line.split($|); g = table[i].split($|);
+			if( (f.size == 7) and: { g.size == 7 } and: { f[4] != g[4] } ) { counts.add("% % -> %".format(req[0], g[4], f[4])) };
+			r !? { [\unary, \pair, \hist].do {|k|
+				made[k] = made[k] + (r.ctx[\evals] !? { r.ctx[\evals][k] } ? 0);
+				charged[k] = charged[k] + r.ctx[\units][k];
+			} };
 		};
-		this.assert(diffs.isEmpty, "% of % requests identical to main; different: %".format(table.size - diffs.size, table.size, diffs.keep(5)));
+		this.assert(diffs.isEmpty, "% of % requests: main's results; different: %".format(table.size - diffs.size, table.size, diffs.keep(5)));
+		"TestI8THarmony frozen table: % of % lines with main's unit counts%; rules evaluated % (units charged %)".format(
+			table.size - counts.size, table.size, counts.isEmpty.if({ "" }, { " (" ++ counts.keep(5).join(", ") ++ ")" }), made, charged).postln;
+	}
+
+	// what the work budget is charged (ctx[\units]) does not change with the faster build and search: a
+	// relaxation level plans its cap and checks refusal rule 3 with what the earlier levels left, so a
+	// different charge could change a result. The requests that relax (and one that does not), against
+	// main's counts in the frozen table.
+	test_fast_budgetChargeIsMains {
+		var spec = this.fastSpec, table = this.fastTable;
+		[\x_relax_2v_s0, \x_relax_2v_s1, \x_relax_3v_s0, \x_relax_3v_s1, \cp_fux_4v_below_s0].do {|name|
+			var i = spec[\requests].detectIndex {|q| q[0] == name }, req = spec[\requests][i];
+			var r = I8THarmony.run(req[1], req[2].copy);
+			this.assertEquals(spec[\line].value(name, r).split($|)[4], table[i].split($|)[4], "%: main's units".format(name));
+			if( name.asString.contains("relax") ) { this.assert(r.relaxed.notEmpty, "%: it relaxes (several levels)".format(name)) };
+		};
+	}
+
+	// ------------------------------------------------------------ fast engine, commit 2: voice-by-voice build, step classes
+	// PLAN-i8t-harmony-fast-2026-11-27 §5.1.2-3 / §6 row 2 (its build and step-class half; the Array
+	// tables, successor rows and queue selection are the next commit).
+
+	// (a) the build judges only verticals that can pass the hard crossing and dissonance rules: a 4-voice
+	// strict request asks the compiled single-step rule about at most 1,000 complete verticals (plan:
+	// 833 measured, against main's 11,452 raw verticals). The budget is still charged every raw vertical.
+	test_fast_buildJudgesFewVerticals {
+		var r;
+		I8THarmonyCounting.resetCounts;
+		r = I8THarmonyCounting.counterpoint(fux, 4, seed: 0);
+		this.assert(I8THarmonyCounting.ruleCalls[\unary] <= 1000, "fux, 4 voices, strict: % verticals judged (at most 1000)".format(I8THarmonyCounting.ruleCalls[\unary]));
+		this.assertEquals(r.ctx[\evals] !? { r.ctx[\evals][\unary] }, I8THarmonyCounting.ruleCalls[\unary], "ctx[\\evals] counts them");
+		this.assertEquals(r.ctx[\units][\unary], 11452, "units: every raw vertical, as main");
+	}
+
+	// (b) no limit on the raw verticals of a step: allTuples stopped at 16,384 without a warning (its
+	// default maxTuples). One option set of 141 x 141 pitches with every rule off: all 19,881, in
+	// allTuples order.
+	test_fast_buildHasNoTupleLimit {
+		var ctx = I8THarmony.prContext(\counterpoint, 1, 2, nil, nil, nil, false, nil, 1, nil), voices = [(0..140), (0..140)], cands;
+		ctx[\modes] = ();
+		cands = I8THarmony.prBuild(ctx, [[[voices, nil]]], nil);
+		this.assertEquals(cands[0].size, 19881, "every raw vertical is a candidate (%)".format(cands[0].size));
+		this.assertEquals(ctx[\candCounts], [19881], "the full count");
+		this.assertEquals(ctx[\units][\unary], 19881, "and the budget charged for it");
+		this.assert(cands[0].collect(_[0]) == voices.allTuples(100000), "in allTuples order");
+	}
+
+	// the voice-by-voice build gives the list that judging every raw vertical with prUnary gives (the
+	// order filter when crossing is hard): the same verticals, in the same order, the same costs (value
+	// and class), each with its imperfect-interval mask. Shapes for each mix of hard / soft crossing and
+	// dissonance, chord metas (harmonize, voicelead) and the cantus.
+	test_fast_buildEqualsJudgingEveryVertical {
+		var shapes = [
+			[\counterpoint, (melody: fux, voices: 4, seed: 0)],
+			[\counterpoint, (melody: fux, voices: 3, strictness: 0, seed: 0)],
+			[\counterpoint, (melody: major, voices: 4, cantus: \middle, strictness: 0.5, seed: 0)],
+			[\counterpoint, (melody: aeolian, voices: 3, cantus: \above, rules: (crossing: \soft), seed: 0)],
+			[\counterpoint, (melody: fux, voices: 3, rules: (dissonance: 2), seed: 0)],
+			[\harmonize, (melody: "E D C D E E E D D E G G E D C", voices: 4, seed: 0)],
+			[\voicelead, (chords: [C(0, \M), C(9, \m), C(2, \m7), C(7, \M7), C(0, \M)], voices: 4, seed: 0)],
+			[\cantus, (length: 10, scale: \dorian, seed: 0, voices: 1)]
+		];
+		var bad = List.new, n = 0;
+		shapes.do {|q|
+			var job = I8THarmony.prPrepare(q[0], q[1].copy, Routine({ loop { 1.0.rand.yield } }).randSeed_(0));
+			var ctx = job[\ctx], opts = job[\options].value(ctx), ordered = ctx[\modes][\crossing] == \hard, rules = I8THarmony.prRules(ctx);
+			opts.do {|sets, t|
+				sets.do {|set|
+					var built = I8THarmony.prTuples(ctx, set[0], t, set[1], ordered), ref = List.new;
+					set[0].allTuples(1000000).do {|notes|
+						var u;
+						if( ordered.not or: { notes == notes.copy.sort } ) {
+							u = I8THarmony.prUnary(ctx, [notes, set[1], 0], t);
+							u !? { ref.add([notes, u, u.class, rules.mask(notes)]) };
+						};
+					};
+					n = n + ref.size;
+					if( built.collect {|c| [c[0], c[2], c[2].class, c[3]] } != ref.asArray ) { bad.add("% % t%".format(q[0], q[1][\voices], t)) };
+					if( built.any {|c| c[1] !== set[1] } ) { bad.add("% % t% meta".format(q[0], q[1][\voices], t)) };
+				};
+			};
+		};
+		this.assert(bad.isEmpty, "built == every raw vertical judged: % candidates compared; different: %".format(n, bad.keep(5)));
+		this.assert(n > 5000, "enough candidates (%)".format(n));
+	}
+
+	// step classes: steps with the same options and place in the phrase share one built list (the same
+	// object) and are built once. fux has 8 classes in 11 steps (the first D, the penultimate E, the last
+	// D, and F E D G A inside), and twice fux has the same 8: it judges no more verticals. Transitions
+	// between the same two classes share their pair results: fewer pairs evaluated than charged.
+	test_fast_stepClassesShareTheBuild {
+		var fux2 = fux ++ " " ++ fux, one, two, rOne, rTwo, job, ctx, cands, classes;
+		I8THarmonyCounting.resetCounts;
+		rOne = I8THarmonyCounting.counterpoint(fux, 4, seed: 0);
+		one = I8THarmonyCounting.ruleCalls.copy;
+		I8THarmonyCounting.resetCounts;
+		rTwo = I8THarmonyCounting.counterpoint(fux2, 4, seed: 0);
+		two = I8THarmonyCounting.ruleCalls.copy;
+		this.assertEquals(rOne.ctx[\stepClasses] !? { rOne.ctx[\stepClasses].asSet.size }, 8, "fux: 8 step classes");
+		this.assertEquals(rTwo.ctx[\stepClasses] !? { rTwo.ctx[\stepClasses].asSet.size }, 8, "twice fux: the same 8");
+		this.assertEquals(two[\unary], one[\unary], "twice fux judges no more verticals (% and %)".format(one[\unary], two[\unary]));
+		this.assert(two[\pair] < rTwo.ctx[\units][\pair], "pair results shared: % evaluated, % charged".format(two[\pair], rTwo.ctx[\units][\pair]));
+		this.assertEquals(rTwo.ctx[\units][\unary], I8THarmony.plan(\counterpoint, (melody: fux2, voices: 4, seed: 0))[\U], "the budget is charged every raw vertical of every step (U)");
+		job = I8THarmony.prPrepare(\counterpoint, (melody: fux, voices: 3, seed: 0), Routine({ loop { 1.0.rand.yield } }).randSeed_(0));
+		ctx = job[\ctx];
+		cands = I8THarmony.prBuild(ctx, job[\options].value(ctx), nil);
+		classes = ctx[\stepClasses] ? (0..(cands.size - 1));
+		this.assert(cands.every {|c, t| cands.every {|d, u| (classes[t] == classes[u]) == (c === d) } }, "one list per class (%)".format(classes));
+	}
+
+	// the pair results of two transitions between the same two lists are shared only when both end on the
+	// last step or neither does (the cadence and ficta rules read whether t is the last step). fux, 2
+	// voices: the search with steps 4 and 5 given the lists of steps 9 and 10 (the same objects) makes
+	// the same pair evaluations and finds the same path as the search with copies of them (a transition
+	// 4 -> 5 that took the results of 9 -> 10 would evaluate fewer pairs, with the cadence rule applied).
+	test_fast_pairTablesKeepTheLastStepApart {
+		var job = I8THarmony.prPrepare(\counterpoint, (melody: fux, voices: 2, seed: 0), Routine({ loop { 1.0.rand.yield } }).randSeed_(0));
+		var ctx = job[\ctx], built = I8THarmony.prBuild(ctx, job[\options].value(ctx), nil), same, copied, search;
+		search = {|cands|
+			var before = ctx[\evals][\pair], r = I8THarmony.prBeam(ctx, cands, Routine({ loop { 1.0.rand.yield } }).randSeed_(3), 64);
+			[r !? { [r[0].collect(_[0]), r[1]] }, ctx[\evals][\pair] - before]
+		};
+		same = built.copy; same[4] = built[9]; same[5] = built[10];
+		copied = built.copy; copied[4] = built[9].copy; copied[5] = built[10].copy;
+		same = search.(same); copied = search.(copied);
+		this.assert(copied[0].notNil, "the copies find a path");
+		this.assertEquals(same[0], copied[0], "shared lists: the same path and cost");
+		this.assertEquals(same[1], copied[1], "shared lists: the same pairs evaluated (%)".format(copied[1]));
 	}
 }
 

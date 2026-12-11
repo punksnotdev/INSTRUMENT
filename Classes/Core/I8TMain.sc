@@ -475,6 +475,15 @@ I8TMain : Event
 	play {
 		var wasPlaying, idle, resumed = false, handStopped, seqd;
 
+		// crash-rebuild (brief item 4): the server was lost (I8TMixer:serverLost), so stay held:
+		// resuming would send notes to node numbers a new server hands out again. R7: one warning,
+		// not repeated by a further i.play unless another INSTRUMENT warning came in between
+		if( mixer.notNil and: { mixer.isStale } ) {
+			var msg = "INSTRUMENT: i.play ignored: the server % was lost, so this INSTRUMENT stays held. Re-create it with the server up: i.kill; i = INSTRUMENT()".format(server.name);
+			if( lastWarning != msg ) { this.prWarn(msg) };
+			^this
+		};
+
 		if( ready == true, {
 
 			// Cmd-. leaves `playing` alone: true here means the last transport
