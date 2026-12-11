@@ -59,6 +59,15 @@ Sequencer : I8TNode
 	// seq-core E2: one armed callback drives every ParameterTrack (phases 3-5), I8TTimeline.sc
 	var <timeline;
 
+	// seq-core E7b: the step hook (highlight stepAction v2, R33, + SYSTEM-06 §1 telemetry and playhead),
+	// nil by default (R63): stepAction.value(trackName, paramName, event, triggerError, stepBeats, info)
+	// once per fired event after its trigger, through I8TGuard (ParameterTrack:prStep; README "Step hook")
+	// stepAction is the user's slot, per sequencer. stepListeners is for tools: class-level, so it outlives
+	// any one INSTRUMENT() (kill, a new main, Cmd-.), and every sequencer calls it, after its stepAction.
+	var <>stepAction;
+	var stepActionWarned;      // the listener whose error was warned about
+	classvar stepListeners;    // nil = none, else an Array of [key, function, has its error been warned about]
+
 
 
 	*new {|main_|
@@ -620,6 +629,104 @@ Sequencer : I8TNode
 
 	clearRepeatFunctions {
 		repeatFunctions = IdentityDictionary.new;
+	}
+
+	// E7b: a stepAction listener failed (ParameterTrack:prStep). Warned once per listener: a listener
+	// that fails on every step would otherwise warn on every step.
+	prStepActionFailed {|action, error, label|
+		if( stepActionWarned === action ) { ^this };
+		stepActionWarned = action;
+		("Sequencer: stepAction failed at % (further errors of this listener are not reported): %"
+			.format(label, error.tryPerform(\errorString) ? error)).warn;
+	}
+
+	// E7: step listeners, called as stepAction is (README "Step hook"), in the order their keys were
+	// added. The same key again replaces (the same function again changes nothing); a nil function removes.
+	// A listener may call these: what changes applies to the rest of that step's calls, except that a key it
+	// adds is called from the next step on.
+	*addStepListener {|key, func|
+		var i;
+		if( key.isNil ) { "Sequencer.addStepListener: needs a key".warn; ^this };
+		if( func.isNil ) { ^this.removeStepListener(key) };
+		key = key.asSymbol;
+		i = (stepListeners ? []).detectIndex {|l| l[0] === key };
+		if( i.isNil ) { stepListeners = (stepListeners ? []) ++ [[key, func, false]]; ^this };
+		if( stepListeners[i][1] !== func ) { stepListeners[i] = [key, func, false] };
+	}
+	// an unknown key does nothing
+	*removeStepListener {|key|
+		var kept = (stepListeners ? []).reject {|l| l[0] === key.asSymbol };
+		stepListeners = if( kept.notEmpty, { kept }, { nil });
+	}
+	*stepListenerKeys { ^(stepListeners ? []).collect {|l| l[0] } }
+
+	// nil when a fired step has nothing to call: the one check per step (ParameterTrack:prFireNext)
+	prStepHooks { ^stepAction ?? { stepListeners } }
+	*prStepListener {|key| ^stepListeners !? { stepListeners.detect {|l| l[0] === key } } }
+
+	// call a fired step's hooks, the stepAction and then the step listeners: call.value(function) calls
+	// one through I8TGuard and answers its error, or nil (track: the ParameterTrack; see its prStep)
+	prCallStepHooks {|call, track|
+		var keys = Sequencer.stepListenerKeys, k = -1, next;
+		next = {   // (evaluated again after a hook that ended the callback: goes on with the one after it)
+			while { k < keys.size } {
+				k = k + 1;
+				if( k == 0, {
+					if( stepAction.notNil ) { this.prCallStepHook(nil, stepAction, call, track, next) };
+				}, {
+					// the listener as it is now: one called before it may have removed or replaced it
+					Sequencer.prStepListener(keys[k - 1]) !? {|l| this.prCallStepHook(l, l[1], call, track, next) };
+				});
+			};
+		};
+		next.value;
+	}
+
+	// listener: a step listener's entry, or nil for the stepAction
+	prCallStepHook {|listener, func, call, track, next|
+		var server = main.server, addr = server.addr, error;
+		// a function stopped half-way through its own server.bind or makeBundle (a wait, a sync, a ^, an
+		// error after openBundle) leaves the server bundling, and no later step would sound
+		var restoreAddr = { if( server.addr !== addr ) { server.addr = addr } };
+		// a ^ in func cannot be caught, and the error it threw may fail to say what it is: either ends the
+		// timeline's callback, and I8TTimeline:prWatch finds this
+		timeline.hookCall = { restoreAddr.value; this.prDropStepHook(listener, func, track.label); next.value };
+		error = call.value(func);
+		if( error.notNil ) {
+			if( listener.isNil, { this.prStepActionFailed(func, error, track.label) }, { Sequencer.prStepListenerFailed(listener, error, track.label) });
+		};
+		timeline.hookCall = nil;
+		restoreAddr.value;
+	}
+
+	prDropStepHook {|listener, func, label|
+		var what = "stepAction";
+		if( listener.isNil, {
+			if( stepAction === func ) { stepAction = nil };
+		}, {
+			what = "step listener " ++ listener[0].cs;
+			if( Sequencer.prStepListener(listener[0]) === listener ) { Sequencer.removeStepListener(listener[0]) };
+		});
+		("Sequencer: % removed (at %): it ended the sequencer's callback (a ^ in its function, or the error above)"
+			.format(what, label)).warn;
+	}
+
+	// a step listener failed: warned once per listener, like a stepAction
+	*prStepListenerFailed {|listener, error, label|
+		if( listener[2] ) { ^this };
+		listener[2] = true;
+		("Sequencer: step listener % failed at % (further errors of this listener are not reported): %"
+			.format(listener[0].cs, label, error.tryPerform(\errorString) ? error)).warn;
+	}
+
+	// E7 (SYSTEM-06 §1.3): the names of the named clear snapshots (i.clear(\name), restored with
+	// i.restore(\name)), sorted; [] when there are none. On the Sequencer and not on I8TMain: I8TMain
+	// is an Event, so a method there would hide an instrument of the same name.
+	storageNames {
+		var storage = main.tryPerform(\data) !? {|data| data.tryPerform(\at, \storage) };
+		^if( storage.isKindOf(Dictionary), {
+			storage.keys.asArray.sort({|a, b| a.asString <= b.asString })
+		}, { [] })
 	}
 
 

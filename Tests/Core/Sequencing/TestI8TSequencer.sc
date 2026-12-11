@@ -75,4 +75,17 @@ TestI8TSequencer : I8TUnitTest
 		I8TScale.resetGlobal;
 	}
 
+	// seq-core E7 (SYSTEM-06 §1.3): the names of the named clear snapshots, sorted; [] before any.
+	// On a real main (fake server); clear(name, true) snapshots right away.
+	test_E7_storageNames_namesTheClearSnapshots {
+		var m = I8THeadless.makeMain;
+		this.assertEquals(m.sequencer.storageNames, [], "a fresh main has no snapshot");
+		m.clear(\verse, true);
+		m.clear(\chorus, true);
+		this.assertEquals(m.sequencer.storageNames, [\chorus, \verse], "two named clears, sorted");
+		m.clear(nil, true);
+		this.assertEquals(m.sequencer.storageNames, [\chorus, \verse], "an unnamed clear is not a named snapshot");
+		I8THeadless.disposeMain(m);
+	}
+
 }

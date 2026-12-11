@@ -50,6 +50,9 @@ ParameterTrack
 	var <cycle;         // cycle length in pattern beats, snapped (see *snapCycle)
 	var cursorC = 0, cursorJ = 0;   // the next event to fire: cycle, index
 	var resumeFloor;    // resume's lower bound: just after the last event the track fired (prFireNext)
+	// E7b (the step hook's slot fields): per slot of the sequence (index = event.key), [patternEvent,
+	// start, repetition length, repetitions] in pattern beats; built with newSequenceInfo, adopted with it
+	var newSlots, slots;
 
 	var <>shuffle;
 	var <>shuffleGrid;
@@ -274,10 +277,11 @@ ParameterTrack
 		^did
 	}
 
-	// fire the cursor's event and move the cursor on. (E7, the playhead hook, goes here: the cycle
-	// and slot are cursorC/cursorJ before the move, the bundle time tag is the instant's T + latency.)
+	// fire the cursor's event and move the cursor on; then the step hook (E7b), if a listener is set
 	prFireNext {
-		var event = events[cursorJ], triggerError, t = this.timeOf(cursorC, cursorJ);
+		var event = events[cursorJ], triggerError, t = this.timeOf(cursorC, cursorJ), hooks = main.sequencer.prStepHooks, at;
+		// what the hook reports, kept from before the trigger: a trigger may jump or re-lay this track
+		if(hooks.notNil) { at = [cursorC, cursorJ, pos, events, slots, anchor, cycle, speed] };
 		// resume's lower bound: this event has played
 		if(t.isNaN.not and: { t.abs != inf }) { resumeFloor = t + 1e-9 };
 		startedAt = nil;
@@ -285,6 +289,65 @@ ParameterTrack
 		if(cursorJ >= pos.size) { cursorJ = 0; cursorC = cursorC + 1 };
 		triggerError = this.triggerBundled(event);
 		if(triggerError.notNil) { this.reportTriggerError(triggerError) };
+		if(hooks.notNil) { this.prStep(event, triggerError, at) };
+	}
+
+	// E7b: call the sequencer's stepAction, then the class-level step listeners (Sequencer:*addStepListener),
+	// for the event just fired (at: prFireNext), in phase 3 or 4:
+	//   stepAction.value(trackName, paramName, event, triggerError, stepBeats, info)
+	// event is the live event of the adopted sequence (read it, don't change it). Still on the
+	// instant's thread, so thisThread.seconds + latency is the time tag of the event's bundle
+	// (triggerBundled). Through I8TGuard: a listener that throws or waits never reaches the timeline,
+	// the sound (already sent), the other listeners or the other tracks; its first error is warned, and one
+	// that leaves with a ^ is removed (Sequencer:prCallStepHook). info, a new Event per call (one
+	// listener cannot change another's):
+	//   main        the I8TMain whose track fired (a step listener hears every main's)
+	//   instrument  the instrument (SYSTEM-06's track.instrument)
+	//   beat        the step's logical clock beat (the instant); it sounds latency seconds later
+	//   time        the logical time in seconds of the step's bundle: its OSC time tag (sound time)
+	//   latency     the latency it was sent with (addr.sendBundle(latency, ...) here gets the same tag)
+	//   cycle       the track loop's cycle number since its anchor
+	//   index       the step's index in the loop (every slot and repetition, in time order)
+	//   slot        the pattern slot's index in the track's sequence (event.key)
+	//   patternKey  that slot's key (the key given to seq, i.k[n])
+	//   rep         the slot's repetition (x/repeat), from 0
+	//   step        the step's index within that repetition of the slot, from 0
+	//   patternString  the slot's pattern string (nil for an array pattern); event.idx is the step's
+	//               index in the parsed list of that string
+	//   position    the step's position in the cycle, in pattern beats (before shuffle and speed)
+	//   cycleStart  the clock beat the cycle started on (the playhead anchor)
+	//   cycleBeats  the cycle's length in clock beats
+	// stepBeats is the step's length in clock beats (event.duration / speed).
+	// The beat and the time tag are read here, on the instant's thread; the rest is built inside the
+	// guard, so nothing in it can stop the instant either.
+	prStep {|event, triggerError, at|
+		var latency = main.server.latency, time = thisThread.seconds + (latency ? 0), beat = this.timeline.now;
+		var info;
+		main.sequencer.prCallStepHooks({|func|
+			I8TGuard.run({
+				info = info ?? { this.prStepInfo(event, at, beat, time, latency) };
+				func.value(track.name, name, event, triggerError, event[\duration] / at[7], info.copy)
+			})[1]
+		}, this);
+	}
+
+	prStepInfo {|event, at, beat, time, latency|
+		var c, j, pos_, events_, slots_, anchor_, cycle_, speed_, slot = event[\key], s, rep, start, k;
+		#c, j, pos_, events_, slots_, anchor_, cycle_, speed_ = at;
+		s = slots_[slot]; k = j;
+		// the repetition from the position (a slot of length 0 has one; a last step of length 0 in the
+		// last repetition lies on the slot's end: still that repetition); the step by counting back to
+		// that repetition's start (a slot's events are consecutive in the loop: updateSequenceInfo lays
+		// slots and repetitions out one after the other)
+		rep = if(s[2] > 0, { min((((pos_[j] - s[1]) / s[2]) + 1e-9).floor.asInteger, s[3] - 1) }, { 0 });
+		start = s[1] + (rep * s[2]) - 1e-9;
+		while { (k > 0) and: { events_[k - 1][\key] == slot } and: { pos_[k - 1] >= start } } { k = k - 1 };
+		^(
+			main: main, instrument: track.instrument, beat: beat, time: time, latency: latency,
+			cycle: c, index: j, slot: slot, patternKey: s[0].time, rep: rep, step: j - k,
+			patternString: s[0].pattern.source,
+			position: pos_[j], cycleStart: anchor_ + ((c * cycle_) / speed_), cycleBeats: cycle_ / speed_
+		)
 	}
 
 	// Cmd-. (Sequencer:panic): a playing track is held. The anchor is kept (R31b resume), and so is a
@@ -445,6 +508,7 @@ ParameterTrack
 			^false
 		};
 		this.prLayout(newSequenceInfo, sequenceDuration);
+		slots = newSlots;
 		^true
 	}
 
@@ -788,6 +852,7 @@ ParameterTrack
 		var skippedEvents = 0;
 
 		newSequenceInfo = Order.new;
+		newSlots = Array.newClear(sequence.size);
 
 		totalSequenceEventBeats = 0;
 		totalSequenceDurations = 0;
@@ -827,6 +892,8 @@ ParameterTrack
 
 				});
 
+				// E7b: where this slot lies in the cycle (for the step hook's slot, rep and step)
+				newSlots[key] = [patternEvent, totalSequenceDurations, totalSequenceEventDurations, repetitions];
 
 				repetitions.do({|index|
 					var repetitionStart = totalSequenceDurations + (totalSequenceEventDurations * index);
