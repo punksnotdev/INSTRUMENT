@@ -4,12 +4,16 @@ I8TFXChain : Event
 	var <seq;
 
 	set {|parameter,value|
-		// \channel is the owning channel, not an fx
-		this.collect({|fx, key|
-			if( key != \channel ) {
-				fx.set(parameter,value);
-			};
-		})
+		var setAll = {
+			// \channel is the owning channel, not an fx
+			this.collect({|fx, key|
+				if( key != \channel ) {
+					fx.set(parameter,value);
+				};
+			})
+		};
+		// once the server is lost the values are kept but not sent (I8TChannel:prSend)
+		if( this.at('channel').isKindOf(I8TChannel) ) { this.at('channel').prSend(setAll) } { setAll.value };
 	}
 
 	seq_ {|pattern|

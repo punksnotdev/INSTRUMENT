@@ -15,7 +15,7 @@ I8TFailedSeq {
 	x {} repeat {} do {} one {}
 	speed {} speed_ {} waitBefore {}
 	reverse {} mirror {} mirror1 {} mirror2 {} pyramid {} random {}
-	maybe {} rotate {} shift {} lace {} permute {} transport {}
+	maybe {} rotate {} shift {} lace {} permute {} transport {} transpose {}
 	at {}
 
 	// ---- a new pattern: forwarded; the instrument's result is returned only

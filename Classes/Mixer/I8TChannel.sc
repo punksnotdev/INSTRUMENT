@@ -53,10 +53,11 @@ I8TChannel : Sequenceable
 
 		if( outbus_.notNil, {
 
+			// a channel made after the server was lost is client state only (prSend)
 			if( mixerGroup_.isKindOf(AbstractGroup), {				
-				channelGroup = Group.head(mixerGroup_);
+				channelGroup = this.prSend { Group.head(mixerGroup_) };
 			}, {				
-				channelGroup = Group.head(main.parGroup);
+				channelGroup = this.prSend { Group.head(main.parGroup) };
 			});
 
 			fxChain = I8TFXChain.new;
@@ -81,13 +82,13 @@ I8TChannel : Sequenceable
 			bus = Bus.audio(main.server,2);
 
 
-			inSynth = Synth.new(				
+			inSynth = this.prSend { Synth.new(
 				\audioBus,
 				[\inBus,inbus,\outBus,bus],
 				channelGroup,
 				\addToTail
 
-			);
+			) };
 
 			this.setupInputsSynth();
 
@@ -112,12 +113,12 @@ I8TChannel : Sequenceable
 			outbus = outbus_;
 			defaultOutbus = outbus_;
 
-			outSynth = Synth.new(
+			outSynth = this.prSend { Synth.new(
 				\audioBus,
 				[\inBus,bus,\outBus,outbus],
 				channelGroup,
 				\addToTail
-			);
+			) };
 			currentOutIndex = this.outIndexOf(outbus);
 
 
@@ -136,6 +137,23 @@ I8TChannel : Sequenceable
 
 		sequencer = sequencer_;
 
+	}
+
+	// crash-rebuild step 1 (DESIGN-i8t-crash-rebuild §5): the server this channel's nodes were made
+	// on is gone (it quit, crashed or booted again: its main's mixer is stale, I8TMixer:serverLost).
+	// Their node IDs belong to the dead server, and a new one hands them out again.
+	serverLost { ^main.notNil and: { main.mixer.notNil } and: { main.mixer.isStale } }
+
+	// Every command this channel sends goes through here. Once the server is lost, func still runs,
+	// so the client state is kept as it would be (values, FX keys, Synth objects), but every message
+	// it sends to the server is collected and dropped (Server:makeBundle with time false): no
+	// command names an old node ID. func must not contain ^ (a non-local return would skip
+	// closeBundle and leave the server collecting). Answers func's value.
+	prSend {|func|
+		var result;
+		if( this.serverLost.not ) { ^func.value };
+		main.server.makeBundle(false, { result = func.value });
+		^result
 	}
 
 	at {|index|
@@ -160,7 +178,7 @@ I8TChannel : Sequenceable
 	setBus {|bus_|
 		bus = bus_;
 		if( inSynth.isKindOf(Synth)) {
-			inSynth.set(\inBus,bus);
+			this.prSend { inSynth.set(\inBus,bus) };
 		}
 	}
 
@@ -175,12 +193,12 @@ I8TChannel : Sequenceable
 		var old = input;
 		super.setInput(input_);
 		// L13(d): a Proxy that was this channel's input sends its monitor back where it was
-		if( (old !== input) and: { old.respondsTo(\prChannelGone) } ) { old.prChannelGone(this) };
+		if( (old !== input) and: { old.respondsTo(\prChannelGone) } ) { this.prSend { old.prChannelGone(this) } };
 		input.group=channelGroup;
 		input.outbus=inbus;
-		input.synth.set(\out,inbus);
+		this.prSend { input.synth.set(\out,inbus) };
 		// a Proxy has no synth: its monitor plays into inbus instead
-		if( input.respondsTo(\prRouteTo) ) { input.prRouteTo(this) };
+		if( input.respondsTo(\prRouteTo) ) { this.prSend { input.prRouteTo(this) } };
 
 	}
 
@@ -196,7 +214,7 @@ I8TChannel : Sequenceable
 
 		outbus = outbus_;
 
-		outSynth.set(\outBus,outbus);
+		this.prSend { outSynth.set(\outBus,outbus) };
 		currentOutIndex = this.outIndexOf(outbus);
 
 	}
@@ -271,7 +289,7 @@ I8TChannel : Sequenceable
 	setEq {|band, value|
 		if( eq.notNil ) {
 			eqParams[band] = value;
-			eq.set(band, value);
+			this.prSend { eq.set(band, value) };
 		};
 	}
 
@@ -281,7 +299,7 @@ I8TChannel : Sequenceable
 
 	setAmp {|amp_|
 		outAmp = amp_;
-		outSynth.set(\amp,outAmp)
+		this.prSend { outSynth.set(\amp,outAmp) }
 	}
 
 
@@ -291,7 +309,7 @@ I8TChannel : Sequenceable
 
 	setPan {|pan_|
 		pan = pan_;
-		outSynth.set(\pan,pan)
+		this.prSend { outSynth.set(\pan,pan) }
 	}
 
 	amp_{|amp_|
@@ -310,7 +328,7 @@ I8TChannel : Sequenceable
 	freeFxChain {
 		fxChain.keysValuesDo({|key, fx|
 			if( key != \channel ) {
-				fx.free;
+				this.prSend { fx.free };
 			};
 		});
 	}
@@ -657,12 +675,12 @@ I8TChannel : Sequenceable
 
 		fxSynthName = (name ++ '_fx_' ++ storeKey);
 
-		fxSynth = I8TSynth.before(
+		fxSynth = this.prSend { I8TSynth.before(
 			fxSynthName,
 			target,
 			fx_.synthdef,
 			[\inBus,bus,\outBus,bus]
-		);
+		) };
 
 		fxChain[storeKey.asSymbol] = fxSynth;
 		fxOrder.remove(storeKey.asSymbol);
@@ -674,14 +692,14 @@ I8TChannel : Sequenceable
 		// Apply inline params from FX string e.g. "lpf(freq:100)"
 		if(params_.notNil) {
 			params_.keysValuesDo({|k,v|
-				fxSynth.synth.set(k,v);
+				this.prSend { fxSynth.synth.set(k,v) };
 			});
 		};
 
 		// Reapply stored user params from previous .set() calls
 		if(fxUserParams.notNil && fxUserParams[storeKey.asSymbol].notNil) {
 			fxUserParams[storeKey.asSymbol].keysValuesDo({|k,v|
-				fxSynth.synth.set(k,v);
+				this.prSend { fxSynth.synth.set(k,v) };
 				fxSynth.userParams[k] = v;
 			});
 		};
@@ -706,7 +724,7 @@ I8TChannel : Sequenceable
 			||
 			fxChain[ key ].isKindOf(I8TSynth)
 	 	) {
-			fxChain[ key ].free;
+			this.prSend { fxChain[ key ].free };
 			fxChain.removeAt( key );
 			fxOrder.remove( key );
 			fxInlineParams.removeAt( key );
@@ -714,7 +732,7 @@ I8TChannel : Sequenceable
 		if( fxChain[ key ].isKindOf(Collection)) {
 
 			fxChain[ key ].collect({|v,k|
-				v.free;
+				this.prSend { v.free };
 				fxChain[key].removeAt( k )
 			});
 
@@ -760,7 +778,7 @@ I8TChannel : Sequenceable
 				if( fxChain[name].isKindOf(I8TSynth) and: { fxChain[name].hasControl(parameter).not } ) {
 					^fxChain[name].warnUnknownControl(parameter)
 				};
-				fxChain[name].set(parameter.asSymbol,value);
+				this.prSend { fxChain[name].set(parameter.asSymbol,value) };
 
 			};
 		}
@@ -826,29 +844,31 @@ I8TChannel : Sequenceable
 
 		if( module.isNil, {
 			freed = true;
-			channelGroup.free;
+			this.prSend { channelGroup.free };
 			// freeFxChain skips fxChain[\channel], which is this channel itself
 			this.freeFxChain;
 			// keep the (emptied) chain object and its \channel entry so fx can be set again
 			fxChain.keys.copy.do({|key| if( key != \channel ) { fxChain.removeAt(key) } });
-			inSynth.free;
-			inputsSynth.free;
-			outSynth.free;
-			eq.free;
-			compressor.free;
-			locut.free;
+			this.prSend {
+				inSynth.free;
+				inputsSynth.free;
+				outSynth.free;
+				eq.free;
+				compressor.free;
+				locut.free;
+			};
 			this.forgetAsSource;
 		}, {
 
 			switch(module,
 				\eq, {
-					eq.free; eq=nil; eqParams.clear;
+					this.prSend { eq.free }; eq=nil; eqParams.clear;
 				},
 				\compressor, {
-					compressor.free; compressor=nil;
+					this.prSend { compressor.free }; compressor=nil;
 				},
 				\locut, {
-					locut.free; locut=nil;
+					this.prSend { locut.free }; locut=nil;
 				}
 			);
 		});
@@ -862,42 +882,42 @@ I8TChannel : Sequenceable
 			\eq, {
 
 				if( eq.notNil ) {
-					eq.free;
+					this.prSend { eq.free };
 					eq = nil;
 				};
 				eqParams.clear;
-				^eq = Synth.new(
+				^eq = this.prSend { Synth.new(
 					\eq,
 					[\inBus,bus,\outBus,bus],
 					inSynth,
 					\addAfter
 					
-				);
+				) };
 			},
 			\compressor, {
 				if( compressor.notNil ) {
-					compressor.free;
+					this.prSend { compressor.free };
 					compressor = nil;
 				};
-				^compressor = Synth.new(					
+				^compressor = this.prSend { Synth.new(
 					\simpleCompressor,
 					[\inBus, bus,\outBus,bus],
 					inSynth,
 					\addAfter
 					
-				);
+				) };
 			},
 			\locut, {
 				if( locut.notNil ) {
-					locut.free;
+					this.prSend { locut.free };
 					locut = nil;
 				};
-				^locut = Synth.new(					
+				^locut = this.prSend { Synth.new(
 					\hpf,
 					[\inBus,bus,\outBus,bus],
 					inSynth,
 					\addAfter
-				);
+				) };
 			}
 		);
 
@@ -920,7 +940,7 @@ I8TChannel : Sequenceable
 			if( sl.isKindOf(Synth) ) {
 				// re-sending the same source replaces its listener
 				if( sourceListeners[key].isKindOf(Synth) ) {
-					sourceListeners[key].free;
+					this.prSend { sourceListeners[key].free };
 				};
 				sourceListeners[key] = sl;
 				listenerSources[key] = source;
@@ -945,7 +965,7 @@ I8TChannel : Sequenceable
 			sl = sourceListeners[key];
 
 			if( sl.isKindOf(Synth) ) {
-				sl.free;
+				this.prSend { sl.free };
 				sourceListeners.removeAt(key);
 				listenerSources.removeAt(key);
 			};
@@ -969,12 +989,12 @@ I8TChannel : Sequenceable
 	// before the server's default group, outside the mixer, so every send was silent.
 	setupInputsSynth {
 
-		inputsSynth = Synth.new(
+		inputsSynth = this.prSend { Synth.new(
 			\audioBus,
 			[\inBus,inputsBus,\outBus,bus],
 			inSynth,
 			\addBefore
-		);
+		) };
 
 	}
 
@@ -983,12 +1003,12 @@ I8TChannel : Sequenceable
 		if( inputsBus.isKindOf(Bus) ) {
 			var synth;
 
-			synth = Synth.new(
+			synth = this.prSend { Synth.new(
 				\audioBus,
 				[\inBus, source.bus,\outBus,inputsBus],
 				source.outSynth,
 				\addAfter
-			);
+			) };
 
 			^synth;
 		};
@@ -1054,7 +1074,7 @@ I8TChannel : Sequenceable
 		};
 
 		if( sourceListeners.notNil ) {
-			sourceListeners.collect(_.free);
+			this.prSend { sourceListeners.collect(_.free) };
 			sourceListeners.clear;
 			listenerSources.clear;
 		};
@@ -1062,26 +1082,31 @@ I8TChannel : Sequenceable
 		// nil after the first kill, so a second kill frees nothing twice
 		if( channelGroup.notNil ) {
 
-			inSynth.free;
-			inputsSynth.free;
-			outSynth.free;
+			this.prSend {
+				inSynth.free;
+				inputsSynth.free;
+				outSynth.free;
 
-			eq.free;
-			locut.free;
-			compressor.free;
+				eq.free;
+				locut.free;
+				compressor.free;
 
-			channelGroup.free;
+				channelGroup.free;
+			};
 			channelGroup = nil;
 		};
 		this.forgetAsSource;
 		// L13(d): a Proxy input stops playing into the inbus freed below
-		if( input.respondsTo(\prChannelGone) ) { input.prChannelGone(this) };
+		if( input.respondsTo(\prChannelGone) ) { this.prSend { input.prChannelGone(this) } };
 
 		// any live channel still writing into a bus freed below would write into
 		// whichever channel the allocator hands it to next: send it to bus 0 first
 		this.releaseWritersOf([bus, inputsBus, ownedInbus]);
 		connectedTo = nil;
 
+		// after the server was lost the buses are dropped, not freed: a quit's newAllocators started
+		// the allocator over, and an old index may now start another bus's block (Bus:free frees it)
+		if( this.serverLost ) { bus = nil; inputsBus = nil; ownedInbus = nil };
 		if( bus.notNil ) { bus.free; bus = nil };
 		if( inputsBus.notNil ) { inputsBus.free; inputsBus = nil };
 		// only free an inbus this channel allocated (master channels share the mixer bus)
