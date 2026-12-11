@@ -241,6 +241,11 @@ I8TMain : Event
 		synths = synthLoader.loadSynths();
 		
 		currentFolder = synths;
+
+		// INSTRUMENT.all / current: every main that init answers, whatever its server's state.
+		// With the server down and no createNew, init answers nil and nobody gets this one: not listed.
+		if( createNew == true or: { instance === this } ) { INSTRUMENT.prAddMain(this) };
+
 		if( createNew == true, {
 
 			^this
@@ -438,6 +443,8 @@ I8TMain : Event
 
 	free {|node|
 		if( node.isNil, {
+			// the whole main goes: out of INSTRUMENT.all first, so it leaves even if a step below throws
+			INSTRUMENT.prRemoveMain(this);
 			mixer.free;
 			// its MIDIdefs are permanent (Cmd-. keeps them): they go here, not on a later Cmd-.
 			controllerManager !? { controllerManager.free };
@@ -1550,6 +1557,8 @@ I8TMain : Event
 
 
 	kill {
+		// out of INSTRUMENT.all first, so it leaves even if a step below throws
+		INSTRUMENT.prRemoveMain(this);
 		// re-inits piled dead mains up in CmdPeriod.objects (each would panic on Cmd-.)
 		CmdPeriod.remove(this);
 		// the mixer's ServerTree / ServerBoot hooks go now (I8TMixer:free only removes hooks, so
