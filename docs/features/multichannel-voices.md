@@ -37,14 +37,15 @@ Implemented **[m]** (`git log`, 2026-11-27):
     `clock_`, `setClock`, `go`, `pause`, `play`, `stop`, `i.play`/`i.stop` and a mono `stop` leave the track
     state and the OSC count main `f1b482f` gives (golden captured on a `git archive f1b482f` tree, 2026-11-28) **[m]**.
   - `pad.play` reaches every voice, even one stopped by hand before (`pad.voice(2).stop; pad.play` plays
-    voice 2). Within `i.play` after Cmd-., a voice stopped by hand while panicked is played again if its
-    parent is played: I8TMain's hand-stopped set is cleared by `resume` before its node loop, and C3 does not
-    touch I8TMain (handoff open question 22 is unruled).
-    So a voice stopped by hand after Cmd-. comes back on the fall-through `i.play` (e.g. `i.stop` first, or a
-    panic that held nothing: the node loop plays its parent, which forwards to it) but stays stopped on the
-    resume path (`S; Cmd-.; i.play` with something held: `I8TMain:play` returns after `resume`, before the
-    node loop, and resume skips tracks stopped by hand while panicked). Pending Q22 **[i]** (read from
-    `I8TMain.sc` `play`, the panicked branch, and `I8TSequencer:stopInstrument` / `resume`; not run).
+    voice 2). After Cmd-. (R51-B; coordinator call 11-28 on review finding p2c) a voice stopped or paused by
+    hand while panicked stays stopped on the `i.play` that ends the panic, as a plain node does. That holds on
+    the resume path (`resume` skips tracks stopped by hand while panicked) and on the fall-through (`i.stop`
+    before or after Cmd-.), where the node loop plays the parent, which passes the play on. For the fall-through,
+    `I8TMain:play` keeps its hand-stopped set in `prPanicHandStopped` during the node loop only, and
+    `I8TSynthVoice:prFromParent` skips a voice in it. Before the fix, voice 2 played 5 notes in 2 bars where q
+    played 0 **[m]**. It holds for that one `i.play`: a later `pad.play`, or `Cmd-.; i.stop; i.play`, plays the
+    voice again, and a `pad.play` while panicked reaches it, as `q.play` plays q. Pinned by
+    `test_p2c_handStoppedVoiceStaysStoppedAfterPanic` **[m]**.
   - A shrink touches a removed voice's key only if `main.nodes['pad.k']` is that voice or empty and the track
     `'pad.k'` is the voice's or absent: then it stops the voice, removes the node and unregisters the track.
     A node that took the key over (C4 will refuse such keys) keeps its node and its track, and keeps playing;

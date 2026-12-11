@@ -1526,4 +1526,55 @@ TestI8TVoices : UnitTest {
 		p.legato = 0.1;
 		this.assertEquals(this.monoScript(p), this.class.monoLegatoGolden, "mono with legato = 0.1: as on main");
 	}
+
+	// p2c (R51-B, coordinator call 11-28): after Cmd-., i.play restores only what was playing. A voice
+	// stopped (or paused) by hand while panicked stays stopped, as a plain instrument q does. Before the
+	// fix the fall-through i.play (i.stop before Cmd-., or Cmd-. then i.stop) played its parent, and the
+	// parent passed the play on to it (reviewer on 9efb787: voice 2 played 8 notes, q 0).
+	// Each instrument has its own pitch; notes are counted by /s_new freq over the 2 bars after the calls.
+	test_p2c_handStoppedVoiceStaysStoppedAfterPanic {
+		var p = this.newPlayer(TestI8TSynthPlayerFixes.gated), q = this.newPlayer(TestI8TSynthPlayerFixes.gated);
+		var v1, v2, insts, freqs, count, tempo = main.tempo, run, got;
+		p.voices = 3;
+		v1 = p.voice(1); v2 = p.voice(2);
+		insts = [q, p, v1, v2];
+		freqs = insts.collect {|i, k| this.newArg(\freq, { i.trigger(\note, this.noteEvent(k * 5)) }) };
+		this.assert(freqs.asSet.size == 4 and: { freqs.every(_.notNil) }, "four distinct pitches %".format(freqs));
+		insts.do {|i, k| i.note(Array.fill(4, k * 5).join(" ")) };
+		main.stop;
+		main.tempo = 240;
+		count = { insts.collect {|i, k| this.gateNews.count {|e| this.argOf(e[2], \freq) == freqs[k] } } };
+		// fresh: from a stopped session, play 1 bar first; f: the calls; returns [q, pad, pad.1, pad.2]
+		run = {|fresh, f|
+			if( fresh ) { main.stop; 0.01.wait; main.play; this.waitBars(1) };
+			I8TTestTrapAddr.resetLog;
+			f.value;
+			this.waitBars(2);
+			count.value
+		};
+		// voice 2 and q are stopped (or paused) by hand while panicked: both stay silent, the others play
+		[
+			["i.stop; Cmd-.; stop by hand; i.play", { main.stop; main.cmdPeriod; v2.stop; q.stop; main.play }],
+			["Cmd-.; i.stop; stop by hand; i.play", { main.cmdPeriod; main.stop; v2.stop; q.stop; main.play }],
+			["i.stop; Cmd-.; pause by hand; i.play", { main.stop; main.cmdPeriod; v2.pause; q.pause; main.play }],
+			["Cmd-.; stop by hand; i.play (resume path)", { main.cmdPeriod; v2.stop; q.stop; main.play }]
+		].do {|c|
+			got = run.(true, c[1]);
+			this.assertEquals([got[0], got[3]], [0, 0], "%: q and pad.2 stay silent, as q (%)".format(c[0], got));
+			this.assert(got[1] > 0 and: { got[1] == got[2] }, "%: pad and pad.1 play (%)".format(c[0], got));
+		};
+		// the hand stop holds for that one i.play only: Cmd-.; i.stop; i.play later plays every node
+		got = run.(false, { main.cmdPeriod; main.stop; main.play });
+		this.assert(got.every {|n| n == got[0] } and: { got[0] > 0 }, "a later Cmd-.; i.stop; i.play plays pad.2 as q (%)".format(got));
+		// a hand play of the parent while panicked reaches voice 2, as q.play plays q
+		got = run.(true, { main.stop; main.cmdPeriod; v2.stop; q.stop; p.play; q.play; main.play });
+		this.assert(got.every {|n| n == got[0] } and: { got[0] > 0 }, "stop by hand, pad.play while panicked, i.play: pad.2 plays as q (%)".format(got));
+		// after the i.play, pad.play reaches the hand-stopped voice 2 as q.play plays q
+		run.(true, { main.stop; main.cmdPeriod; v2.stop; q.stop; main.play });
+		got = run.(false, { p.play; q.play });
+		this.assert(got[3] > 0 and: { got[3] == got[0] }, "then pad.play plays pad.2 as q.play plays q (%)".format(got));
+		if( main.sequencer.isPanicked == true ) { main.play };
+		main.stop;
+		main.tempo = tempo;
+	}
 }

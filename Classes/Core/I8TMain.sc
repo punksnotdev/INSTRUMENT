@@ -68,6 +68,10 @@ I8TMain : Event
 	var missWarned;
 	// chores (e) fix: the synth players this main is building (prNewPlayer, prAddChannel)
 	var prBuilt;
+	// R51-B (p2c): the nodes stopped by hand while panicked, during the node loop of the i.play that
+	// ends the panic only (nil otherwise): a voice in it stays stopped when its parent is played.
+	// Reset after the loop (a node whose play throws leaves it set until the loop of the next i.play)
+	var <prPanicHandStopped;
 
 	*new {|server_,createNew=false|
 
@@ -508,6 +512,7 @@ I8TMain : Event
 				};
 			};
 
+			prPanicHandStopped = handStopped;
 			nodes.collect({|node|
 
 				var wasCleared = false;
@@ -530,6 +535,7 @@ I8TMain : Event
 					node.play;
 				};
 			});
+			prPanicHandStopped = nil;
 			if( conductor.notNil ) { conductor.play };
 			sequencer.play;
 
