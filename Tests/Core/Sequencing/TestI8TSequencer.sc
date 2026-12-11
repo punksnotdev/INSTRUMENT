@@ -46,4 +46,33 @@ TestI8TSequencer : I8TUnitTest
 		this.assert(main.sequencer.beatRoutine.isNil);
 	}
 
+	// seq-core E2, FA-6 (plan PLAN-i8t-sequencer-core-2026-11-21 §5.2 E2, R42): on a real main (fake
+	// server), the global key track's step applies to the notes of its own beat. The degree track is
+	// seq'd first; before E2 each track was its own routine, run in insertion order, so the notes heard
+	// the key one step late: 53 48 50 52 (plan, measured P1b). Own main, 4 beats per 0.25 s.
+	test_FA6_globalKeyStep_appliesToTheNotesOfItsBeat {
+		var m = I8THeadless.makeMain, notes;
+		I8TScale.resetGlobal;
+		m.clock.tempo = 16;
+		m.fa6 = "test";
+		I8THeadless.netAddr.clearLog;
+		m.fa6.degree("0 0 0 0");
+		m.seq(\key, "C D E F");
+		(0.25 * 2.9).wait;
+		notes = List.new;
+		I8THeadless.netAddr.log.do {|e|
+			var msgs = if(e[0] == \bundle, { e[1].drop(1) }, { [e[1]] });
+			msgs.do {|msg|
+				var i;
+				if(msg.isArray and: { [9, "/s_new", '/s_new'].includes(msg[0]) }) {
+					i = msg.detectIndex {|x| (x == \note) or: { x == "note" } };
+					if(i.notNil) { notes.add(msg[i + 1]) };
+				};
+			};
+		};
+		this.assertEquals(notes.keep(8).asArray, [48, 50, 52, 53, 48, 50, 52, 53], "/s_new notes of the first two bars");
+		I8THeadless.disposeMain(m);
+		I8TScale.resetGlobal;
+	}
+
 }

@@ -41,7 +41,7 @@ Sequencer : I8TNode
 
 	// true while an atNextBar function runs (just before the bar line)
 	var <inBarLead = false;
-	var leadBar;               // the bar line the running atNextBar function is for
+	var <leadBar;              // the bar line the running atNextBar function is for
 	var pendingBars;           // atNextBar entries not yet run (setTimeSignature re-aims them, N1)
 
 	// R10: panic (Cmd-.) state
@@ -56,6 +56,9 @@ Sequencer : I8TNode
 
 	// END V2
 
+	// seq-core E2: one armed callback drives every ParameterTrack (phases 3-5), I8TTimeline.sc
+	var <timeline;
+
 
 
 	*new {|main_|
@@ -68,6 +71,7 @@ Sequencer : I8TNode
 		this.initV2(main_);
 
 		main = main_;
+		timeline = I8TTimeline(main, this);
 
 		SequencerTrack.classSequencer = this;
 		SequencerEvent.classSequencer = this;
@@ -189,7 +193,7 @@ Sequencer : I8TNode
 			messages.add(message);
 			("Sequencer: % failed (further identical errors are not reported): %".format(label, message)).warn;
 		} {
-			bar = (thisThread.beats / timeSignature.beats).floor;
+			bar = (timeline.now / timeSignature.beats).floor;
 			if(functionErrorsFullBar[function] != bar) {
 				functionErrorsFullBar[function] = bar;
 				("Sequencer: % failed (too many distinct errors, reporting at most once per bar): %".format(label, message)).warn;
@@ -302,20 +306,17 @@ Sequencer : I8TNode
 
 	// the bar line an atNextBar function aims at from here: inside an atNextBar function its own
 	// bar line, while that is still one (a setTimeSignature in it may have moved them: review LOW 2),
-	// else the first bar line more than 1e-6 beats from now
+	// else the first bar line more than 1e-6 beats from now. The same rule as a track's pending
+	// change (seq-core E2: I8TTimeline:targetBar, through the meter)
 	prNextBarFromHere {
-		^if( inBarLead and: { this.prIsBarLine(leadBar) }, { leadBar }, { this.prBarAfter(main.clock.beats) })
-	}
-
-	prIsBarLine {|time|
-		var bar = timeSignature.beats;
-		^((time / bar).round * bar - time).abs < 1e-6
+		^timeline.targetBar
 	}
 
 	// N1: called by setTimeSignature. Pending atNextBar functions move to the next bar line of the
 	// new signature (inside an atNextBar function: its bar line, if still one), earlier or later.
 	prReaimPending {
 		var target;
+		timeline.reaim;
 		if( pendingBars.isNil or: { pendingBars.isEmpty } ) { ^this };
 		target = this.prNextBarFromHere;
 		pendingBars.copy.do({|entry|
@@ -323,12 +324,6 @@ Sequencer : I8TNode
 			{ entry[\generation] != barGeneration } { pendingBars.remove(entry) }
 			{ entry[\bar] != target } { this.prAimAtBar(entry, target) };
 		});
-	}
-
-	// the first bar line more than 1e-6 beats after `time`
-	prBarAfter {|time|
-		var bar = timeSignature.beats;
-		^(((time + 1e-6) / bar).floor + 1) * bar
 	}
 
 	// Aim entry at barLine. Each entry has one live clock schedule (\due): aiming later only moves
@@ -371,7 +366,8 @@ Sequencer : I8TNode
 
 	*barLeadBeats { ^1e-7 }
 
-	// R10 (Cmd-.): stop every track and the bar/beat routines, never restart on its own.
+	// R10 (Cmd-.): hold every track (anchors and pending changes kept, ParameterTrack:hold) and stop
+	// the bar/beat routines, never restart on its own.
 	// Instruments, tracks and patterns are kept; atNextBar functions (a queued go, ...) queued
 	// before the panic are cancelled. Safe to call before or after Cmd-. clears the clock queue
 	// (the cleared routines are left suspended, so they are stopped and dropped here).
@@ -388,8 +384,10 @@ Sequencer : I8TNode
 		if(beatRoutine.notNil) { beatRoutine.stop; beatRoutine = nil };
 		sequencerTracks.do({|track|
 			track.parameterTracks.do({|p| if( p.playing == true ) { panicTracks.add(p) } });
-			track.stop;
+			track.hold;
 		});
+		// Cmd-. clears the clock queue: the timeline's armed callback is gone (resume arms again)
+		timeline.reset;
 		isPanicked = true;
 	}
 
@@ -397,7 +395,7 @@ Sequencer : I8TNode
 	// seq'd while panicked already plays and is left alone (R31d). Tracks removed meanwhile are skipped. Not panicked: does nothing.
 	// R31b (ASSUMED reading of "keeps phase"): as if it had kept playing -- each track resumes at
 	// the position it would be at by then, and the beat counter (when/every) moves on by the beats
-	// that passed.
+	// that passed. D3 (seq-core E2): a change pending at the panic lands on the bar it was aimed at.
 	resume {
 		var held;
 		if( isPanicked.not ) { ^this };
