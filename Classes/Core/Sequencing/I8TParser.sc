@@ -8,6 +8,10 @@ I8TParser {
 	classvar wordDynamics, <lastWordDynamicWarning, <wordDynamicWarnCount = 0;
 	// A9: operators whose operand was a lone "/" in the current parse ("1:/"), and the warning posted
 	classvar slashOps, <lastSlashWarning, <slashWarnCount = 0;
+	// Euclid specs met on an empty group in the current parse ("()%3/8"), and the warning posted
+	classvar emptyEuclids, <lastEmptyEuclidWarning, <emptyEuclidWarnCount = 0;
+	// Euclid rotations not read as written in the current parse ("1%3/8-1"), and the warning posted
+	classvar rotations, <lastRotationWarning, <rotationWarnCount = 0;
 	// tests only: true = the 605d930 step rule (no R13 masking), the oracle for the musical-value
 	// cells of the step matrix (TestI8TParser:test_W10_stepMatrixMusicalValuesAsBase)
 	classvar <>baseStepRule = false;
@@ -32,13 +36,47 @@ I8TParser {
 	// for bare operator steps ("x2" in "0 2 x2 4"), which are ignored as on 605d930.
 	*parse {|input, initialDuration|
 		var res;
-		bareOps = nil; wordRepeats = nil; wordDynamics = nil; slashOps = nil;
+		bareOps = nil; wordRepeats = nil; wordDynamics = nil; slashOps = nil; emptyEuclids = nil; rotations = nil;
 		res = this.prParse(input, initialDuration);
 		if( bareOps.notNil ) { this.prWarnBare(input, bareOps); bareOps = nil };
 		if( wordRepeats.notNil ) { this.prWarnWordRepeat(input, wordRepeats); wordRepeats = nil };
 		if( wordDynamics.notNil ) { this.prWarnWordDynamic(input, wordDynamics); wordDynamics = nil };
 		if( slashOps.notNil ) { this.prWarnSlash(input, slashOps); slashOps = nil };
+		if( emptyEuclids.notNil ) { this.prWarnEmptyEuclid(input, emptyEuclids); emptyEuclids = nil };
+		if( rotations.notNil ) { this.prWarnRotation(input, rotations); rotations = nil };
 		^res
+	}
+
+	// R24 follow-up (coordinator 12-05): a Euclid rotation that is not read as written ("1%3/8-1",
+	// "+x", a bare "+", "+2.5") keeps today's reading. R7: warn (never throw) with what it plays as,
+	// once per pattern string and logical time (shares the bare-step clock). "-n" is not reinterpreted.
+	*prWarnRotation {|input, rots|
+		var key = "ROT " ++ input.asString, now = thisThread.seconds;
+		if( now != bareWarnTime ) { bareWarnTime = now; bareWarned = Set.new };
+		if( bareWarned.includes(key).not ) {
+			bareWarned.add(key);
+			lastRotationWarning = "INSTRUMENT: % in % % as %: a Euclid rotation is written +n, n a whole number of steps".format(
+				rots.collect {|r| "'%" ++ r[0] ++ "'" }.join(", "), input.asString.asCompileString,
+				if( rots.size == 1, "plays", "play"), rots.collect {|r| "'" ++ r[1] ++ "'" }.join(", "));
+			rotationWarnCount = rotationWarnCount + 1;
+			lastRotationWarning.warn;
+		};
+	}
+
+	// Golden corpus @0f8ccb4 (1 string threw 'duration_' not understood): a Euclid on an empty
+	// group ("()%3/8", "(1x0)%3/8") has no value for its hits, so they are rests, the same slots
+	// as "()%0/8". R7: warn (never throw), once per pattern string and logical time (shares the
+	// bare-step clock).
+	*prWarnEmptyEuclid {|input, specs|
+		var key = "E0 " ++ input.asString, now = thisThread.seconds;
+		if( now != bareWarnTime ) { bareWarnTime = now; bareWarned = Set.new };
+		if( bareWarned.includes(key).not ) {
+			bareWarned.add(key);
+			lastEmptyEuclidWarning = "INSTRUMENT: % in %: a Euclid on an empty group has nothing to place, so its hits are rests".format(
+				specs.asArray.collect {|s| "'%" ++ s ++ "'" }.join(", "), input.asString.asCompileString);
+			emptyEuclidWarnCount = emptyEuclidWarnCount + 1;
+			lastEmptyEuclidWarning.warn;
+		};
 	}
 
 	// A9 (golden corpus @0f8ccb4: 40 strings threw 'split' not understood): an operator whose
@@ -1126,8 +1164,16 @@ I8TParser {
 					var slotDuration = totalDuration / steps;
 					var newEvents = List.new;
 					var valueIndex = 0;
+					// an empty group ("()%3/8") has no value for a hit (it threw 'duration_' on nil):
+					// its hits are rests like the other slots, and parse warns (prWarnEmptyEuclid)
+					var noValues = events.size == 0;
+					if( noValues and: { pattern.includes(1) } ) {
+						var spec = operators[$%].asString;
+						emptyEuclids = emptyEuclids ?? { List.new };
+						if( emptyEuclids.includesEqual(spec).not ) { emptyEuclids.add(spec) };
+					};
 					pattern.do({|hit|
-						if(hit == 1) {
+						if( (hit == 1) and: { noValues.not } ) {
 							var sourceEvent = events[valueIndex % events.size].copy;
 							sourceEvent.duration = slotDuration;
 							newEvents.add(sourceEvent);
@@ -1187,9 +1233,17 @@ I8TParser {
 				});
 			};
 
+			// A repeat puts the very same Event in the list several times ("(1 2)x2", "(1x2)", the rests
+			// of a run of spaces), and the repeats stay shared. Wrap each distinct Event once: wrapping
+			// it once per slot nested the maybe k times, so a step repeated k times played at p^k.
 			if( operators[$?].notNil ) {
+				var wrapped = IdentitySet.new;
 				events = events.collect({|e|
-					e = this.applyMaybeModifier(e,operators[$?]);
+					if( wrapped.includes(e).not ) {
+						wrapped.add(e);
+						this.applyMaybeModifier(e,operators[$?]);
+					};
+					e
 				});
 			};
 
@@ -1204,16 +1258,39 @@ I8TParser {
 
 	// "3/8" -> [3, 8, 0]; "3/8+2" -> [3, 8, 2] (rotation); nil when there is no "/".
 	// R24 (P7): "+n" used to be dropped silently (asInteger stops at the "+").
+	// R7: a rotation that is not read as written keeps today's reading ("3/8-1" = 3/8, "3/8+x" and
+	// "3/8+" = 3/8, "3/8+2.5" = 3/8+2) and is noted for one warning per parse (prWarnRotation).
 	*euclideanSpec {|spec|
-		var str = spec.asString, parts, plus, rot = 0;
+		var str = spec.asString, parts, plus, rot = 0, rotText, res;
 		plus = str.indexOf($+);
 		if( plus.notNil ) {
-			rot = str.copyToEnd(plus + 1).asInteger;
+			rotText = str.copyToEnd(plus + 1);
+			rot = rotText.asInteger;
 			str = str.copyFromStart(plus - 1);
 		};
 		parts = str.split($/);
 		if( parts.size < 2 ) { ^nil };
-		^[parts[0].asInteger, parts[1].asInteger, rot]
+		res = [parts[0].asInteger, parts[1].asInteger, rot];
+		if( this.prRotationMisread(parts[1], rotText) ) { this.prNoteRotation(spec.asString, res) };
+		^res
+	}
+
+	// true when rotation text is dropped or cut: a "-" after the steps ("3/8-1": asInteger stops at
+	// the "-"; read as -n it would need a ruling), or "+" without a whole number of steps after it
+	// ("+", "+x", "+2.5", "++2"). "+n" and "+-n" (back n steps, read whole) are well formed.
+	*prRotationMisread {|stepsText, rotText|
+		var minus = stepsText.indexOf($-), digits;
+		if( minus.notNil and: { minus > 0 } ) { ^true };
+		if( rotText.isNil ) { ^false };
+		digits = if( rotText.notEmpty and: { rotText[0] == $- }, { rotText.drop(1) }, { rotText });
+		^(digits.isEmpty or: { digits.every(_.isDecDigit).not })
+	}
+
+	// spec as written + what it plays as ("%3/8+2"), once per spec, for the current parse
+	*prNoteRotation {|spec, read|
+		var playsAs = "%" ++ read[0] ++ "/" ++ read[1] ++ if( read[2] != 0, { "+" ++ read[2] }, { "" });
+		rotations = rotations ?? { List.new };
+		if( rotations.any {|r| r[0] == spec }.not ) { rotations.add([spec, playsAs]) };
 	}
 
 	// Bjorklund: `hits` spread over `steps`; rotation r starts the cycle r steps later
