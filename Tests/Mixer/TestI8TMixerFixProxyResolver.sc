@@ -91,7 +91,8 @@ TestI8TMixerFixProxyResolver : I8TMixerTestCase {
 	// hand-built operations on a Proxy: a rest or their one alternative, never a throw
 	test_oddOperationsRestOrPlay {
 		[[(operation: \or), 0, "(operation: \\or)"], [(operation: \or, val: "0.5"), 400, "(operation: \\or, val: \"0.5\")"],
-			[(operation: \maybe, probability: 1), 0, "(operation: \\maybe, probability: 1)"]].do {|c|
+			[(operation: \maybe, probability: 1), 0, "(operation: \\maybe, probability: 1)"],
+			[(operation: \or, val: [[]]), 0, "(operation: \\or, val: [[]])"], [(operation: \maybe, probability: 1, val: []), 0, "(operation: \\maybe, probability: 1, val: [])"]].do {|c|
 			var px = I8TTestProxySpy.spy, e = (val: c[0], duration: 1), errs = 0;
 			thisThread.randSeed = 2411;
 			400.do { if( I8TGuard.run({ px.trigger(\trigger, e) })[1].notNil ) { errs = errs + 1 } };
@@ -101,15 +102,17 @@ TestI8TMixerFixProxyResolver : I8TMixerTestCase {
 		};
 	}
 
-	// the resolver on its own: an operation that resolves to nothing (nil, "") is a rest; a
+	// the resolver on its own: an operation that resolves to nothing (nil, "", []) is a rest; a
 	// hand-built \or val that is no list is its one alternative. Only operations: a plain step
-	// whose val is nil or "" comes back as it is (untouched == main).
+	// whose val is nil, "" or [] comes back as it is (untouched == main).
 	test_resolverRestsOnEmptyOperations {
-		var plainEmpty = (val: "", duration: 1), plainNil = (duration: 1);
+		var plainEmpty = (val: "", duration: 1), plainNil = (duration: 1), plainEmptyArray = (val: [], duration: 1);
 		thisThread.randSeed = 2411;
 		[[(operation: \or), \r], [(operation: \or, val: []), \r], [(operation: \or, val: [nil]), \r], [(operation: \or, val: [""]), \r],
 			[(operation: \or, val: ["", "|", nil]), \r], [(operation: \maybe, probability: 1), \r], [(operation: \maybe, probability: 1, val: ""), \r],
 			[(operation: \maybe, probability: 1, val: (operation: \or, val: [nil])), \r],
+			[(operation: \or, val: [[]]), \r], [(operation: \or, val: [List[]]), \r], [(operation: \maybe, probability: 1, val: []), \r],
+			[(operation: \maybe, probability: 1, val: (operation: \or, val: [[]])), \r], [(operation: \or, val: [[60, 64]]), [60, 64]],
 			[(operation: \or, val: "1"), "1"], [(operation: \or, val: \x), \x], [(operation: \or, val: 3), 3],
 			[(operation: \or, val: (operation: \maybe, probability: 1, val: "2")), "2"]].do {|c|
 			var r = I8TGuard.run({ I8TStepResolver.resolve(c[0]) });
@@ -121,5 +124,26 @@ TestI8TMixerFixProxyResolver : I8TMixerTestCase {
 		this.assert(I8TStepResolver.resolveEvent(plainEmpty) === plainEmpty, "a plain step with val \"\" comes back as the same event");
 		this.assertEquals(plainEmpty[\val], "", "and keeps its val");
 		this.assert(I8TStepResolver.resolveEvent(plainNil) === plainNil, "a plain step with no val comes back as the same event");
+		this.assert(I8TStepResolver.resolveEvent(plainEmptyArray) === plainEmptyArray, "a plain step with val [] comes back as the same event");
+		this.assertEquals(plainEmptyArray[\val], [], "and keeps its val");
+	}
+
+	// end to end, pattern String to Proxy: a group `?` after a repeat plays every slot at p (the
+	// parser wrapped a step repeated k times in k maybes, so it played at p^k)
+	test_maybeOnARepeatPlaysEachSlotAtTheStatedRate {
+		[["(1 0.5)x2?0.5", 4, 0.5], ["(1 0.5)x3?0.5", 6, 0.5], ["(1 0.5)x3?0.9", 6, 0.9]].do {|c|
+			var px = I8TTestProxySpy.spy, steps = I8TPattern(c[0]).pattern, sets = { List.new } ! c[1];
+			this.assertEquals(steps.size, c[1], "% has % slots".format(c[0], c[1]));
+			thisThread.randSeed = 2411;
+			4000.do { steps.do {|e, i|
+				px.proxy.log.clear;
+				px.trigger(\trigger, e);
+				sets[i].addAll(px.proxy.log);
+			} };
+			sets.do {|s, i|
+				this.assertFloatEquals(s.size / 4000, c[2], "%: slot % triggers at % (got %)".format(c[0], i, c[2], s.size / 4000), 0.03);
+				this.assert(s.every {|a| a == [\t_trig, 1, \amp, [1.0, 0.5].wrapAt(i)] }, "%: slot % sends only its own amp".format(c[0], i));
+			};
+		};
 	}
 }

@@ -597,7 +597,11 @@ TestI8TSynthPlayerFixes : UnitTest {
 		this.r24ResetWarnings;
 		// "1?0/0": the parser hands over "-nan"
 		[["1?abc", "\"abc\""], ["1?o.5", "\"o.5\""], ["1?0.5.5", "\"0.5.5\""], ["1?0,5", "\"0,5\""], ["1?0/0", "\"-nan\""],
-			[this.r24Maybe("x"), "\"x\""], [this.r24Maybe(\x), "'x'"], [this.r24Maybe(0/0), "nan"]].do {|c|
+			[this.r24Maybe("x"), "\"x\""], [this.r24Maybe(\x), "'x'"], [this.r24Maybe(0/0), "nan"],
+			// a line break or space inside it, or before it: a line of the string that is a number is not enough
+			["1?o.5\n1 1", "o.5\n1".cs], ["1?0.9\n1 1", "0.9\n1".cs], ["1?\n1 1", "\n1".cs], ["1?0.9\t1", "0.9\t1".cs],
+			[this.r24Maybe("abc\n0.9"), "abc\n0.9".cs], [this.r24Maybe("0.9\nabc"), "0.9\nabc".cs],
+			[this.r24Maybe("0.9 1"), "0.9 1".cs], [this.r24Maybe(" 0.9"), " 0.9".cs], [this.r24Maybe("0.9 "), "0.9 ".cs]].do {|c|
 			var before = this.r24Warns, r = this.r24Play(p, c[0]);
 			this.assertFloatEquals(r[0], 0.5, "probability % plays half the steps (got %)".format(c[1], r[0]), 0.03);
 			this.assertEquals(this.r24Warns - before, 1, "probability % warns once in 4000 plays".format(c[1]));
@@ -628,16 +632,20 @@ TestI8TSynthPlayerFixes : UnitTest {
 		var p = this.rawPlayer(perc), before, probs;
 		this.r24ResetWarnings;
 		before = this.r24Warns;
-		probs = ["1?", "1?0", "1?1", "1?0.5", "1?1/4", "1?.5", "1?+0.5", "1?1/100000", this.r24Maybe(0), this.r24Maybe(1), this.r24Maybe(0.3), this.r24Maybe(nil)]
+		probs = ["1?", "1?0", "1?1", "1?0.5", "1?1/4", "1?.5", "1?+0.5", "1?1/100000", this.r24Maybe(0), this.r24Maybe(1), this.r24Maybe(0.3), this.r24Maybe(nil),
+			// with spaces after it, and at the end of a line of a multi-line pattern (the line break stays on the step)
+			"1?0.25 ", "1?0.25  1", "1?0.25\n 1 1", "1?0.25\n", "1?0.25\r\n 1", "1?0.25\n\n\t 1", "(1 0.5)x2?0.25\n 1", "1?1/4\n1"]
 			.collect {|s| this.r24Play(p, s, 50); I8TStepResolver.probability(this.r24Step(s).val.probability) };
 		this.assertEquals(this.r24Warns - before, 0, "well-formed probabilities do not warn (%)".format(this.r24LastWarning));
-		this.assertEquals(probs, [0.5, 0.0, 1.0, 0.5, 0.25, 0.5, 0.5, 0.00001, 0.0, 1.0, 0.3, 0.5], "well-formed probabilities read as stated");
+		this.assertEquals(probs, [0.5, 0.0, 1.0, 0.5, 0.25, 0.5, 0.5, 0.00001, 0.0, 1.0, 0.3, 0.5] ++ (0.25 ! 8), "well-formed probabilities read as stated");
 	}
 
 	// the number check the fallback hangs on (String:asFloat reads "abc" as 0 and "0.5.5" as 0.5)
 	test_r24_probabilityNumberCheck {
-		var yes = ["0", "1", "0.5", ".5", "5.", "+1", "-0", "007", "1e-05", "2E+3", "inf", "-inf", "nan", "-nan"];
-		var no = ["", "abc", "o.5", "0.5.5", "0,5", "0.5e", "1e", ".", "+", "-", "e5", " 1", "1 ", "infinity", "0x1", "1/4", "Inf"];
+		var yes = ["0", "1", "0.5", ".5", "5.", "+1", "-0", "007", "1e-05", "2E+3", "inf", "-inf", "nan", "-nan",
+			"0.5\n", "0.5\r\n", "0.5\n\t", "inf\n"];
+		var no = ["", "abc", "o.5", "0.5.5", "0,5", "0.5e", "1e", ".", "+", "-", "e5", " 1", "1 ", "infinity", "0x1", "1/4", "Inf",
+			"o.5\n1", "abc\n0.5", "0.5\nabc", "0.5\n1", "0.5 1", "0.5\t1", "0.5\r1", "\n0.5", "\t0.5", "0.5 \n", "0.5\n ", "\n", "inf\nabc", "abc\nnan"];
 		this.assertEquals(yes.reject {|s| I8TStepResolver.tryPerform(\isNumberString, s) == true }, [], "these are numbers");
 		this.assertEquals(no.reject {|s| I8TStepResolver.tryPerform(\isNumberString, s) == false }, [], "these are not numbers");
 	}
@@ -671,10 +679,33 @@ TestI8TSynthPlayerFixes : UnitTest {
 			[step.((operation: \or)), 0, "(operation: \\or)"], [step.((operation: \or, val: [])), 0, "(operation: \\or, val: [])"],
 			[step.((operation: \or, val: "1")), 1, "(operation: \\or, val: \"1\")"],
 			[step.((operation: \maybe, probability: 1)), 0, "(operation: \\maybe, probability: 1)"],
-			[step.((operation: \maybe, probability: 1, val: "")), 0, "(operation: \\maybe, probability: 1, val: \"\")"]].do {|c|
+			[step.((operation: \maybe, probability: 1, val: "")), 0, "(operation: \\maybe, probability: 1, val: \"\")"],
+			// an empty array is empty too (the synth threw on it: 'if' on a non-Boolean)
+			[step.((operation: \or, val: [[]])), 0, "(operation: \\or, val: [[]])"], [step.((operation: \or, val: [[], "1"])), 1/2, "(operation: \\or, val: [[], \"1\"])"],
+			[step.((operation: \maybe, probability: 1, val: [])), 0, "(operation: \\maybe, probability: 1, val: [])"],
+			[step.((operation: \maybe, probability: 1, val: (operation: \or, val: [[]]))), 0, "(operation: \\maybe, probability: 1, val: (operation: \\or, val: [[]]))"]].do {|c|
 			var r = this.r24PlayGuarded(p, c[0]);
 			this.assertEquals(r[1], 0, "% never throws (% errors in 4000 plays)".format(c[2], r[1]));
 			this.assertFloatEquals(r[0], c[1], "% plays % of the steps (got %)".format(c[2], c[1].round(0.001), r[0]), 0.03);
+		};
+	}
+
+	// end to end, pattern String to synth: a group `?` after a repeat plays every slot at p. The
+	// repeat shares its steps, and the parser wrapped a shared step once per slot, so a step
+	// repeated k times resolved k maybes and played at p^k ("(1 0.5)x2?0.5" at 0.25).
+	test_r24_maybeOnARepeatPlaysEachSlotAtTheStatedRate {
+		var p = this.rawPlayer(perc);
+		[["(1 0.5)x2?0.5", 4, 0.5], ["(1 0.5)x3?0.5", 6, 0.5], ["(1 0.5)x3?0.9", 6, 0.9]].do {|c|
+			var steps = I8TPattern(c[0]).pattern, played = 0 ! c[1], amps = { Set.new } ! c[1];
+			this.assertEquals(steps.size, c[1], "% has % slots".format(c[0], c[1]));
+			thisThread.randSeed = 2411;
+			4000.do { steps.do {|e, i|
+				I8TTestTrapAddr.resetLog;
+				p.trigger(\trigger, e);
+				if( I8TTestTrapAddr.sNews.notEmpty ) { played[i] = played[i] + 1; amps[i].add(this.lastSNewArg(\amp)) };
+			} };
+			(played / 4000).do {|r, i| this.assertFloatEquals(r, c[2], "%: slot % plays at % (got %)".format(c[0], i, c[2], r), 0.03) };
+			this.assertEquals(amps, { |i| Set[[1.0, 0.5].wrapAt(i)] } ! c[1], "%: each slot sends its own amp".format(c[0]));
 		};
 	}
 

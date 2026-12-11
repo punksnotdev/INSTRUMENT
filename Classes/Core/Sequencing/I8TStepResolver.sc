@@ -10,7 +10,7 @@
 //   the three are equally likely (before R24 the 0.2 never played).
 // Nested operations ("1?|0.5": the `?` wraps the `|`) resolve outside in, each once.
 // An operation that resolves to nothing is a rest: an empty alternative ("|1" -> [nil, "1"],
-// "1||0.5" -> ["1", "", "0.5"]), an \or with no alternatives, a \maybe with no val.
+// "1||0.5" -> ["1", "", "0.5"]), an empty array, an \or with no alternatives, a \maybe with no val.
 // A step whose val is no operation is returned as it is (same object, no random draw),
 // so a pattern without `?` or `|` plays exactly as before.
 I8TStepResolver {
@@ -40,9 +40,9 @@ I8TStepResolver {
 		^v
 	}
 
-	// nil or "" is a rest: an operation that resolved to nothing never reaches an instrument
-	// (the synth threw on nil, a Proxy triggered "" with amp 0.0)
-	*restIfEmpty {|v| ^if( v.isNil or: { v.isKindOf(String) and: { v.isEmpty } } ) { \r } { v } }
+	// nil, "" or [] is a rest: an operation that resolved to nothing never reaches an instrument
+	// (the synth threw on nil and [], a Proxy triggered "" with amp 0.0 and [] with amp [])
+	*restIfEmpty {|v| ^if( v.isNil or: { v.isKindOf(SequenceableCollection) and: { v.isEmpty } } ) { \r } { v } }
 
 	// The parser hands the probability over as a String ("0.5"; "1/4" arrives as "0.25", "1/0"
 	// as "inf"); no probability means 0.5, as the parser's bare `?`.
@@ -64,9 +64,13 @@ I8TStepResolver {
 	}
 
 	// a whole number String: "0.5", ".5", "+1", "1e-05", "inf" (the parser's "1/0"), "nan";
-	// not "abc", "o.5", "0.5.5", "0,5" (String:asFloat would read those as 0 or 0.5)
+	// not "abc", "o.5", "0.5.5", "0,5" (String:asFloat would read those as 0 or 0.5).
+	// \A and \z, because ^ and $ also match at a line break: "o.5\n1" passed on its second line,
+	// then read as 0. The parser splits steps at spaces only, so in a multi-line pattern the
+	// line break that ends a step stays on it ("1?0.25\n 1" hands over "0.25\n"): line breaks and
+	// tabs after the number are allowed, any other whitespace makes it no number.
 	*isNumberString {|str|
-		^"^[+-]?(([0-9]+[.]?[0-9]*|[.][0-9]+)([eE][+-]?[0-9]+)?|inf|nan)$".matchRegexp(str)
+		^"\\A[+-]?(([0-9]+[.]?[0-9]*|[.][0-9]+)([eE][+-]?[0-9]+)?|inf|nan)[\\t\\r\\n]*\\z".matchRegexp(str)
 	}
 
 	// the message names the offending probability, so this is once per distinct probability
