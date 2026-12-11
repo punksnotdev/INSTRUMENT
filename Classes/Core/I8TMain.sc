@@ -66,6 +66,8 @@ I8TMain : Event
 	// R7: key -> logical time of its last "no such name" warning, so a typo
 	// warns once per evaluation (see doesNotUnderstand)
 	var missWarned;
+	// chores (e) fix: the synth players this main is building (prNewPlayer, prAddChannel)
+	var prBuilt;
 	// R51-B (p2c): the nodes stopped by hand while panicked, during the node loop of the i.play that
 	// ends the panic only (nil otherwise): a voice in it stays stopped when its parent is played.
 	// Reset after the loop (a node whose play throws leaves it set until the loop of the next i.play)
@@ -239,6 +241,11 @@ I8TMain : Event
 		synths = synthLoader.loadSynths();
 		
 		currentFolder = synths;
+
+		// INSTRUMENT.all / current: every main that init answers, whatever its server's state.
+		// With the server down and no createNew, init answers nil and nobody gets this one: not listed.
+		if( createNew == true or: { instance === this } ) { INSTRUMENT.prAddMain(this) };
+
 		if( createNew == true, {
 
 			^this
@@ -287,7 +294,7 @@ I8TMain : Event
 				};
 
 				if( node.isKindOf(Proxy) == false ) {
-					node.channel = mixer.addChannel( node );
+					node.channel = this.prAddChannel( node );
 				};
 	
 				// L13(d): a Proxy has no channel until it needs one (it frees its own locut then)
@@ -337,7 +344,7 @@ I8TMain : Event
 		item = this.addNode(node, key);
 		if( node.isKindOf(Proxy).not and: { node.respondsTo(\channel_) } ) {
 			// the name's channel, if still live: the same one the old synth had
-			node.channel = mixer.addChannel( node );
+			node.channel = this.prAddChannel( node );
 		};
 		// ruling 4b / R15: a Proxy keeps the old instrument's channel ("same channel"), so it
 		// is neither leaked nor replaced and comes back with the next synth under this name.
@@ -350,6 +357,36 @@ I8TMain : Event
 			++ this.prDroppedVoicesNotice(dropped));
 		^item
 	}
+
+	// chores (e): I8TSynthInstrument:init gives a new synth / folder player a Group of its own,
+	// in parGroup. Its channel's setInput then moves it to the channel's group, and nothing kept
+	// the first one, so every new player left one empty group on the server (measured 12-05 on
+	// main 4404e1f, fake server: +1 per new instrument, +5 over 5 proxy -> synth -> proxy swaps,
+	// +10 over 5 instrument -> group -> instrument; synth -> synth keeps the player: 0).
+	// That group is freed once the channel has taken over, and only for a player this main
+	// built itself (prNewPlayer; review MED on 2c26c1c): an object the user built and put (a
+	// Looper, a player that already played, a player already on a channel) keeps its group and
+	// whatever sounds in it, as on main.
+	prAddChannel {|node|
+		var own = node.tryPerform(\group), built = prBuilt.notNil and: { prBuilt.includes(node) }, channel;
+		if( built ) { prBuilt.remove(node) };
+		channel = mixer.addChannel(node);
+		if( built and: { node.tryPerform(\group) !== own } ) { own.free };
+		^channel
+	}
+
+	// a synth player this main builds (i.x = \def, a group member, a swap): marked until the
+	// setupNode that follows has run, so prAddChannel may free the empty group it was born with.
+	// Not a synthdef (a folder whose main item is a folder): no player, nothing marked (nil).
+	prNewPlayer {|synthdef|
+		var player = I8TSynthPlayer(synthdef, main_: this);
+		if( player.notNil ) {
+			if( prBuilt.isNil ) { prBuilt = IdentitySet.new };
+			prBuilt.add(player)
+		};
+		^player
+	}
+	prEndBuild {|node| if( prBuilt.notNil ) { prBuilt.remove(node) } }
 
 	// C4: the voices of an instrument that is replaced (R11 / R15) leave the session with it
 	// (I8TSynthPlayer:prDropVoices; any other node has none). Returns their keys.
@@ -406,12 +443,17 @@ I8TMain : Event
 
 	free {|node|
 		if( node.isNil, {
+			// the whole main goes: out of INSTRUMENT.all first, so it leaves even if a step below throws
+			INSTRUMENT.prRemoveMain(this);
 			mixer.free;
 			// its MIDIdefs are permanent (Cmd-. keeps them): they go here, not on a later Cmd-.
 			controllerManager !? { controllerManager.free };
 			nodes.do({|n| n.free; });
 			nodes.clear;
 		}, {
+			// chores (d): its voices ('pad.1', ...) leave the session with it, as on a replace (C4):
+			// each stopped once, node and track gone (main kept them in nodes: i.play played them)
+			this.prDropVoicesOf(node);
 			if( node.isKindOf(Sequenceable), {
 				sequencer.unregisterInstrument(node);
 				node.free;
@@ -1200,8 +1242,10 @@ I8TMain : Event
 		if( playing == true ) { item.play };
 	}
 
-	// true when a group dropped this node when it was re-evaluated
+	// true when a group dropped this node when it was re-evaluated. chores (d): a voice is out
+	// while its parent is ('g_c.1' with g_c), so i.play / restore don't restart it on its own
 	prRemovedGroupMember {|node|
+		if( node.isKindOf(I8TSynthVoice) ) { node = node.parent };
 		^groups.notNil and: {
 			groups.values.any {|g|
 				g.isKindOf(InstrumentGroup) and: { g.removedKeys.notNil } and: {
@@ -1327,16 +1371,20 @@ I8TMain : Event
 	}
 
 	// i.x = <synthdef> on a key that already holds a SynthPlayer swaps its
-	// synthdef instead of building a new player (whose group setupNode would
-	// discard and leak)
+	// synthdef instead of building a new player. (A new player on that key would
+	// go to setupNode's setContent branch, which never calls prAddChannel, so the
+	// group it was born with would stay on the server.)
 	prSynthPlayerFor {|synthdef, key|
-		var item = nodes[key];
+		var item = nodes[key], player;
 		if( item.isKindOf(I8TSynthPlayer) ) {
 			item.synthdef = synthdef;
 			if( item.playing == true ) { item.play };
 			^item
 		};
-		^this.setupNode(I8TSynthPlayer(synthdef, main_: this), key)
+		player = this.prNewPlayer(synthdef);
+		item = this.setupNode(player, key);
+		this.prEndBuild(player);
+		^item
 	}
 
 
@@ -1518,6 +1566,8 @@ I8TMain : Event
 
 
 	kill {
+		// out of INSTRUMENT.all first, so it leaves even if a step below throws
+		INSTRUMENT.prRemoveMain(this);
 		// re-inits piled dead mains up in CmdPeriod.objects (each would panic on Cmd-.)
 		CmdPeriod.remove(this);
 		// the mixer's ServerTree / ServerBoot hooks go now (I8TMixer:free only removes hooks, so
@@ -1697,7 +1747,7 @@ I8TMain : Event
 			childItem.isKindOf(SynthDefVariant)
 		) ) {
 			
-			node = I8TSynthPlayer(childItem, main_: this);
+			node = this.prNewPlayer(childItem);
 
 
 		};
@@ -1734,6 +1784,7 @@ I8TMain : Event
 		["node",node].postln;
 
 		this.setupNode( node, newKey );
+		this.prEndBuild(node);
 
 
 		^node
@@ -1749,7 +1800,7 @@ I8TMain : Event
 			if( synthdef.notNil and: { node.isKindOf(I8TSynthPlayer) } ) { node.synthdef = synthdef };
 			^node
 		});
-		^synthdef !? { I8TSynthPlayer(synthdef, main_: this) }
+		^synthdef !? { this.prNewPlayer(synthdef) }
 	}
 
 	// an existing member `key` of `group` switches to the synth that childItem

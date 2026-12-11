@@ -70,9 +70,17 @@ Implemented **[m]** (`git log`, 2026-11-27):
   - The stubs warn on every call (one warning per call, R7), not once per instrument.
   - A voice whose key another node took over (only `addNode` can do that now) is dropped from the parent, and named
     in the notice, but the other node keeps the key, its track and its playing (as the C3 shrink).
-  - Not covered: `I8TMain:free(node)` drops the node but not its voices (`'pad.1'` stays in `nodes`) **[i]** (code
-    read). A member that a group update leaves out is only marked removed and stays in `nodes`, so its voices stay
-    with it **[i]** (`I8TInstrumentGroup:markRemoved`, read).
+  - Not covered by C4; fixed since by chores (d) (`1b814f0`, 2026-12-05) **[m]** (code read):
+    - `I8TMain:free(node)` now drops the node's voices with it (C4's `prDropVoicesOf`: each stopped once, node and
+      track gone). Before, `'pad.1'` stayed in `nodes` and `i.play` played it again.
+    - A member that a group update leaves out is still only marked removed (`I8TInstrumentGroup:markRemoved`) and
+      stays in `nodes` with its voices, but the voices now stay stopped: `I8TMain:prRemovedGroupMember` counts a voice
+      as out while its parent is, so `i.play` and `restore` don't restart it. Putting the member back brings its
+      voices back (**ASSUMED**, accepted by the coordinator; main keeps the member too).
+    - Tests: `TestI8TVoices` `test_d_*`; red 20/10 → green 30/0 **[q]** (commit message of `1b814f0`).
+  - Still not covered **[m]** (measured 2026-12-05, headless): `i.free(i.pad.voice(1))` takes `'pad.1'` out of
+    `nodes`, but pad still lists it (`i.pad.voices` stays 3, `i.pad.voice(1)` returns the freed voice). Listed in
+    `docs/audit-2026-11-14.md`, Known issues.
   Tests: `TestI8TVoices` `test_c4_*`; the "untouched == main" pin is `test_c4_untouchedReplaceAsMain` (golden from
   9efb787) **[m]**.
 
@@ -279,6 +287,12 @@ the tag survives into `playPitchEvent`'s per-note copies (`:332`) **[m]**.
   with `i.x.set(\voices, n)`.
   - No SynthDef under `Sounds/` has such a control. A grep finds only a comment in
     `Sounds/SynthDefs/Manual/Organ/organ_tonewheel{0,1}.scd:5` **[m]**.
+- On a NodeProxy instrument (`i.z = Proxy(~z)`) the C4 stubs on `I8TInstrument` also shadow the Proxy's control sugar
+  (`Proxy:doesNotUnderstand`): `i.z.voices = 2` used to set a NodeProxy control named `voices`, and `i.z.voices`
+  returned its parameter proxy. Now `voices`, `voices = n` and `voice(k)` warn and return an `I8TMissing`
+  (`test_c4_proxyVoicesStub`). Ruling (coordinator, 11-28): keep the warning; they are reserved names under R8. Such a
+  control is still set with `i.z.set(\voices, 2)` **[m]** (measured 2026-12-05, headless: `voices = 2` warns and leaves
+  the control at 1; `set(\voices, 2)` sets it to 2).
 - `InstrumentGroup` does **not** get the methods, so members named `voice` or `lane` stay reachable.
   `i.g.voices = 3` falls to R12's "anything else broadcasts", via `item.perform(key, value)`
   (`w1-api I8TInstrumentGroup.sc:413-417`) **[m]**. Every member then gets 3 voices **[i]**.

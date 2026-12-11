@@ -143,6 +143,140 @@ TestI8TMain : I8TUnitTest
 		};
 	}
 
+	// ------------------------------------------------------------ INSTRUMENT.all / current
+	// SYSTEM finds the live mains without knowing the user's variable names. Mains that other
+	// tests dispose without a kill stay listed, so these tests look at their own mains only.
+	// Every main here is on the fake server (never INSTRUMENT() with no server: Server.local).
+
+	listed {|m| ^INSTRUMENT.all.count {|x| x === m } }
+	endMain {|m| m.kill; I8THeadless.disposeMain(m) }
+
+	test_all_everyCreatePathListedInOrder_currentIsTheNewest {
+		var saved = INSTRUMENT.instance, s = I8THeadless.server, single, again, a, b, c, all, at;
+		single = INSTRUMENT(s);
+		a = INSTRUMENT(s, true); a.mode = "test";
+		b = I8TMain(s, true); b.mode = "test";
+		c = I8THeadless.makeMain;
+		again = INSTRUMENT(s);
+		INSTRUMENT.instance = saved;
+		all = INSTRUMENT.all;
+		at = [single, a, b, c].collect {|m| all.detectIndex {|x| x === m } };
+		this.assert(single === main and: { again === main }, "(setup) INSTRUMENT(s) answers the singleton, the shared test main");
+		this.assert(at.every(_.notNil), "the singleton, INSTRUMENT(s, true), I8TMain(s, true), makeMain: all listed (at %)".format(at));
+		this.assert(at.every(_.notNil) and: { at == at.copy.sort }, "in creation order (at %)".format(at));
+		this.assertEquals(this.listed(main), 1, "the singleton, answered again: listed once");
+		this.assert(INSTRUMENT.current === c, "current is the newest live main");
+		this.assert(all.isKindOf(Array) and: { all.every(_.isKindOf(I8TMain)) }, "an Array of mains");
+		[c, b, a].do {|m| this.endMain(m) };
+	}
+
+	test_all_killAndFreeLeaveTheList_twiceAsOnce {
+		var a = I8THeadless.makeMain, b = I8THeadless.makeMain, c = I8THeadless.makeMain;
+		this.assertEquals([a, b, c].collect {|m| this.listed(m) }, [1, 1, 1], "(setup) three live mains listed");
+		b.kill;
+		this.assertEquals([a, b, c].collect {|m| this.listed(m) }, [1, 0, 1], "kill: that main leaves, the others stay");
+		this.assert(INSTRUMENT.current === c, "current: the newest live main");
+		c.free;
+		this.assertEquals([a, b, c].collect {|m| this.listed(m) }, [1, 0, 0], "free (no node): that main leaves");
+		this.assert(INSTRUMENT.current === a, "current: the newest one still live");
+		b.kill; c.free;
+		this.assertEquals([a, b, c].collect {|m| this.listed(m) }, [1, 0, 0], "kill / free twice == once");
+		INSTRUMENT.prAddMain(a);
+		this.assertEquals(this.listed(a), 1, "added twice: listed once");
+		a.put(\k, "test");
+		a.free(a.nodes[\k]);
+		this.assertEquals(this.listed(a), 1, "free(node) frees the node, not the main: still listed");
+		this.endMain(a);
+		this.assertEquals(this.listed(a), 0, "killed: not listed");
+		this.assert([a, b, c].every {|m| m !== INSTRUMENT.current }, "current is none of them");
+		[b, c].do {|m| I8THeadless.disposeMain(m) };
+	}
+
+	test_all_isAReadOnlyCopy {
+		var a = I8THeadless.makeMain, l = INSTRUMENT.all;
+		l.removeAllSuchThat {|x| x === a };
+		this.assertEquals(this.listed(a), 1, "changing the returned Array changes nothing");
+		this.assert(INSTRUMENT.all !== INSTRUMENT.all, "a new copy each time");
+		this.assert(INSTRUMENT.respondsTo(\all_).not and: { INSTRUMENT.respondsTo(\current_).not }, "no setters");
+		this.endMain(a);
+	}
+
+	// ruling 12-05: SYSTEM reads INSTRUMENT.all to find stale mains after a crash, so a main is
+	// listed whatever its server's state. The fake server says "not running" only inside one
+	// synchronous stretch (no wait), so nothing else runs meanwhile.
+	test_all_serverQuitStillListed_killGone {
+		var s = I8THeadless.server, m = I8THeadless.makeMain, down, stale, gone, err;
+		s.fakeRunning = false;
+		try {
+			down = [this.listed(m), INSTRUMENT.current === m];
+			m.mixer.markStale; // what the reboot after a crash does to its mixer
+			stale = INSTRUMENT.all.any {|x| x === m and: { x.mixer.isStale } };
+			m.kill;
+			gone = [this.listed(m), INSTRUMENT.current === m];
+		} {|e| err = e };
+		s.fakeRunning = true;
+		this.assert(err.isNil, "(setup) no error (%)".format(err !? { err.errorString }));
+		this.assertEquals(down, [1, true], "its server quit: still listed, still current");
+		this.assertEquals(stale, true, "found there with its stale mixer");
+		this.assertEquals(gone, [0, false], "killed: gone");
+		I8THeadless.disposeMain(m);
+	}
+
+	test_all_madeWhileServerDown_listed_killOrFreeGone {
+		var s = I8THeadless.server, d, e, err;
+		s.fakeRunning = false;
+		try { d = I8TMain(s, true); e = I8TMain(s, true) } {|x| err = x };
+		s.fakeRunning = true;
+		this.assert(err.isNil, "(setup) no error (%)".format(err !? { err.errorString }));
+		[d, e].do {|m| m.mode = "test" };
+		this.assert(d.mixer.isNil and: { e.mixer.isNil }, "(setup) two mains made while the server was down: no mixer");
+		this.assertEquals([d, e].collect {|m| this.listed(m) }, [1, 1], "made while the server was down: listed");
+		this.assert(INSTRUMENT.current === e, "current: the newest");
+		e.kill;
+		this.assertEquals([d, e].collect {|m| this.listed(m) }, [1, 0], "killed: gone");
+		d.free;
+		this.assertEquals([d, e].collect {|m| this.listed(m) }, [0, 0], "freed: gone");
+		[d, e].do {|m| I8THeadless.disposeMain(m) };
+	}
+
+	// a node whose stop or free throws must not keep a killed main listed
+	test_all_killOrFreeThatThrowsStillLeavesTheList {
+		var a = I8THeadless.makeMain, b = I8THeadless.makeMain, thrown = List.new;
+		[a, b].do {|m| m.nodes[\bad] = I8TThrowingNode.new };
+		try { a.kill } {|e| thrown.add(e) };
+		try { b.free } {|e| thrown.add(e) };
+		this.assertEquals(thrown.size, 2, "(setup) both threw");
+		this.assertEquals([a, b].collect {|m| this.listed(m) }, [0, 0], "neither is listed");
+		[a, b].do {|m| m.nodes.removeAt(\bad); I8THeadless.disposeMain(m) };
+	}
+
+	// with its server down and no createNew, init answers the singleton (or nil) and nobody gets
+	// the new main: not listed. White box: the suite's singleton exists, so I8TMain(s) never
+	// builds one; init runs on a bare instance.
+	test_all_aMainNobodyGetsIsNotListed {
+		var s = I8THeadless.server, x = I8TMain.newCopyArgs, got, err;
+		s.fakeRunning = false;
+		try { got = x.init(s, false) } {|e| err = e };
+		s.fakeRunning = true;
+		this.assert(err.isNil, "(setup) no error (%)".format(err !? { err.errorString }));
+		this.assert(got === main and: { x !== main }, "(setup) init answers the singleton, not the new main");
+		this.assertEquals(this.listed(x), 0, "the main nobody got is not listed");
+		x.mode = "test"; I8THeadless.disposeMain(x);
+	}
+
+	// untouched == main: INSTRUMENT.instance is the last INSTRUMENT(...) answer, kept after a kill
+	test_all_untouchedInstanceAsOnMain {
+		var saved = INSTRUMENT.instance, a = INSTRUMENT(I8THeadless.server, true), b;
+		a.mode = "test";
+		this.assert(INSTRUMENT.instance === a, "INSTRUMENT(s, true) sets INSTRUMENT.instance");
+		b = I8TMain(I8THeadless.server, true); b.mode = "test";
+		this.assert(INSTRUMENT.instance === a, "a direct I8TMain(...) leaves it alone");
+		a.kill;
+		this.assert(INSTRUMENT.instance === a, "a kill leaves it alone (as on main)");
+		INSTRUMENT.instance = saved;
+		I8THeadless.disposeMain(a); this.endMain(b);
+	}
+
 	// test_onPut_createsCorrectItemDependingOnInput {
 	// 	this.assert(false);
 	// }
@@ -155,6 +289,12 @@ TestI8TMain : I8TUnitTest
 
 }
 
+
+// Test-only node (INSTRUMENT.all): its stop and free throw.
+I8TThrowingNode {
+	stop { Error("I8TThrowingNode: stop").throw }
+	free { Error("I8TThrowingNode: free").throw }
+}
 
 // Test-only instrument (T1): records [beat, logical second] of each \trigger.
 I8TTempoProbe : I8TSynthPlayer {

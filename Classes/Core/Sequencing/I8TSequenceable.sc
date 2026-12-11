@@ -531,8 +531,11 @@ Sequenceable : I8TNode
 
 
 	// transpose the current pattern by n: semitones for notes, scale steps for degrees (accidentals kept)
-	transport {|n=0|
-		if( this.prNoPattern(\transport) ) { ^this };
+	transpose {|n=0| ^this.prTranspose(n, \transpose) }
+	// chores (f): the old, misspelled name; kept, it does what transpose does
+	transport {|n=0| ^this.prTranspose(n, \transport) }
+	prTranspose {|n, what|
+		if( this.prNoPattern(what) ) { ^this };
 		currentPatternEvent.transport(n, currentParameter);
 		this.updateSequence();
 	}
