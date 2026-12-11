@@ -74,8 +74,8 @@ TestI8TMixerFixSwapGroup : TestI8TMixerFixProxyChannel {
 		this.assertEquals(growth, 0, "no group left");
 	}
 
-	// guard: only a group in parGroup goes. A player already on a channel, put under another
-	// key, gets a second channel; the first channel's group stays
+	// a player already on a channel, put under another key, is not built by that put: it gets a
+	// second channel, and the first channel's group stays
 	test_e_aPlayerAlreadyOnAChannelKeepsThatGroup {
 		var p = this.putNode(\swgK, \kick), ch = p.channel, gid = ch.getchannelGroup.nodeID;
 		I8TMixerTestTrapAddr.resetLog;
@@ -85,13 +85,76 @@ TestI8TMixerFixSwapGroup : TestI8TMixerFixProxyChannel {
 	}
 
 	// guard: the group goes only once the channel has taken over. A player its channel can't
-	// move keeps playing in its own group
+	// move keeps playing in its own group. Marked as built by this main (white box), so only
+	// that guard stands between it and the free
 	test_e_aPlayerItsChannelDoesNotTakeKeepsItsOwnGroup {
 		var p = I8TSwapGroupStayingPlayer(I8THeadless.synthDef(main, \kick), nil, main), own = p.group;
+		var built = main.slotAt(\prBuilt) ?? { IdentitySet.new };
+		built.add(p); main.slotPut(\prBuilt, built);
 		I8TMixerTestTrapAddr.resetLog;
 		this.putNode(\swgS, p);
 		this.assert(own.isKindOf(Group) and: { p.group === own }, "(setup) it still has its own group");
 		this.assertEquals(own !? { this.freesOf(own.nodeID).size }, 0, "its own group is not freed");
+	}
+
+	// ------------------------------------------------------------ review MED on 2c26c1c
+	// prAddChannel freed the own group of anything put, also of objects the user built that
+	// already sounded there. Only a player this main built (prNewPlayer) loses its group now.
+
+	// a stand-alone Looper already playing when put keeps its loopRead (in its own group), and
+	// the loopRead follows the channel (I8TLooper:outbus_, 44e0e37), as on main
+	test_e_aLooperPlayingBeforePutKeepsItsSound {
+		var lp = this.newLooper(0), own = lp.group, play, out, toChannel;
+		lp.recordBuffer(0); lp.durations[0] = 2; lp.performStart(0);
+		play = lp.playSynths[0];
+		I8TMixerTestTrapAddr.resetLog;
+		this.putNode(\swgL, lp);
+		0.4.wait;
+		this.assert(play.isKindOf(Synth) and: { own.isKindOf(Group) }, "(setup) a loopRead playing in the Looper's own group");
+		this.assertEquals(this.freesOf(play.nodeID).size, 0, "its loopRead is not freed");
+		this.assertEquals(this.freesOf(own.nodeID).size, 0, "its own group (where the loopRead plays) is not freed");
+		out = lp.playOut; out = out.tryPerform(\index) ? out;
+		toChannel = I8TMixerTestTrapAddr.nSets.any {|m|
+			m[1] == play.nodeID and: { m.drop(2).clump(2).any {|kv| kv[0].asString == "out" and: { kv[1] == out } } } };
+		this.assert(out != 0 and: { out == lp.channel.inbus.index } and: { toChannel }, "the loopRead now plays into the channel (out %, channel in %)".format(out, lp.channel.inbus.index));
+		lp.performStop(0);
+	}
+
+	// a player the user built and played before putting it keeps its note and its group
+	test_e_aPlayerThatPlayedBeforePutKeepsItsNote {
+		var p = I8TSynthPlayer(I8THeadless.synthDef(main, \kick), nil, main), own = p.group, s;
+		p.createSynth([\out, 0]); s = p.synth;
+		0.1.wait;
+		I8TMixerTestTrapAddr.resetLog;
+		this.putNode(\swgP, p);
+		0.4.wait;
+		this.assert(s.isKindOf(Synth) and: { own.isKindOf(Group) }, "(setup) its note plays in its own group");
+		this.assertEquals(this.freesOf(s.nodeID).size, 0, "its note is not freed");
+		this.assertEquals(this.freesOf(own.nodeID).size, 0, "its own group (where the note plays) is not freed");
+	}
+
+	// the build mark ends with the put: a member built for a key some other node holds (setupNode's
+	// setContent branch, no prAddChannel) is not left marked, so putting that member again later
+	// can't free a group that holds its sound by then
+	test_e_theBuildMarkEndsWithThePut {
+		var held = this.putNode(\swgm_a, \kick);
+		this.putNode(\swgm, (a: I8THeadless.synthDef(main, \snare)));
+		this.assert(main.nodes[\swgm_a] === held, "(setup) the member key was held by another node");
+		this.assert((main.slotAt(\prBuilt) ? []).isEmpty, "no player left marked (%)".format(main.slotAt(\prBuilt)));
+	}
+
+	// a folder whose main item is not a synth (a sub-folder of the same name) makes no player
+	// (I8TSynthPlayer answers nil): as on main the put sets nothing and throws nothing, and
+	// nothing is marked
+	test_e_aFolderWithoutASynthMarksNothing {
+		var f = I8TFolder.new, sub = I8TFolder.new, err;
+		this.putNode(\swgF0, \kick); // prBuilt exists, so prEndBuild(nil) runs too
+		f.name = \swgF; sub.name = \swgF; f.put(\swgF, sub);
+		try { this.putNode(\swgF, f) } {|e| err = e };
+		this.assert(f.getMainSynthDef === sub, "(setup) the folder's main item is its sub-folder");
+		this.assert(err.isNil, "the put throws nothing (%)".format(err !? { err.errorString }));
+		this.assert(main.nodes[\swgF].isNil, "nothing set");
+		this.assert((main.slotAt(\prBuilt) ? []).isEmpty, "nothing marked (%)".format(main.slotAt(\prBuilt)));
 	}
 }
 

@@ -66,6 +66,8 @@ I8TMain : Event
 	// R7: key -> logical time of its last "no such name" warning, so a typo
 	// warns once per evaluation (see doesNotUnderstand)
 	var missWarned;
+	// chores (e) fix: the synth players this main is building (prNewPlayer, prAddChannel)
+	var prBuilt;
 
 	*new {|server_,createNew=false|
 
@@ -352,13 +354,30 @@ I8TMain : Event
 	// the first one, so every new player left one empty group on the server (measured 12-05 on
 	// main 4404e1f, fake server: +1 per new instrument, +5 over 5 proxy -> synth -> proxy swaps,
 	// +10 over 5 instrument -> group -> instrument; synth -> synth keeps the player: 0).
-	// That group is freed once the channel has taken over. Only a group in parGroup is freed:
-	// a player that already had a channel (put under another key) keeps that channel's group.
+	// That group is freed once the channel has taken over, and only for a player this main
+	// built itself (prNewPlayer; review MED on 2c26c1c): an object the user built and put (a
+	// Looper, a player that already played, a player already on a channel) keeps its group and
+	// whatever sounds in it, as on main.
 	prAddChannel {|node|
-		var own = node.tryPerform(\group), channel = mixer.addChannel(node);
-		if( node.tryPerform(\group) !== own and: { own.tryPerform(\group) === parGroup } ) { own.free };
+		var own = node.tryPerform(\group), built = prBuilt.notNil and: { prBuilt.includes(node) }, channel;
+		if( built ) { prBuilt.remove(node) };
+		channel = mixer.addChannel(node);
+		if( built and: { node.tryPerform(\group) !== own } ) { own.free };
 		^channel
 	}
+
+	// a synth player this main builds (i.x = \def, a group member, a swap): marked until the
+	// setupNode that follows has run, so prAddChannel may free the empty group it was born with.
+	// Not a synthdef (a folder whose main item is a folder): no player, nothing marked (nil).
+	prNewPlayer {|synthdef|
+		var player = I8TSynthPlayer(synthdef, main_: this);
+		if( player.notNil ) {
+			if( prBuilt.isNil ) { prBuilt = IdentitySet.new };
+			prBuilt.add(player)
+		};
+		^player
+	}
+	prEndBuild {|node| if( prBuilt.notNil ) { prBuilt.remove(node) } }
 
 	// C4: the voices of an instrument that is replaced (R11 / R15) leave the session with it
 	// (I8TSynthPlayer:prDropVoices; any other node has none). Returns their keys.
@@ -1330,16 +1349,20 @@ I8TMain : Event
 	}
 
 	// i.x = <synthdef> on a key that already holds a SynthPlayer swaps its
-	// synthdef instead of building a new player (and a group of its own that
-	// prAddChannel would free again)
+	// synthdef instead of building a new player. (A new player on that key would
+	// go to setupNode's setContent branch, which never calls prAddChannel, so the
+	// group it was born with would stay on the server.)
 	prSynthPlayerFor {|synthdef, key|
-		var item = nodes[key];
+		var item = nodes[key], player;
 		if( item.isKindOf(I8TSynthPlayer) ) {
 			item.synthdef = synthdef;
 			if( item.playing == true ) { item.play };
 			^item
 		};
-		^this.setupNode(I8TSynthPlayer(synthdef, main_: this), key)
+		player = this.prNewPlayer(synthdef);
+		item = this.setupNode(player, key);
+		this.prEndBuild(player);
+		^item
 	}
 
 
@@ -1700,7 +1723,7 @@ I8TMain : Event
 			childItem.isKindOf(SynthDefVariant)
 		) ) {
 			
-			node = I8TSynthPlayer(childItem, main_: this);
+			node = this.prNewPlayer(childItem);
 
 
 		};
@@ -1737,6 +1760,7 @@ I8TMain : Event
 		["node",node].postln;
 
 		this.setupNode( node, newKey );
+		this.prEndBuild(node);
 
 
 		^node
@@ -1752,7 +1776,7 @@ I8TMain : Event
 			if( synthdef.notNil and: { node.isKindOf(I8TSynthPlayer) } ) { node.synthdef = synthdef };
 			^node
 		});
-		^synthdef !? { I8TSynthPlayer(synthdef, main_: this) }
+		^synthdef !? { this.prNewPlayer(synthdef) }
 	}
 
 	// an existing member `key` of `group` switches to the synth that childItem
