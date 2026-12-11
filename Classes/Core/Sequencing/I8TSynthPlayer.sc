@@ -325,39 +325,6 @@ I8TSynthPlayer : I8TSynthInstrument
 	}
 
 
-	doOperation {|value|
-
-		switch( value.operation,
-			\maybe, {
-
-				if( 1.0.rand < value.probability, {
-					^value.val;
-				}, {
-					^\r;
-				});
-
-			},
-			\or, {
-				^value.val.choose;
-
-			},
-		);
-
-	}
-
-	doValue {|val|
-		if( val.val.isKindOf(Event), {
-			if( val.val.operation.notNil ) {
-				^this.doOperation( val.val );
-			};
-		}, {
-			if( val.operation.notNil ) {
-				 ^this.doOperation( val );
-			};
-		});
-
-	}
-
 	isNumericString {|str|
 		var hasDigit = false;
 		var ok = true;
@@ -697,24 +664,8 @@ I8TSynthPlayer : I8TSynthInstrument
 			});
 
 
-			if( value.val.isKindOf(Event), {
-
-				var shouldDoVal = true;
-
-				if( value.val.probability.notNil, {
-					if( value.val.probability > 1.0.rand ) {
-						shouldDoVal = false;
-					};
-				});
-
-				if( (shouldDoVal == true), {
-					value.val = this.doValue( value.val );
-				}, {
-					value.val = \r;
-				});
-
-			});
-
+			// R24: `?` and `|` resolve here, once per play (I8TStepResolver)
+			value = I8TStepResolver.resolveEvent(value);
 
 			switch( parameter,
 

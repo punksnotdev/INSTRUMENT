@@ -29,6 +29,14 @@
 // two-step and history rules through I8THarmonyRules, compiled once per relaxation level from
 // ctx[\modes] and equal to prUnary / prPair / prHist on every input. Those stay the reference: the
 // rule report (prCheckPath), check and the live mode's choice use them.
+// Build and step classes (same plan, §5.1.2-3): a vertical is built voice by voice, bass first, and a
+// partial vertical that already breaks the hard crossing or hard dissonance rule is not completed, so
+// the candidate lists are the ones judging every raw vertical gives, in the same order, without the
+// 16,384-tuple limit of allTuples. Steps with the same voice options and the same place in the phrase
+// (first, penultimate, last or inside) are one step class: built once, sharing one candidate list,
+// and transitions between the same two classes share their pair results. The work budget is charged
+// as before (every raw vertical of every step, every pair each transition asks for), so plans and
+// refusals are unchanged; ctx[\evals] counts the rule evaluations actually made.
 // Bounds (R14 / R34; plan PLAN-i8t-harmony-bounded-2026-11-21 §3.1):
 //   - refusal (plan §3.2): the voice options of every step are listed first, and from their sizes
 //     alone (n[t] = raw verticals at step t, U = sum of n[t]) a request is refused before anything
@@ -764,8 +772,11 @@ I8THarmony {
 		};
 		ctx[\leadingPc] = final !? { (final - 1) % 12 };
 		ctx[\modes] = this.prModes(kind, rules, strictness, ficta);
-		// rule evaluations by kind, for the whole request (all relaxation levels): see the header
+		// rule evaluations by kind, for the whole request (all relaxation levels): see the header. units is
+		// what the work budget is charged (maxBuild, maxWork, the plan); evals is what the compiled rules
+		// actually evaluated (fewer: the voice-by-voice build and the step classes skip repeated work)
 		ctx[\units] = (unary: 0, pair: 0, hist: 0);
+		ctx[\evals] = (unary: 0, pair: 0, hist: 0);
 		^ctx;
 	}
 
@@ -855,8 +866,8 @@ I8THarmony {
 
 	// Candidates are made in two passes (plan §3.2): the voice options of every step first (cheap:
 	// a range filtered by scale or chord), checked against the three refusal rules from their sizes
-	// alone (prCheckSizes), and only then built (prBuild: every raw vertical, through the compiled
-	// single-step rules, I8THarmonyRules:unary == prUnary).
+	// alone (prCheckSizes), and only then built (prBuild: once per step class, voice by voice, through
+	// the compiled single-step rules, I8THarmonyRules:unary == prUnary).
 	// An option set is [voice options (one list of pitches per voice), chord meta or nil]; each step
 	// has a list of them (one for counterpoint and cantus, one per chord choice for harmonize).
 
@@ -925,21 +936,40 @@ I8THarmony {
 		{ nil };
 	}
 
-	// build the candidates of every step: each raw vertical once, kept when it passes the hard
-	// single-step rules (compiled, I8THarmonyRules == prUnary), as [notes, meta, one-step cost, imperfect mask]
+	// build the candidates of every step: the verticals that pass the hard single-step rules (compiled,
+	// I8THarmonyRules == prUnary), as [notes, meta, one-step cost, imperfect mask], built voice by voice
+	// (prTuples). Step classes (PLAN-i8t-harmony-fast-2026-11-27 §5.1.3): the single-step rules read of
+	// a step only its option sets and whether it is the first, the penultimate or the last step, so
+	// steps equal in those have equal candidates. Each class is built once and its steps share the
+	// one list (the same object: prBeam shares their pruned lists and pair results by it);
+	// ctx[\stepClasses] holds the class of every step.
 	// `keep` (phrase mode: 2 * maxCandidates + 1; the plan and its doubling guard use at most 2 * maxCandidates):
 	// only the `keep` cheapest candidates of a step are kept (prSelectCheapest), in their original
 	// order, and ctx[\candCounts] holds the full count per step (what prPlan reads). nil keeps all
 	// (live mode chooses among all of them at play time).
+	// Every raw vertical of every step is still one unit (ctx[\units][\unary], what maxBuild budgets,
+	// steps of one class included); ctx[\evals][\unary] counts the verticals the rules judged.
 	*prBuild {|ctx, opts, keep|
-		var ordered = ctx[\modes][\crossing] == \hard, counts = Array.newClear(opts.size), cands;
+		var ordered = ctx[\modes][\crossing] == \hard, steps = opts.size, last = steps - 1;
+		var counts = Array.newClear(steps), classes = Array.newClear(steps), memo = Dictionary.new;
+		var lists = List.new, sizes = List.new, cands;
+		ctx[\units][\unary] = ctx[\units][\unary] + this.prSizes(opts).sum;
 		cands = opts.collect {|sets, t|
-			var list = List.new;
-			sets.do {|set| list.addAll(this.prTuples(ctx, set[0], t, set[1], ordered)) };
-			counts[t] = list.size;
-			keep.isNil.if({ list.asArray }, { this.prSelectCheapest(ctx, list.asArray, keep) })
+			var key = [t == 0, t == (last - 1), t == last, sets].asCompileString, id = memo[key], list;
+			if( id.isNil ) {
+				list = List.new;
+				sets.do {|set| list.addAll(this.prTuples(ctx, set[0], t, set[1], ordered)) };
+				id = lists.size;
+				memo[key] = id;
+				sizes.add(list.size);
+				lists.add(keep.isNil.if({ list.asArray }, { this.prSelectCheapest(ctx, list.asArray, keep) }));
+			};
+			classes[t] = id;
+			counts[t] = sizes[id];
+			lists[id]
 		};
 		ctx[\candCounts] = counts;
+		ctx[\stepClasses] = classes;
 		^cands
 	}
 
@@ -990,20 +1020,57 @@ I8THarmony {
 		^opts;
 	}
 
-	// the candidates of one option set, judged by the compiled single-step rules (== prUnary); each
-	// candidate carries its imperfect-interval mask (I8THarmonyRules:mask) for the history rules
+	// the candidates of one option set (a list of pitches per voice), judged by the compiled single-step
+	// rules (== prUnary), in allTuples order (the first voice slowest); each candidate carries its
+	// imperfect-interval mask (I8THarmonyRules:mask) for the history rules. `ordered`: crossing is hard.
+	// Built voice by voice, bass first (plan §5.1.2): a partial vertical that already breaks the hard
+	// crossing rule or the hard dissonance rule is not completed, since prUnary rejects every vertical
+	// that contains it. So the list equals judging every raw vertical, in the same order, and it is
+	// complete: allTuples stopped at 16,384 raw verticals (its default maxTuples) without a warning.
 	*prTuples {|ctx, options, t, meta, ordered|
-		var out = List.new, solver = ctx[\solver], tuples = options.allTuples, rules = this.prRules(ctx);
-		solver !? { solver.tick(true) }; // allTuples cannot be interrupted
-		tuples.do {|notes|
-			var u;
-			ctx[\units][\unary] = ctx[\units][\unary] + 1; // every raw vertical is one unit (sum = n)
-			solver !? { solver.tick };
-			if( ordered.not or: { notes == notes.copy.sort } ) {
-				u = rules.unary(notes, meta, t);
-				if( u.notNil ) { out.add([notes, meta, u, rules.mask(notes)]) };
+		var out = List.new, solver = ctx[\solver], rules = this.prRules(ctx), evals = ctx[\evals];
+		var hardDis = ctx[\modes][\dissonance] == \hard, nv = options.size, last = nv - 1;
+		var notes = Array.newClear(nv), at = Array.fill(nv, 0), sizes = options.collect(_.size);
+		var v = 0, p, ok, w, ic, u, kept, judged = 0;
+		if( (nv == 0) or: { sizes.includes(0) } ) { ^[] };
+		// depth first: at[v] is the option voice v tries; an exhausted voice moves the one below it on
+		while { v >= 0 } {
+			if( at[v] >= sizes[v] ) {
+				at[v] = 0;
+				v = v - 1;
+				if( v >= 0 ) { at[v] = at[v] + 1 };
+			} {
+				p = options[v][at[v]];
+				ok = true;
+				if( v > 0 ) {
+					if( ordered and: { p < notes[v - 1] } ) { ok = false };
+					// prUnary's dissonance rule on the pairs this voice adds: consonant with the bass, and no
+					// 2nd or 7th against the upper voices under it
+					if( ok and: { hardDis } ) {
+						ic = (p - notes[0]).abs % 12;
+						if( (ic == 0) or: { ic == 3 } or: { ic == 4 } or: { ic == 7 } or: { ic == 8 } or: { ic == 9 } ) {
+							w = 1;
+							while { ok and: { w < v } } {
+								ic = (p - notes[w]).abs % 12;
+								if( (ic == 1) or: { ic == 2 } or: { ic == 10 } or: { ic == 11 } ) { ok = false };
+								w = w + 1;
+							};
+						} { ok = false };
+					};
+				};
+				if( ok ) {
+					notes[v] = p;
+					if( v < last ) { v = v + 1 } {
+						judged = judged + 1;
+						solver !? { solver.tick };
+						u = rules.unary(notes, meta, t);
+						if( u.notNil ) { kept = notes.copy; out.add([kept, meta, u, rules.mask(kept)]) };
+						at[v] = at[v] + 1;
+					};
+				} { at[v] = at[v] + 1 };
 			};
 		};
+		evals !? { evals[\unary] = evals[\unary] + judged };
 		^out.asArray;
 	}
 
@@ -1108,25 +1175,47 @@ I8THarmony {
 		^found
 	}
 
-	// the beam over the candidates pruned to `cap`
+	// the beam over the candidates pruned to `cap`.
+	// Step classes (plan §5.1.3): steps that share one built list (prBuild) share its pruned list, and
+	// transitions between the same two lists share their pair results, unless only one of them ends on
+	// the last step (the two-step rules read of t only whether it is the last): the rules run once per
+	// pair of such a transition class. Each transition still charges one unit for every pair it asks for
+	// (its own cache, as before), so the work counted against maxWork is unchanged.
 	*prBeam {|ctx, cands, rng, cap|
 		var steps, cache, feas, beam, best, bestCost = inf, gumbel, narrowed = false, units = ctx[\units];
 		var solver = ctx[\solver], rules = this.prRules(ctx); // compiled pair and history rules (== prPair, prHist)
+		var evals = ctx[\evals] ?? { (unary: 0, pair: 0, hist: 0) }, built = cands, classOf = IdentityDictionary.new;
+		var pruned = List.new, shared = Dictionary.new, tables;
 		var pair = {|t, i, j|
-			var d = cache[t], key = (i * 100000) + j, r = d[key];
+			var d = cache[t], key = (i * 100000) + j, r = d[key], s;
 			if( r.isNil ) {
-				r = rules.pair(cands[t - 1][i], cands[t][j], t) ? false;
+				s = tables[t];
+				r = s[key];
+				if( r.isNil ) {
+					r = rules.pair(cands[t - 1][i], cands[t][j], t) ? false;
+					s[key] = r;
+					evals[\pair] = evals[\pair] + 1;
+					solver !? { solver.tick };
+				};
 				d[key] = r;
 				units[\pair] = units[\pair] + 1;
-				solver !? { solver.tick };
 			};
 			if( r == false ) { nil } { r }
 		};
-		cands = cands.collect {|c| this.prPrune(c, cap) };
-		solver !? { solver.tick(true) }; // the prune sorts (at most 2 * maxCandidates per step)
+		cands = built.collect {|c|
+			var k = classOf[c];
+			if( k.isNil ) { k = pruned.size; classOf[c] = k; pruned.add(this.prPrune(c, cap)) };
+			pruned[k]
+		};
+		solver !? { solver.tick(true) }; // the prune sorts (at most 2 * maxCandidates per step class)
 		ctx[\searchCap] = cap;
 		steps = cands.size;
 		cache = Array.fill(steps, { Dictionary.new });
+		tables = Array.newClear(steps);
+		(steps - 1).do {|k|
+			var t = k + 1, key = (((classOf[built[t - 1]] * pruned.size) + classOf[built[t]]) * 2) + (t == (steps - 1)).binaryValue;
+			tables[t] = shared[key] ?? { var d = Dictionary.new; shared[key] = d; d };
+		};
 		feas = Array.newClear(steps);
 		feas[steps - 1] = Array.fill(cands[steps - 1].size, true);
 		(steps - 1).do {|k|
@@ -1163,6 +1252,7 @@ I8THarmony {
 						pc = pair.(t, st[1], j);
 						if( pc.notNil ) {
 							units[\hist] = units[\hist] + 1; // one history check per expansion
+							evals[\hist] = evals[\hist] + 1;
 							solver !? { solver.tick };
 							c = st[2] + cand[2] + pc + rules.hist(st[0], cand);
 							key = c - gumbel.value;
