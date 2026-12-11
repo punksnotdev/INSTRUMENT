@@ -3082,51 +3082,81 @@ i.sequencer.storageNames;   // -> [ verse ]
 ### Step hook
 
 For tools that follow the playing steps (pattern highlighting, a playhead, telemetry). Nothing in
-INSTRUMENT sets it: it is `nil` by default, and then each step costs one `nil` check.
+INSTRUMENT sets it: by default there is none, and then each step costs one `nil` check.
 
 ```SuperCollider
 
+// yours: one function per sequencer
 i.sequencer.stepAction = {|trackName, paramName, event, triggerError, stepBeats, info|
 	[trackName, paramName, event[\val], info[\slot], info[\step], info[\time]].postln;
 };
 
 i.sequencer.stepAction = nil;   // off
 
+// a tool's: each under its own key, called with the same arguments
+Sequencer.addStepListener(\mytool, {|trackName, paramName, event, triggerError, stepBeats, info|
+	[info[\main], trackName, info[\step]].postln;
+});
+
+Sequencer.stepListenerKeys;              // -> [ mytool ]
+Sequencer.removeStepListener(\mytool);   // (an unknown key does nothing)
+
 ```
+
+Setting `stepAction` replaces it, and a new `INSTRUMENT()` starts with none. A step listener belongs to
+no one `INSTRUMENT()`: every one calls it (`info[\main]` says which), and it stays after `i.kill`, a new
+`INSTRUMENT()` and Cmd-. . The same key again replaces that listener (twice the same is once). Each step
+calls the `stepAction` first, then the listeners in the order their keys were added. A listener may add
+and remove listeners, itself included.
 
 It is called once for every step a track fires, right after the step's trigger, parameter steps
 included. It runs on the sequencer's thread at the step's logical time: `thisThread.beats` is the
-step's beat, and `thisThread.seconds` the logical time its sound bundle was sent at.
+step's beat, and `thisThread.seconds` the logical time its sound bundle was sent at. The members of a
+group and the voices of an instrument are tracks of their own (`trackName` `g_0`, `g_0.1`).
 
 - `event`: the step's own event from the playing sequence (`val`, `duration`, `key`, `idx`, ...).
-  Read it, don't change it: a change is heard.
+  Read it, don't change it: a change is heard. `event[\idx]` is the step's index in the *expanded*
+  pattern, not the index of a token in the string: `"(1 2)x2"` gives 0, 1, 2, 3.
 - `triggerError`: the error of a trigger that failed (the step sent nothing), else `nil`.
 - `stepBeats`: the step's length in clock beats (`event.duration / speed`).
 - `info`: an Event, new for each call:
 
 | key | value |
 |---|---|
+| `main` | the `INSTRUMENT()` whose track fired the step |
 | `instrument` | the instrument |
-| `beat` | the clock beat the step sounds at |
-| `time` | the logical time in seconds of the step's bundle: its OSC time tag, the time it sounds |
+| `beat` | the step's clock beat, in logical time: it sounds `latency` seconds later |
+| `time` | the time it sounds, in logical seconds: its bundle's OSC time tag (with `latency` `nil`, the logical time alone) |
 | `latency` | the latency the bundle was sent with: `addr.sendBundle(info[\latency], msg)` from the hook carries the same time tag |
-| `cycle` | the track loop's cycle number since it started |
+| `cycle` | the track loop's cycle number, a Float: 0 from a start or a re-seq on; Cmd-. and resume keep counting |
 | `index` | the step's index in the loop (every slot and repetition, in time order) |
 | `slot` | the pattern slot's index in the track's sequence (`event[\key]`) |
 | `patternKey` | that slot's key (the `n` of `i.k[n].seq(...)`) |
 | `rep` | the slot's repetition (`x(n)`), from 0 |
 | `step` | the step's index within that repetition of the slot, from 0 |
-| `patternString` | the slot's pattern string; `nil` for an array pattern. `event[\idx]` is the step's index in the parsed list of that string |
+| `patternString` | the slot's pattern string; `nil` for an array pattern |
 | `position` | the step's position in the cycle, in pattern beats (before shuffle and speed) |
-| `cycleStart` | the clock beat the cycle started on |
+| `cycleStart` | the clock beat the cycle started on (logical, like `beat`) |
 | `cycleBeats` | the cycle's length in clock beats |
 
 (`range`, the step's character range in `patternString`, is reserved: the parser does not keep offsets yet.)
 
-The hook has one slot: setting it replaces the listener (setting the same one twice is setting it
-once). A listener that throws or waits never stops a track or the sequencer, and never changes the
-sound: the step has already been sent. Its first error is posted as a warning; later errors of the
-same listener are not.
+A call says that a step's time came, not that it sounded:
+
+- a rest calls the hook too. `event[\val]` is then `"r"` (a written `r`) or `\r` (an extra space, a
+  Euclid gap, a `nil` in an array); `event[\val].asSymbol == \r` finds both.
+- for `1?` and `1|2`, `event[\val]` is an Event, the choice as written:
+  `(operation: \maybe, val: "1", probability: "0.5")` or `(operation: \or, val: ["1", "2"])`. The
+  instrument chooses, and nothing yet tells the hook what sounded, or that a `?` step stayed silent.
+
+A function (the `stepAction` or a listener) that throws or waits doesn't change the sound, the tracks
+or what the others get: the step has already been sent. Its first error is posted as a warning that
+names it, later ones are not, and a server bundle it left open is dropped. A `^` in it can't be
+contained: that function is removed, with a warning that names it, and the tracks play on.
+
+It runs in the sequencer's own callback, so a slow one delays the later tracks of the same beat (heard
+only past `latency`), and one that never ends freezes sclang: so does `i.sequencer.go(0, true)` on every
+call, which starts the same step over each time.
 
 
 ## Looper: Per-Layer Control

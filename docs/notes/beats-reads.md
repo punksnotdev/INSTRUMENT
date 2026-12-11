@@ -102,6 +102,11 @@ throttle). Moved (`Sequencer` gains the hook's two variables): `Sequencer:132 ->
 :153`, `:379 -> :385`, `:408 -> :414`; the `ParameterTrack` lines that call `now`: `:142 -> :145`,
 `:175 -> :178`, `:410 -> :468`.
 
+E7 step listeners (`Sequencer.addStepListener`; measured: same grep on i8t/e7-hook 2acfc75 + the change,
+2026-12-11 CST): still **10 lines**, no beat read added, removed or changed. Moved: `I8TTimeline:83 -> :84`
+(`now`), `:86 -> :87` (`prInInstant`); `Sequencer:138 -> :141`, `:153 -> :156`, `:385 -> :388`, `:414 ->
+:417`; the `ParameterTrack` lines that call `now`: `:321 -> :324` (`prStep`), `:468 -> :473`.
+
 ## Reads that feed stored state (6 lines after E2: 5 lines with 6 reads, 1 `nextTimeOnGrid`; plus the compare-only `I8TTimeline:86`)
 
 | Site | What it stores | Why it is safe |

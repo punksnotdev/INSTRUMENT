@@ -19,11 +19,16 @@ I8TSeqTestSpy : I8TInstrument {
 		if(throwMode == \pending) { ^Array.with(1, 2, 3, 4, 5, 6, 7, nil.i8tSeqTestPending) };
 		if(throwAll or: { throwOn.notNil and: { v.asString == throwOn.asString } }) { Error("spy throw on " ++ v).throw };
 	}
+	// a step hook that leaves with a ^ on the steps whose value is v (S34: no guard can catch that)
+	hatOn {|v| ^{|trackName, paramName, event| if(event[\val].asString == v.asString) { ^this } } }
 	// [beat, value] pairs with lo <= beat < hi
 	vals {|lo = 0, hi = inf|
 		^(log ? []).select({|e| (e[0] >= (lo - 1e-9)) and: { e[0] < (hi - 1e-9) } }).collect({|e| [e[0], e[2]] }).asArray
 	}
 }
+
+// an error that fails when it is asked what it is (S34)
+I8TSeqTestBadError : Error { errorString { ^nil.i8tSeqTestPending } }
 
 // Stand-in for a looper, driven by Sequencer.processLoopers.
 I8TSeqTestLooperSpy {

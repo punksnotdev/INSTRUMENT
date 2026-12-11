@@ -26,7 +26,8 @@ var pinSetup = {|m, listener|
 // what the spies logged and what went out, up to beat 22: "beat|param|val" and "beat|latency|messages"
 var transcript = {|m|
 	var log = (m.a.log ? []).select {|e| e[0] < 22 }.collect {|e| "%|%|%".format(e[0].round(1e-6), e[1], e[2]) };
-	var bundles = (m.server.addr.captured ? []).collect {|c| [m.clock.secs2beats(c[0]), c] }.select {|x| x[0] < 22 }
+	var bundles = (m.trap.captured ? []).collect {|c| [m.clock.secs2beats(c[0]), c] }
+		.select {|x| (x[0] < 22) and: { x[1][2].any {|msg| msg[0].asString == "/spy" } } }   // (not what a listener sent)
 		.collect {|x| "%|%|%".format(x[0].round(1e-6), x[1][1], x[1][2].collect {|msg| msg.join(" ") }.join(";")) };
 	(log ++ ["--"] ++ bundles).join("\n")
 };
@@ -119,14 +120,17 @@ var pinCheck = {|m, f|
 			h.ownServer(m); m.server.addr.record = true;
 			m.a = h.inst(m, \a); m.a.server = m.server;
 			m.clock.schedAbs(0.5, { m.sequencer.stepAction = rec.(m); m.a.seq(\trigger, "1 2:0.5 3:0.5 4"); nil });
+			m.clock.schedAbs(8.3, { m.server.latency = 0.3; nil });
+			m.clock.schedAbs(12.3, { m.server.latency = nil; nil });
 		},
 		check: {|m|
 			var f = List.new, cap = m.server.addr.captured ? [], calls = m.calls ? [];
+			h.expect(f, [0.05, 0.3, nil].every {|x| calls.any {|c| c[5][\latency] == x } }, "not every latency was seen: %".format(calls.collect {|c| c[5][\latency] }));
 			h.expect(f, calls.size >= 8, "only % calls".format(calls.size));
 			h.expect(f, cap.size == calls.size, "% bundles for % calls (want one each)".format(cap.size, calls.size));
 			calls.do {|c, k| var i = c[5], b = cap[k];
 				if(b.isNil) { f.add("call %: no bundle".format(k)) } {
-					h.expect(f, i[\time] == (b[0] + b[1]), "call %: info.time % != bundle time %".format(k, i[\time], b[0] + b[1]));
+					h.expect(f, i[\time] == (b[0] + (b[1] ? 0)), "call %: info.time % != bundle time %".format(k, i[\time], b[0] + (b[1] ? 0)));
 					h.expect(f, c[7] == b[0], "call %: listener's thisThread.seconds % != the bundle's logical time %".format(k, c[7], b[0]));
 					h.expect(f, b[2].any {|msg| (msg[0].asString == "/spy") and: { msg[1].asString == c[2][\val].asString } },
 						"call %: bundle % is not the step's (%)".format(k, b[2], c[2][\val]));
@@ -309,6 +313,133 @@ var pinCheck = {|m, f|
 			h.expect(f, sameRows.(got, want), "got % want %".format(got.asCompileString, want.asCompileString));
 			f
 		}
+	),
+	(
+		// the re-seq at 5.5 waits for the bar line 8: until then the hook describes what plays
+		name: "S34v E7 a re-seq that waits for its bar line does not change what the hook reports before it",
+		beats: 12,
+		setup: {|m|
+			m.a = h.inst(m, \a);
+			m.clock.schedAbs(0.5, { m.sequencer.stepAction = rec.(m); m.a.seq(\trigger, "1 2 3 4"); nil });
+			m.clock.schedAbs(5.5, { m.sequencer.addPattern(\a, \trigger, 0, "7 8", [repeat: 2]); nil });
+		},
+		check: {|m|
+			var f = List.new, got = (m.calls ? []).keep(7).collect {|c| var i = c[5]; [i[\beat], i[\patternString], i[\rep], i[\step]] };
+			h.expect(f, sameRows.(got, [[4, "1 2 3 4", 0, 0], [5, "1 2 3 4", 0, 1], [6, "1 2 3 4", 0, 2], [7, "1 2 3 4", 0, 3],
+				[8, "7 8", 0, 0], [9, "7 8", 0, 1], [10, "7 8", 1, 0]]), "got %".format(got.asCompileString));
+			f
+		}
+	),
+	(
+		name: "S34n E7 info.main is the main whose track fired the step",
+		beats: 8,
+		setup: {|m|
+			m.a = h.inst(m, \a);
+			m.clock.schedAbs(0.5, { m.sequencer.stepAction = rec.(m); m.a.seq(\trigger, "1 2"); nil });
+		},
+		check: {|m|
+			var f = List.new, calls = m.calls ? [];
+			h.expect(f, calls.notEmpty and: { calls.every {|c| c[5][\main] === m } }, "info.main: %".format(calls.collect {|c| c[5][\main].class }));
+			f
+		}
+	),
+	(
+		// pins what the README says (the real player's side is in S34t)
+		name: "S34o E7 rests, ? and | call the hook: event.val is \"r\" or \\r, or the choice as written",
+		beats: 20,
+		setup: {|m|
+			m.a = h.inst(m, \a); m.b = h.inst(m, \b); m.c = h.inst(m, \c);
+			m.clock.schedAbs(0.5, {
+				m.sequencer.stepAction = rec.(m);
+				m.a.seq(\trigger, "1 r  2%1/2 1?0 1|2");
+				m.b.seq(\trigger, [5, nil]);
+				nil
+			});
+		},
+		check: {|m|
+			var f = List.new, vals = {|name, n| (m.calls ? []).select {|c| c[0] == name }.keep(n).collect {|c| c[2][\val] } };
+			var a = vals.(\a, 7), b = vals.(\b, 2);
+			h.expect(f, a.keep(5) == ["1", "r", \r, "2", \r], "written rest, extra space, Euclid gap: %".format(a.asCompileString));
+			h.expect(f, a[5] == (operation: \maybe, val: "1", probability: "0"), "1?0: %".format(a[5].asCompileString));
+			h.expect(f, a[6] == (operation: \or, val: ["1", "2"]), "1|2: %".format(a[6].asCompileString));
+			h.expect(f, b == [5, \r], "a nil in an array: %".format(b.asCompileString));
+			f
+		}
+	),
+	(
+		name: "S34p E7 event.idx is the index in the expanded pattern: (1 2)x2 gives 0 1 2 3",
+		beats: 8,
+		setup: {|m|
+			m.a = h.inst(m, \a);
+			m.clock.schedAbs(0.5, { m.sequencer.stepAction = rec.(m); m.a.seq(\trigger, "(1 2)x2"); nil });
+		},
+		check: {|m|
+			var f = List.new, got = (m.calls ? []).keep(4).collect {|c| c[2][\idx] };
+			h.expect(f, got == [0, 1, 2, 3], "idx %".format(got));
+			f
+		}
+	)
+] ++ [
+	// a stepAction stopped half-way through a bundle of its own (the E7b review: it left the server
+	// bundling, and nothing sounded any more). The last one is signalled later: its stopped thread must not go on
+	["waits inside server.bind", {|m| { m.server.bind { m.server.sendMsg("/x"); 0.1.wait } } }],
+	["syncs inside server.makeBundle", {|m| { m.server.makeBundle(0.1, { m.server.sendMsg("/x"); m.server.sync; m.server.sendMsg("/y") }) } }],
+	["opens a bundle and throws", {|m| { m.server.openBundle; Error("S34q").throw } }],
+	["waits inside makeBundle for a Condition signalled later", {|m|
+		var c = Condition.new;
+		m.clock.schedAbs(12.3, { c.test = true; c.signal; nil });
+		{ m.server.makeBundle(0.1, { m.server.sendMsg("/x"); c.wait; m.server.sendMsg("/y") }) }
+	}]
+].collect {|x| (
+	name: "S34q E7 a stepAction that % does not mute the server: transcript identical to the base's".format(x[0]),
+	beats: 22,
+	setup: {|m| pinSetup.(m, x[1].(m)) },
+	check: {|m| var f = List.new; pinCheck.(m, f); h.expect(f, m.server.addr === m.trap, "server.addr was left a %".format(m.server.addr.class)); f }
+) } ++ [
+	// a stepAction that ends the instant (the E7b review: the track was silenced for it)
+	["leaves with a ^ in interpreted code", {|m| "{ ^nil }".interpret }],
+	["leaves with a ^ and a number (which reschedules the clock item)", {|m| "{ ^0.5 }".interpret }],
+	["leaves with a ^ and a number below 0 (which reschedules it at once)", {|m| "{ ^-1 }".interpret }],
+	["leaves, on one value, with the ^ of a method that has returned", {|m| I8TSeqTestSpy.new.hatOn("8") }],
+	["leaves with a ^ inside server.bind", {|m| "{|m| { m.server.bind { m.server.sendMsg(\"/x\"); ^nil } } }".interpret.(m) }],
+	["throws an error whose errorString throws", {|m| { I8TSeqTestBadError.new.throw } }]
+].collect {|x| (
+	name: "S34r E7 a stepAction that % is removed; no track stops, no step is lost or doubled".format(x[0]),
+	beats: 22,
+	setup: {|m| pinSetup.(m, x[1].(m)) },
+	check: {|m| var f = List.new; pinCheck.(m, f); h.expect(f, m.sequencer.stepAction.isNil, "the stepAction is still set"); f }
+) } ++ [
+	(
+		// a ^ in a hook is told from any other error that ends the instant: here the stand-in server throws
+		// for a's step at 9, outside every guard
+		name: "S34u E7 an error in a track's own step is still the track's: a is silenced, the stepAction stays",
+		beats: 14,
+		setup: {|m|
+			m.server = (latency: 0.05, makeBundle: {|ev, lat, func| func.value; if(m.boom == true) { m.boom = false; Error("S34u stand-in server failed").throw } });
+			m.a = h.inst(m, \a); m.b = h.inst(m, \b);
+			m.a.hook = {|spy, v| if((v.asString == "2") and: { thisThread.beats > 8.5 }) { m.boom = true } };
+			m.clock.schedAbs(0.5, { m.sequencer.stepAction = rec.(m); m.a.seq(\trigger, "1 2 3 4"); m.b.seq(\trigger, "5 6 7 8"); nil });
+		},
+		check: {|m|
+			var f = List.new, calls = (m.calls ? []).select {|c| c[5][\beat] > 9.5 };
+			h.expect(f, m.sequencer.stepAction.notNil, "the stepAction was removed");
+			h.expect(f, m.a.vals(9.5).isEmpty, "a played on: %".format(m.a.vals(9.5)));
+			h.expect(f, h.sameEvents(m.b.vals(9.5, 14), [[10, "7"], [11, "8"], [12, "5"], [13, "6"]]), "b: %".format(m.b.vals(9.5, 14)));
+			h.expect(f, calls.notEmpty and: { calls.every {|c| c[0] == \b } }, "calls after 9.5: %".format(calls.collect {|c| c[0] }));
+			f
+		}
+	),
+	(
+		name: "S34s E7 step listeners: the set, isolation, bundles left open, ^ (sequencerListenerCase.scd listeners)",
+		hang: \listeners, script: "sequencerListenerCase.scd", timeout: 90,
+		posts: ["## completed", "step listener 'throws' failed at", "boom <<1>>", "other <<1>>", "step listener 'waits' failed at",
+			"step listener 'hat1' removed", "step listener 'hat2' removed", "step listener 'hat3' removed", "step listener 'hat4' removed", "Sequencer: stepAction removed"],
+		noPosts: ["boom <<2>>", "boom again", "other <<2>>", "yielded (0.102)", "silenced until", "## BAD"]
+	),
+	(
+		name: "S34t E7 step listeners on real mains: kill, a new main, Cmd-., two mains; ?, | and rests on a real player (sequencerListenerCase.scd mains)",
+		hang: \mains, script: "sequencerListenerCase.scd", timeout: 90,
+		posts: ["## completed"], noPosts: ["## BAD"]
 	),
 	(
 		// E7 (SYSTEM-06 §1.3): a main without storage (this fake one) has no snapshot names

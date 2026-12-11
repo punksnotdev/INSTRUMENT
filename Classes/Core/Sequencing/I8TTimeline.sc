@@ -68,6 +68,7 @@ I8TTimeline {
 	var armedCall;         // the live callback (an I8TTimelineCall in main.clock's queue), or nil
 	var <instant;          // T while an instant runs, else nil
 	var running;           // the track the instant is working on (prWatch blames it for an error)
+	var <hookCall;         // while a step hook runs (Sequencer:prCallStepHook), what prWatch does if it never returns
 	var <>afterInstant;    // phase 5: a Function {|T| }, run through I8TGuard; nil = none
 
 	*new {|main_, sequencer_| ^super.new.initTimeline(main_, sequencer_) }
@@ -211,15 +212,30 @@ I8TTimeline {
 		};
 	}
 
+	// (the token: a number returned with that ^ makes the clock run this instant's callback again)
+	hookCall_ {|func| hookCall = func; if(instant.notNil) { token = token + 1 } }
+
 	// Queued behind every instant at its beat. The instant finished (instant is nil): nothing to do.
 	// It did not: a library error in a track's step (ParameterTrack code, not its trigger: that has its
 	// own guard) ended the callback; the clock reported it. The track it was working on is silenced with
 	// a warning (it plays again on its next seq or play), so it cannot fail on every instant, and the
 	// instant runs again at t for the others. An error no track is blamed for is warned, and the
 	// timeline re-arms. So no error leaves `instant` set or the timeline unarmed.
+	// A step hook (stepAction, step listener) that left with a ^ ends the callback too, but it is the hook
+	// that goes, not the track: the step was sent and the cursor moved before the hook ran, so the
+	// instant run again plays only what it had not reached. hookCall removes the hook and calls the step's
+	// other hooks, still inside the instant: if one of them does the same, the watch queued here finds it.
 	prWatch {|t|
-		var culprit;
+		var culprit, hook = hookCall;
 		if(instant != t) { ^this };
+		if(hook.notNil) {
+			hookCall = nil;
+			main.clock.schedAbs(t, I8TTimelineCall(this, t, nil, \watch));
+			hook.value;
+			running = nil; instant = nil;
+			this.prSchedule(t, true);
+			^this
+		};
 		culprit = running; running = nil; instant = nil;
 		if(culprit.notNil, {
 			("I8TTimeline: track % failed at beat %, silenced until it is seq'd or played again (error above)"
